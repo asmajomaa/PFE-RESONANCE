@@ -47,7 +47,7 @@ class TestResonanceTuner(unittest.TestCase):
         The time complexity is O(V + E).
         """
         
-        sig1 = cls.encoder.encode_with_sentences(chapter_text, {
+        sig1 = cls.encoder.encode_with_sentences(chapter_text, 'theory', {
             'title': 'BFS Chapter',
             'type': 'chapter'
         })
@@ -60,7 +60,7 @@ class TestResonanceTuner(unittest.TestCase):
         Track visited vertices.
         """
         
-        sig2 = cls.encoder.encode_with_sentences(tp_text, {
+        sig2 = cls.encoder.encode_with_sentences(tp_text, 'exercise', {
             'title': 'BFS TP',
             'type': 'tp'
         })
@@ -73,7 +73,7 @@ class TestResonanceTuner(unittest.TestCase):
         Problem 2: Count connected components.
         """
         
-        sig3 = cls.encoder.encode_with_sentences(td_text, {
+        sig3 = cls.encoder.encode_with_sentences(td_text, 'exercise', {
             'title': 'Graph TD',
             'type': 'td'
         })

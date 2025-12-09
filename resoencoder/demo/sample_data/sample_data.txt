@@ -1,0 +1,112 @@
+Chapter 5: Advanced Graph Algorithms
+
+Introduction:
+This chapter covers advanced topics in graph theory, building upon the fundamental concepts
+of graph representation and basic traversal algorithms. We will explore algorithms for
+finding shortest paths, detecting cycles, and analyzing graph properties.
+
+Section 1: Dijkstra's Algorithm
+Dijkstra's algorithm finds the shortest path between nodes in a weighted graph. Unlike BFS,
+which works only on unweighted graphs, Dijkstra's can handle positive edge weights.
+
+The algorithm maintains a priority queue of vertices, ordered by their current shortest
+distance from the source. At each step, it selects the vertex with the minimum distance,
+relaxes all its outgoing edges, and updates the distances to neighboring vertices.
+
+Time Complexity: O((V + E) log V) using a binary heap
+Space Complexity: O(V) for storing distances and the priority queue
+
+Applications:
+- GPS navigation systems for route planning
+- Network routing protocols (OSPF)
+- Robot path planning
+- Airline scheduling
+
+Section 2: Bellman-Ford Algorithm
+While Dijkstra's algorithm is efficient, it cannot handle negative edge weights. The
+Bellman-Ford algorithm solves this limitation by allowing negative weights and can even
+detect negative cycles in the graph.
+
+The algorithm performs V-1 iterations, where in each iteration it relaxes all edges.
+This ensures that shortest paths of length i are found in iteration i.
+
+Time Complexity: O(V × E)
+Space Complexity: O(V)
+
+Key Advantage: Can detect negative weight cycles
+Use Case: Currency exchange rate arbitrage detection
+
+Section 3: Floyd-Warshall Algorithm
+For finding shortest paths between all pairs of vertices, the Floyd-Warshall algorithm
+provides an elegant dynamic programming solution.
+
+The algorithm uses a 3D table where entry (i,j,k) represents the shortest path from
+vertex i to vertex j using only vertices 0 through k as intermediate nodes.
+
+Time Complexity: O(V³)
+Space Complexity: O(V²)
+
+Best for: Dense graphs where we need all-pairs shortest paths
+
+Section 4: Minimum Spanning Trees
+A spanning tree of a graph connects all vertices with the minimum number of edges.
+A minimum spanning tree (MST) is a spanning tree with the minimum total edge weight.
+
+Kruskal's Algorithm:
+- Sort all edges by weight
+- Add edges one by one, skipping those that create cycles
+- Uses Union-Find data structure
+- Time Complexity: O(E log E)
+
+Prim's Algorithm:
+- Start from an arbitrary vertex
+- Grow the MST by adding the minimum weight edge that connects a vertex in the MST to one outside
+- Uses priority queue
+- Time Complexity: O(E log V)
+
+Applications:
+- Network design (minimizing cable length)
+- Clustering algorithms
+- Approximation algorithms for TSP
+
+Section 5: Topological Sorting
+For directed acyclic graphs (DAGs), topological sorting provides a linear ordering of
+vertices such that for every directed edge (u,v), vertex u comes before v in the ordering.
+
+Algorithm using DFS:
+1. Perform DFS on the graph
+2. When a vertex finishes (all descendants visited), push it onto a stack
+3. The stack contains vertices in topologically sorted order
+
+Time Complexity: O(V + E)
+Applications:
+- Task scheduling with dependencies
+- Build systems (make, gradle)
+- Course prerequisite ordering
+- Compilation order determination
+
+Section 6: Strongly Connected Components
+In a directed graph, a strongly connected component (SCC) is a maximal set of vertices
+where every vertex is reachable from every other vertex in the set.
+
+Kosaraju's Algorithm:
+1. Perform DFS on original graph, record finish times
+2. Create transpose graph (reverse all edges)
+3. Perform DFS on transpose in decreasing order of finish times
+4. Each DFS tree in step 3 is an SCC
+
+Time Complexity: O(V + E)
+Applications:
+- Social network analysis
+- Recommendation systems
+- Web page ranking
+
+Conclusion:
+These advanced algorithms form the foundation for solving complex real-world problems.
+Understanding their time complexities, use cases, and limitations is crucial for
+choosing the right algorithm for a given problem.
+
+Practice Problems:
+1. Implement Dijkstra's algorithm for a weighted graph
+2. Detect negative cycles using Bellman-Ford
+3. Find MST using both Kruskal's

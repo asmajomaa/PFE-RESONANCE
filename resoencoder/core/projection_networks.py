@@ -189,5 +189,16 @@ def create_content_aware_projection(input_dim: int, output_dim: int) -> ContentA
 def create_modality_fusion(modality_dims: List[int], output_dim: int = 256) -> ModalityFusionNetwork:
     return ModalityFusionNetwork(modality_dims, output_dim)
 
-def create_adaptive_projection(input_dim: int, output_dim: int) -> AdaptiveProjection:
-    return AdaptiveProjection(input_dim, output_dim)
+def create_adaptive_projection(input_dim: int, output_dim: int, complexity_aware: bool = True) -> AdaptiveProjection:
+    """
+    Creates an adaptive projection network with specified dimensions
+    
+    Args:
+        input_dim: Input dimension
+        output_dim: Output dimension
+        complexity_aware: Whether to use complexity-aware gating
+        
+    Returns:
+        An AdaptiveProjection instance
+    """
+    return AdaptiveProjection(input_dim, output_dim, complexity_aware)

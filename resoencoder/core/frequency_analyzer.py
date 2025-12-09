@@ -31,7 +31,7 @@ class EducationalFrequencyAnalyzer(nn.Module):
         self.concept_bands = {
             "fundamental": list(range(0, 12)),      # Basic definitions, simple concepts
             "procedural": list(range(12, 28)),      # Step-by-step processes, algorithms
-            "analytical": list(range(28, 44)),      # Analysis, proofs, reasoning
+            "analytical": list(range(28, 44)),      # Analysis, proofs, reasoning                                    
             "applicative": list(range(44, 56)),     # Practical applications, examples
             "creative": list(range(56, 64))         # Problem-solving, extensions
         }

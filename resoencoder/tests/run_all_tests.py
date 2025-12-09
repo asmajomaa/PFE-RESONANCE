@@ -12,13 +12,13 @@ Usage:
 
 import sys
 import time
+import unittest
+import importlib
 from pathlib import Path
 
 # Add tests directory to path
 sys.path.append(str(Path(__file__).parent))
-
-# Import test modules
-from tests import test_encoder, test_graph, test_tuner, test_engine, test_integration
+sys.path.append(str(Path(__file__).parent.parent))
 
 
 def print_header(text):
@@ -41,7 +41,8 @@ def print_summary(results):
     print(f"  Total Tests: {total_tests}")
     print(f"  Passed: {total_passed} ✅")
     print(f"  Failed: {total_failed} ❌")
-    print(f"  Success Rate: {(total_passed/total_tests*100):.1f}%")
+    success_rate = (total_passed/total_tests*100) if total_tests > 0 else 0.0
+    print(f"  Success Rate: {success_rate:.1f}%")
     print(f"  Total Time: {total_time:.2f}s")
     
     print(f"\n📋 Test Suite Breakdown:")
@@ -53,23 +54,36 @@ def print_summary(results):
         print(f"    Time: {data['time']:.2f}s")
 
 
-def run_test_suite(name, test_module):
+def run_test_suite(name, test_module_name, verbosity=1):
     """Run a single test suite and return results."""
     print_header(f"RUNNING: {name}")
     
     start_time = time.time()
     
     try:
-        # Run tests
-        success = test_module.run_tests()
+        # Import the module and load tests from it
+        if verbosity >= 2:
+            print(f"Importing {test_module_name}")
+            print(f"sys.path[:3] = {sys.path[:3]}")
+        module = importlib.import_module(test_module_name)
+        loader = unittest.TestLoader()
+        suite = loader.loadTestsFromModule(module)
+        
+        # Create a test runner that prints to stdout
+        runner = unittest.TextTestRunner(verbosity=verbosity)
+        result = runner.run(suite)
+        
         elapsed = time.time() - start_time
+        total = result.testsRun
+        failed = len(result.failures) + len(result.errors)
+        passed = total - failed
         
         return {
-            'success': success,
+            'success': result.wasSuccessful(),
             'time': elapsed,
-            'total': 0,  # Will be filled by unittest
-            'passed': 0,
-            'failed': 0
+            'total': total,
+            'passed': passed,
+            'failed': failed
         }
     
     except Exception as e:
@@ -100,22 +114,23 @@ def main():
     
     # Test suites to run
     test_suites = [
-        ("Encoder Tests", test_encoder),
-        ("Graph Tests", test_graph),
-        ("Tuner Tests", test_tuner),
-        ("Engine Tests", test_engine),
+        ("Encoder Tests", "test_encoder"),
+        ("Graph Tests", "test_graph"),
+        ("Tuner Tests", "test_tuner"),
+        ("Engine Tests", "test_engine"),
     ]
     
     # Add integration tests if not in fast mode
     if not fast_mode:
-        test_suites.append(("Integration Tests", test_integration))
+        test_suites.append(("Integration Tests", "test_integration"))
     
     # Run all test suites
     results = {}
     all_success = True
+    runner_verbosity = 2 if verbose else 1
     
-    for suite_name, test_module in test_suites:
-        result = run_test_suite(suite_name, test_module)
+    for suite_name, test_module_name in test_suites:
+        result = run_test_suite(suite_name, test_module_name, verbosity=runner_verbosity)
         results[suite_name] = result
         
         if not result['success']:

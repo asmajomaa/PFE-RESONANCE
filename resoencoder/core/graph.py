@@ -148,6 +148,57 @@ class ResonanceGraph:
         
         return dict(self.graph.nodes[node_id])
     
+    def get_node_metadata(self, node_id: int) -> Dict[str, any]:
+        """
+        Return stored metadata for a node, ensuring content_type is present.
+        """
+        if node_id not in self.graph.nodes:
+            return {}
+        data = self.graph.nodes[node_id]
+        metadata = dict(data.get('metadata', {}))
+        # Ensure content_type key exists
+        if 'content_type' not in metadata:
+            node_type = data.get('type')
+            if node_type is not None:
+                metadata['content_type'] = node_type
+        return metadata
+    
+    def get_node_connections(self, node_id: int, reverse: bool = False, min_strength: float = None) -> List[Dict[str, any]]:
+        """
+        Return connections for a node as a list of dicts with strength and endpoints.
+        Args:
+            node_id: Node to query
+            reverse: If True, return incoming connections; else outgoing
+            min_strength: Minimum resonance strength to include
+        """
+        if min_strength is None:
+            min_strength = self.threshold
+        connections: List[Dict[str, any]] = []
+        if reverse:
+            for source, _, data in self.graph.in_edges(node_id, data=True):
+                strength = float(data.get('strength', 0.0))
+                if strength >= min_strength:
+                    connections.append({
+                        'source': source,
+                        'target': node_id,
+                        'strength': strength,
+                        'resonance_type': data.get('resonance_type', 'unknown'),
+                        'components': data.get('components', {})
+                    })
+        else:
+            for _, target, data in self.graph.out_edges(node_id, data=True):
+                strength = float(data.get('strength', 0.0))
+                if strength >= min_strength:
+                    connections.append({
+                        'source': node_id,
+                        'target': target,
+                        'strength': strength,
+                        'resonance_type': data.get('resonance_type', 'unknown'),
+                        'components': data.get('components', {})
+                    })
+        connections.sort(key=lambda c: c['strength'], reverse=True)
+        return connections
+    
     def get_resonant_nodes(self, 
                           node_id: int,
                           min_strength: float = None,
@@ -161,7 +212,7 @@ class ResonanceGraph:
             min_strength: Minimum resonance strength (uses threshold if None)
             top_k: Return only top K results
             reverse: If True, return incoming edges instead of outgoing
-            
+        
         Returns:
             List of (node_id, strength) tuples, sorted by strength
         """
@@ -303,15 +354,15 @@ class ResonanceGraph:
         for node in self.graph.nodes:
             # Sum of all edge strengths
             out_strength = sum(
-                data['strength'] 
-                for _, _, data in self.graph.out_edges(node, data=True)
+                (data['strength'] for _, _, data in self.graph.out_edges(node, data=True)),
+                0.0
             )
             in_strength = sum(
-                data['strength']
-                for _, _, data in self.graph.in_edges(node, data=True)
+                (data['strength'] for _, _, data in self.graph.in_edges(node, data=True)),
+                0.0
             )
             
-            centrality[node] = out_strength + in_strength
+            centrality[node] = float(out_strength + in_strength)
         
         # Sort and return top K
         sorted_nodes = sorted(
@@ -371,6 +422,14 @@ class ResonanceGraph:
             stats['min_edge_strength'] = np.min(strengths)
         
         return stats
+    
+    def get_node_count(self) -> int:
+        """Return number of nodes in graph."""
+        return self.graph.number_of_nodes()
+    
+    def get_edge_count(self) -> int:
+        """Return number of edges in graph."""
+        return self.graph.number_of_edges()
     
     def save(self, filepath: str):
         """
@@ -473,3 +532,61 @@ if __name__ == "__main__":
         print(f"  {key}: {value}")
     
     print("\n✅ ResonanceGraph test complete")
+
+
+    def get_node_metadata(self, node_id: int) -> Dict[str, any]:
+        """
+        Return stored metadata for a node, ensuring content_type is present.
+        """
+        if node_id not in self.graph.nodes:
+            return {}
+        data = self.graph.nodes[node_id]
+        metadata = dict(data.get('metadata', {}))
+        # Ensure content_type key exists
+        if 'content_type' not in metadata:
+            node_type = data.get('type')
+            if node_type is not None:
+                metadata['content_type'] = node_type
+        return metadata
+
+    def get_node_connections(self, node_id: int, reverse: bool = False, min_strength: float = None) -> List[Dict[str, any]]:
+        """
+        Return connections for a node as a list of dicts with strength and endpoints.
+        Args:
+            node_id: Node to query
+            reverse: If True, return incoming connections; else outgoing
+            min_strength: Minimum resonance strength to include
+        """
+        if min_strength is None:
+            min_strength = self.threshold
+        connections: List[Dict[str, any]] = []
+        if reverse:
+            for source, _, data in self.graph.in_edges(node_id, data=True):
+                strength = float(data.get('strength', 0.0))
+                if strength >= min_strength:
+                    connections.append({
+                        'source': source,
+                        'target': node_id,
+                        'strength': strength,
+                        'resonance_type': data.get('resonance_type', 'unknown'),
+                        'components': data.get('components', {})
+                    })
+        else:
+            for _, target, data in self.graph.out_edges(node_id, data=True):
+                strength = float(data.get('strength', 0.0))
+                if strength >= min_strength:
+                    connections.append({
+                        'source': node_id,
+                        'target': target,
+                        'strength': strength,
+                        'resonance_type': data.get('resonance_type', 'unknown'),
+                        'components': data.get('components', {})
+                    })
+        connections.sort(key=lambda c: c['strength'], reverse=True)
+        return connections
+    
+    def get_node_count(self) -> int:
+        return self.graph.number_of_nodes()
+    
+    def get_edge_count(self) -> int:
+        return self.graph.number_of_edges()

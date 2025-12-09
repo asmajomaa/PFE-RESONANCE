@@ -1,9 +1,14 @@
-import torch
-import torch.nn as nn
 import numpy as np
 from typing import Dict, Tuple, Any, List
 import math
-from scipy.spatial.distance import cosine
+
+# Optional torch import; operate with numpy if unavailable
+try:
+    import torch  # type: ignore
+    TORCH_AVAILABLE = True
+except Exception:
+    torch = None  # type: ignore
+    TORCH_AVAILABLE = False
 
 class ResonanceCalculator:
     """
@@ -42,87 +47,135 @@ class ResonanceCalculator:
             'definition': {'theory': 0.9, 'example': 0.5}
         }
     
-    def calculate_resonance_strength(self, 
-                                   signature1: Dict[str, Any],
-                                   signature2: Dict[str, Any],
-                                   metadata1: Dict[str, Any] = None,
-                                   metadata2: Dict[str, Any] = None) -> float:
-        """
-        Calculate comprehensive resonance strength between two educational elements
-        """
+    def calculate_resonance(self,
+                            signature1: Dict[str, Any],
+                            signature2: Dict[str, Any],
+                            metadata1: Dict[str, Any] = None,
+                            metadata2: Dict[str, Any] = None) -> Dict[str, Any]:
+        """Compute full resonance metrics and return a structured dict."""
         if metadata1 is None:
-            metadata1 = {}
+            metadata1 = signature1.get('metadata', {})
         if metadata2 is None:
-            metadata2 = {}
+            metadata2 = signature2.get('metadata', {})
         
-        # 1. Conceptual similarity (embedding cosine similarity)
-        conceptual_sim = self._calculate_conceptual_similarity(
-            signature1['signature'], 
-            signature2['signature']
-        )
+        # Convert inputs
+        sig1_raw = signature1.get('signature', signature1.get('embedding'))
+        sig2_raw = signature2.get('signature', signature2.get('embedding'))
+        freq1_raw = signature1.get('frequencies', signature1.get('frequency_profile'))
+        freq2_raw = signature2.get('frequencies', signature2.get('frequency_profile'))
         
-        # 2. Harmonic match from frequency analysis
-        harmonic_match = self._calculate_harmonic_match(
-            signature1['frequencies'],
-            signature2['frequencies']
-        )
+        sig1 = self._to_array(sig1_raw)
+        sig2 = self._to_array(sig2_raw)
+        freq1 = self._to_array(freq1_raw)
+        freq2 = self._to_array(freq2_raw)
         
-        # 3. Temporal proximity
-        temporal_proximity = self._calculate_temporal_proximity(
-            metadata1, metadata2
-        )
+        # Component scores
+        conceptual_sim = self._calculate_conceptual_similarity(sig1, sig2)
+        harmonic_match = self._calculate_harmonic_match(freq1, freq2)
+        temporal_proximity = self._calculate_temporal_proximity(metadata1, metadata2)
+        pedagogical_alignment = self._calculate_pedagogical_alignment(metadata1, metadata2)
+        content_compatibility = self._calculate_content_compatibility(metadata1, metadata2)
         
-        # 4. Pedagogical alignment
-        pedagogical_alignment = self._calculate_pedagogical_alignment(
-            metadata1, metadata2
-        )
-        
-        # 5. Content compatibility
-        content_compatibility = self._calculate_content_compatibility(
-            metadata1, metadata2
-        )
-        
-        # Weighted combination
+        # Strength
         weights = self.config['weights']
-        resonance_strength = (
+        strength = (
             weights['conceptual_similarity'] * conceptual_sim +
             weights['harmonic_match'] * harmonic_match +
             weights['temporal_proximity'] * temporal_proximity +
             weights['pedagogical_alignment'] * (pedagogical_alignment + content_compatibility) / 2
         )
+        strength = self._apply_nonlinear_scaling(strength)
+        strength = max(0.0, min(1.0, strength))
         
-        # Apply nonlinear scaling for stronger differentiation
-        resonance_strength = self._apply_nonlinear_scaling(resonance_strength)
+        components = {
+            'conceptual_similarity': float(conceptual_sim),
+            'harmonic_match': float(harmonic_match),
+            'temporal_proximity': float(temporal_proximity),
+            'pedagogical_alignment': float(pedagogical_alignment),
+            'content_compatibility': float(content_compatibility)
+        }
         
-        return max(0.0, min(1.0, resonance_strength))
+        # Type classification (heuristic)
+        resonance_type = self.classify_resonance_type({
+            'strength': strength,
+            'semantic_score': float(conceptual_sim),
+            'frequency_score': float(harmonic_match),
+            'temporal_score': float(temporal_proximity),
+            'components': components
+        })
+        
+        return {
+            'strength': float(strength),
+            'semantic_score': float(conceptual_sim),
+            'frequency_score': float(harmonic_match),
+            'temporal_score': float(temporal_proximity),
+            'type': resonance_type,
+            'components': components
+        }
     
-    def _calculate_conceptual_similarity(self, sig1: torch.Tensor, sig2: torch.Tensor) -> float:
-        """Calculate enhanced conceptual similarity"""
-        if sig1.dim() > 1:
-            sig1 = sig1.flatten()
-        if sig2.dim() > 1:
-            sig2 = sig2.flatten()
-            
+    def classify_resonance_type(self, resonance: Dict[str, Any]) -> str:
+        """Classify resonance type based on component scores.
+        Returns one of: prerequisite, reinforcement, application, example, extension, contrast, review, unknown.
+        """
+        sem = float(resonance.get('semantic_score', 0.0))
+        freq = float(resonance.get('frequency_score', 0.0))
+        temp = float(resonance.get('temporal_score', 0.0))
+        strength = float(resonance.get('strength', 0.0))
+        components = resonance.get('components', {})
+        content_compat = float(components.get('content_compatibility', resonance.get('content_compatibility', 0.0)))
+        
+        if strength >= 0.8 and sem >= 0.75 and freq >= 0.7:
+            return 'reinforcement'
+        if sem >= 0.75 and content_compat >= 0.7:
+            return 'application'
+        if sem >= 0.7 and freq >= 0.65:
+            return 'example'
+        if sem >= 0.7 and temp < 0.3:
+            return 'review'
+        if sem >= 0.6 and freq >= 0.6 and strength >= 0.6:
+            return 'extension'
+        # If none match strongly, default based on semantic strength
+        if sem >= 0.8:
+            return 'prerequisite'
+        if sem >= 0.5:
+            return 'contrast'
+        return 'unknown'
+    
+    def _to_array(self, x) -> np.ndarray:
+        """Convert inputs to numpy float32 arrays."""
+        if TORCH_AVAILABLE and isinstance(x, torch.Tensor):  # type: ignore
+            return x.detach().cpu().numpy().astype(np.float32)
+        if isinstance(x, np.ndarray):
+            return x.astype(np.float32)
+        if isinstance(x, list):
+            return np.asarray(x, dtype=np.float32)
+        raise TypeError(f"Unsupported data type for array conversion: {type(x)}")
+    
+    def _calculate_conceptual_similarity(self, sig1, sig2) -> float:
+        """Calculate enhanced conceptual similarity (numpy implementation)."""
+        a = self._to_array(sig1).flatten()
+        b = self._to_array(sig2).flatten()
         # Cosine similarity
-        cos_sim = torch.nn.functional.cosine_similarity(
-            sig1.unsqueeze(0), 
-            sig2.unsqueeze(0)
-        ).item()
-        
-        # Add magnitude consideration (normalized dot product)
-        norm1 = torch.norm(sig1).item()
-        norm2 = torch.norm(sig2).item()
+        denom = (np.linalg.norm(a) * np.linalg.norm(b)) or 1e-8
+        cos_sim = float(np.dot(a, b) / denom)
+        # Magnitude similarity
+        norm1 = float(np.linalg.norm(a))
+        norm2 = float(np.linalg.norm(b))
         magnitude_similarity = 1.0 - abs(norm1 - norm2) / max(norm1, norm2, 1e-8)
-        
-        # Combined similarity
         combined_sim = 0.7 * cos_sim + 0.3 * magnitude_similarity
-        
         return max(0.0, combined_sim)
     
-    def _calculate_harmonic_match(self, freq1: torch.Tensor, freq2: torch.Tensor) -> float:
+    def _calculate_harmonic_match(self, freq1, freq2) -> float:
         """Calculate harmonic relationships with educational context"""
-        freq1_np = freq1.detach().numpy().flatten()
-        freq2_np = freq2.detach().numpy().flatten()
+        # Accept both torch tensors and numpy arrays
+        if TORCH_AVAILABLE and isinstance(freq1, torch.Tensor):  # type: ignore
+            freq1_np = freq1.detach().cpu().numpy().flatten()
+        else:
+            freq1_np = np.asarray(freq1).flatten()
+        if TORCH_AVAILABLE and isinstance(freq2, torch.Tensor):  # type: ignore
+            freq2_np = freq2.detach().cpu().numpy().flatten()
+        else:
+            freq2_np = np.asarray(freq2).flatten()
         
         harmonic_score = 0.0
         harmonic_ratios = [0.5, 0.67, 1.0, 1.5, 2.0, 3.0]
