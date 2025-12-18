@@ -1,0 +1,11 @@
+version: '3.8'
+
+services:
+  resonance-api:
+    build: .
+    ports:
+      - "5000:5000"
+    volumes:
+      - "C:/Users/choua/Desktop/lessons/base de donnée:/app/lessons"
+    environment:
+      - PYTHONUNBUFFERED=1

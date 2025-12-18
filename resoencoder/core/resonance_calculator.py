@@ -1,5 +1,5 @@
 import numpy as np
-from typing import Dict, Tuple, Any, List
+from typing import Dict, Tuple, Any, List, Optional
 import math
 
 # Optional torch import; operate with numpy if unavailable
@@ -12,20 +12,29 @@ except Exception:
 
 class ResonanceCalculator:
     """
-    Advanced resonance calculation with educational context awareness
+    Advanced resonance calculation with educational context awareness and adaptive weights (Brain Plasticity).
     """
     
     def __init__(self, config: Dict[str, Any] = None):
-        self.config = config or {
-            'weights': {
-                'conceptual_similarity': 0.35,
-                'harmonic_match': 0.30,
-                'temporal_proximity': 0.15,
-                'pedagogical_alignment': 0.20
-            },
-            'harmonic_threshold': 0.1,
-            'temporal_decay_days': 7.0
+        self.config = config or {}
+        
+        # Initialize weights (Plasticity: these can change)
+        # Default weights sum to 1.0
+        default_weights = {
+            'conceptual_similarity': 0.35,
+            'harmonic_match': 0.30,
+            'temporal_proximity': 0.15,
+            'pedagogical_alignment': 0.10,
+            'content_compatibility': 0.10
         }
+        self.weights = self.config.get('weights', default_weights)
+        
+        # Learning parameters
+        self.learning_rate = self.config.get('learning_rate', 0.05)
+        
+        # Configuration
+        self.harmonic_threshold = self.config.get('harmonic_threshold', 0.1)
+        self.temporal_decay_days = self.config.get('temporal_decay_days', 7.0)
         
         # Pedagogical relationship strengths
         self.pedagogical_relationships = {
@@ -76,14 +85,22 @@ class ResonanceCalculator:
         pedagogical_alignment = self._calculate_pedagogical_alignment(metadata1, metadata2)
         content_compatibility = self._calculate_content_compatibility(metadata1, metadata2)
         
-        # Strength
-        weights = self.config['weights']
+        # Weighted Strength Calculation
+        # Normalize weights sum to 1.0 just in case
+        total_weight = sum(self.weights.values())
+        if total_weight > 0:
+            norm_weights = {k: v / total_weight for k, v in self.weights.items()}
+        else:
+            norm_weights = self.weights # Should not happen if initialized correctly
+        
         strength = (
-            weights['conceptual_similarity'] * conceptual_sim +
-            weights['harmonic_match'] * harmonic_match +
-            weights['temporal_proximity'] * temporal_proximity +
-            weights['pedagogical_alignment'] * (pedagogical_alignment + content_compatibility) / 2
+            norm_weights.get('conceptual_similarity', 0.35) * conceptual_sim +
+            norm_weights.get('harmonic_match', 0.30) * harmonic_match +
+            norm_weights.get('temporal_proximity', 0.15) * temporal_proximity +
+            norm_weights.get('pedagogical_alignment', 0.10) * pedagogical_alignment +
+            norm_weights.get('content_compatibility', 0.10) * content_compatibility
         )
+        
         strength = self._apply_nonlinear_scaling(strength)
         strength = max(0.0, min(1.0, strength))
         
@@ -112,11 +129,59 @@ class ResonanceCalculator:
             'type': resonance_type,
             'components': components
         }
-    
-    def classify_resonance_type(self, resonance: Dict[str, Any]) -> str:
-        """Classify resonance type based on component scores.
-        Returns one of: prerequisite, reinforcement, application, example, extension, contrast, review, unknown.
+
+    def adjust_weights(self, 
+                      signature1: Dict[str, Any], 
+                      signature2: Dict[str, Any], 
+                      user_feedback: float):
         """
+        Adjust weights based on user feedback (Brain Plasticity).
+        
+        Args:
+            signature1: First item signature
+            signature2: Second item signature
+            user_feedback: Float 0.0 (bad connection) to 1.0 (perfect connection)
+        """
+        # Calculate current resonance to see "why" we made the connection
+        resonance = self.calculate_resonance(signature1, signature2)
+        current_strength = resonance['strength']
+        components = resonance['components']
+        
+        # Error: Difference between what user wants (feedback) and what we calculated
+        error = user_feedback - current_strength
+        
+        # Update weights
+        # Gradient descent step: weight += learning_rate * error * input_score
+        for name, score in components.items():
+            if name in self.weights:
+                change = self.learning_rate * error * score
+                self.weights[name] += change
+                
+                # Ensure non-negative
+                self.weights[name] = max(0.01, self.weights[name])
+        
+        # Renormalize weights to sum to 1.0
+        total = sum(self.weights.values())
+        if total > 0:
+            for k in self.weights:
+                self.weights[k] /= total
+                
+        # print(f"Updated weights: {self.weights}") # Optional logging
+
+    def get_weights(self) -> Dict[str, float]:
+        """Returns the current weights of the resonance components."""
+        return self.weights.copy()
+
+    def set_weights(self, new_weights: Dict[str, float]):
+        """Sets new weights for the resonance components."""
+        total = sum(new_weights.values())
+        if total <= 0:
+            raise ValueError("Weights must sum to > 0")
+        
+        self.weights = {k: v / total for k, v in new_weights.items()}
+
+    def classify_resonance_type(self, resonance: Dict[str, Any]) -> str:
+        """Classify resonance type based on component scores."""
         sem = float(resonance.get('semantic_score', 0.0))
         freq = float(resonance.get('frequency_score', 0.0))
         temp = float(resonance.get('temporal_score', 0.0))
@@ -149,12 +214,17 @@ class ResonanceCalculator:
             return x.astype(np.float32)
         if isinstance(x, list):
             return np.asarray(x, dtype=np.float32)
+        # Handle None or other types gracefully if possible, or raise
+        if x is None:
+            return np.array([], dtype=np.float32)
         raise TypeError(f"Unsupported data type for array conversion: {type(x)}")
     
     def _calculate_conceptual_similarity(self, sig1, sig2) -> float:
         """Calculate enhanced conceptual similarity (numpy implementation)."""
-        a = self._to_array(sig1).flatten()
-        b = self._to_array(sig2).flatten()
+        if sig1.size == 0 or sig2.size == 0:
+            return 0.0
+        a = sig1.flatten()
+        b = sig2.flatten()
         # Cosine similarity
         denom = (np.linalg.norm(a) * np.linalg.norm(b)) or 1e-8
         cos_sim = float(np.dot(a, b) / denom)
@@ -167,22 +237,21 @@ class ResonanceCalculator:
     
     def _calculate_harmonic_match(self, freq1, freq2) -> float:
         """Calculate harmonic relationships with educational context"""
-        # Accept both torch tensors and numpy arrays
-        if TORCH_AVAILABLE and isinstance(freq1, torch.Tensor):  # type: ignore
-            freq1_np = freq1.detach().cpu().numpy().flatten()
-        else:
-            freq1_np = np.asarray(freq1).flatten()
-        if TORCH_AVAILABLE and isinstance(freq2, torch.Tensor):  # type: ignore
-            freq2_np = freq2.detach().cpu().numpy().flatten()
-        else:
-            freq2_np = np.asarray(freq2).flatten()
+        if freq1.size == 0 or freq2.size == 0:
+            return 0.0
+            
+        freq1_np = freq1.flatten()
+        freq2_np = freq2.flatten()
         
         harmonic_score = 0.0
         harmonic_ratios = [0.5, 0.67, 1.0, 1.5, 2.0, 3.0]
         
         # Frequency band correlations
-        correlation = np.corrcoef(freq1_np, freq2_np)[0, 1]
-        if np.isnan(correlation):
+        if len(freq1_np) > 1 and len(freq2_np) > 1:
+            correlation = np.corrcoef(freq1_np, freq2_np)[0, 1]
+            if np.isnan(correlation):
+                correlation = 0.0
+        else:
             correlation = 0.0
         
         correlation_score = max(0.0, (correlation + 1) / 2)  # Convert to 0-1
@@ -191,7 +260,7 @@ class ResonanceCalculator:
         ratio_matches = 0
         for i in range(len(freq1_np)):
             for j in range(len(freq2_np)):
-                if freq1_np[i] < self.config['harmonic_threshold'] or freq2_np[j] < self.config['harmonic_threshold']:
+                if freq1_np[i] < self.harmonic_threshold or freq2_np[j] < self.harmonic_threshold:
                     continue
                     
                 ratio = freq1_np[i] / (freq2_np[j] + 1e-8)
@@ -229,12 +298,14 @@ class ResonanceCalculator:
                 time2 = datetime.fromisoformat(time2.replace('Z', '+00:00')).timestamp()
             except:
                 return 0.5
-        
+        elif hasattr(time1, 'timestamp'): # datetime object
+            time1 = time1.timestamp()
+            time2 = time2.timestamp()
+            
         time_diff = abs(time1 - time2)
         
         # Exponential decay with educational context
-        # Learning concepts have longer temporal relevance
-        decay_constant = self.config['temporal_decay_days'] * 24 * 3600  # Convert to seconds
+        decay_constant = self.temporal_decay_days * 24 * 3600  # Convert to seconds
         temporal_proximity = math.exp(-time_diff / decay_constant)
         
         # Boost if same learning session (within 1 hour)
@@ -313,11 +384,8 @@ class ResonanceCalculator:
         path_candidates = []
         
         for i, item in enumerate(current_items):
-            strength = self.calculate_resonance_strength(
-                item, target_item,
-                item.get('metadata', {}),
-                target_item.get('metadata', {})
-            )
+            resonance = self.calculate_resonance(item, target_item)
+            strength = resonance['strength']
             
             # Generate learning recommendation
             recommendation = self._generate_path_recommendation(strength, item, target_item)
@@ -355,12 +423,8 @@ class ResonanceCalculator:
         # Calculate average pairwise resonance
         for i in range(len(items)):
             for j in range(i + 1, len(items)):
-                resonance = self.calculate_resonance_strength(
-                    items[i], items[j],
-                    items[i].get('metadata', {}),
-                    items[j].get('metadata', {})
-                )
-                total_resonance += resonance
+                resonance = self.calculate_resonance(items[i], items[j])
+                total_resonance += resonance['strength']
                 pair_count += 1
         
         return total_resonance / pair_count if pair_count > 0 else 0.0
