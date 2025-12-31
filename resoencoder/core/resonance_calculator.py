@@ -10,6 +10,14 @@ except Exception:
     torch = None  # type: ignore
     TORCH_AVAILABLE = False
 
+# Import Triton Kernels (Optional)
+try:
+    from . import triton_kernels
+    TRITON_AVAILABLE = triton_kernels.check_triton_availability()
+except ImportError:
+    triton_kernels = None
+    TRITON_AVAILABLE = False
+
 class ResonanceCalculator:
     """
     Advanced resonance calculation with educational context awareness and adaptive weights (Brain Plasticity).
@@ -235,14 +243,28 @@ class ResonanceCalculator:
         combined_sim = 0.7 * cos_sim + 0.3 * magnitude_similarity
         return max(0.0, combined_sim)
     
+        # Combine correlation and harmonic matching
+        combined_harmonic = 0.6 * min(harmonic_score, 1.0) + 0.4 * correlation_score
+        
+        return min(1.0, combined_harmonic)
+    
     def _calculate_harmonic_match(self, freq1, freq2) -> float:
-        """Calculate harmonic relationships with educational context"""
-        if freq1.size == 0 or freq2.size == 0:
+        """Calculate harmonic relationships with educational context (Triton Accelerated)"""
+        
+        # Check for Triton Acceleration
+        if TRITON_AVAILABLE and TORCH_AVAILABLE:
+            # If inputs are torch tensors and on CUDA, use Triton
+            if isinstance(freq1, torch.Tensor) and isinstance(freq2, torch.Tensor):
+                if freq1.is_cuda and freq2.is_cuda:
+                    return triton_kernels.calculate_harmonic_triton(freq1, freq2)
+        
+        # Fallback to NumPy implementation
+        freq1_np = self._to_array(freq1).flatten()
+        freq2_np = self._to_array(freq2).flatten()
+        
+        if freq1_np.size == 0 or freq2_np.size == 0:
             return 0.0
             
-        freq1_np = freq1.flatten()
-        freq2_np = freq2.flatten()
-        
         harmonic_score = 0.0
         harmonic_ratios = [0.5, 0.67, 1.0, 1.5, 2.0, 3.0]
         

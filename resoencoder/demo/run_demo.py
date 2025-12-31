@@ -7,6 +7,15 @@ Runs all components together in an integrated demo
 import os
 import sys
 import time
+import argparse
+import io
+
+# Force UTF-8 stdout for Windows
+if sys.platform == 'win32':
+    sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8', errors='replace')
+    sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding='utf-8', errors='replace')
+
+from pathlib import Path
 
 # Add parent directory to path to import local modules
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
