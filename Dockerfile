@@ -1,42 +1,37 @@
-# Base image
-FROM python:3.11-slim
 
-# Metadata
-LABEL maintainer="developer@example.com"
+# Use lightweight Python image
+FROM python:3.10-slim
 
-# Ensure pip is up-to-date
-RUN python -m pip install --upgrade pip setuptools
+WORKDIR /app
 
-# Install system deps (if any)
+# Install system build dependencies (often needed for NumPy/Pandas)
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
     && rm -rf /var/lib/apt/lists/*
 
-# Create app directory
-WORKDIR /app
+# Install Python Dependencies
+# 1. Server deps
+COPY server/requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
 
-# Copy requirements and install
-COPY resoencoder/requirements.txt /app/requirements.txt
-RUN pip install --no-cache-dir -r /app/requirements.txt
+# 2. Engine core deps (Explicitly adding torch cpu for smaller image size if no gpu)
+# Note: For production GPU usage, use pytorch/pytorch base image instead.
+RUN pip install --no-cache-dir \
+    torch \
+    sentence-transformers \
+    networkx \
+    numpy \
+    scikit-learn
 
-# Copy the source
-COPY resoencoder /app/resoencoder
+# Copy Application Code
+COPY resoencoder/ ./resoencoder/
+COPY server/ ./server/
 
-# Copy entrypoint script (used to switch modes and read APP_PORT)
-COPY scripts/docker-entrypoint.sh /app/docker-entrypoint.sh
-RUN chmod +x /app/docker-entrypoint.sh
+# Environment
+ENV PYTHONPATH=/app
+ENV PORT=8000
 
-# Set environment
-ENV PYTHONUNBUFFERED=1
-ENV PYTHONDONTWRITEBYTECODE=1
-
-# Default command: run the fast test suite
-ENV APP_HOST=0.0.0.0
-ENV APP_PORT=8000
-
-# Default can run tests or the web server if APP_MODE=server
-ARG APP_MODE=test
-ENV APP_PORT=8000
 EXPOSE 8000
-ENTRYPOINT ["/app/docker-entrypoint.sh"]
-CMD ["test"]
+
+# Start Server
+CMD ["uvicorn", "server.main:app", "--host", "0.0.0.0", "--port", "8000"]
