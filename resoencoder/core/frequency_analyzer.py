@@ -43,26 +43,37 @@ class EducationalFrequencyAnalyzer(nn.Module):
         """Convert embeddings to educational frequency patterns"""
         return self.frequency_net(embeddings)
     
-    def analyze_educational_profile(self, frequencies: torch.Tensor) -> Dict[str, Any]:
+    def _to_numpy(self, data: Any) -> np.ndarray:
+        """Helper to convert torch.Tensor or list to numpy.ndarray safely."""
+        if isinstance(data, np.ndarray):
+            return data
+        try:
+            if torch is not None and torch.is_tensor(data):
+                return data.detach().cpu().numpy()
+        except:
+            pass
+        return np.array(data)
+
+    def analyze_educational_profile(self, frequencies: Any) -> Dict[str, Any]:
         """Analyze the educational profile from frequency patterns"""
-        if len(frequencies.shape) > 1:
-            frequencies = frequencies.mean(dim=0)
+        freq_np = self._to_numpy(frequencies)
         
-        freq_np = frequencies.detach().numpy()
+        if len(freq_np.shape) > 1:
+            freq_np = freq_np.mean(axis=0)
         
         # Calculate energy in each educational concept band
         band_energies = {}
         total_energy = 0.0
         
         for band_name, band_indices in self.concept_bands.items():
-            band_energy = np.sum(freq_np[band_indices])
+            band_energy = float(np.sum(freq_np[band_indices]))
             band_energies[band_name] = band_energy
             total_energy += band_energy
         
         # Normalize energies
         if total_energy > 0:
             normalized_energies = {
-                band: energy / total_energy 
+                band: float(energy / total_energy)
                 for band, energy in band_energies.items()
             }
         else:
@@ -80,38 +91,38 @@ class EducationalFrequencyAnalyzer(nn.Module):
             'creative': 0.9
         }
         
-        difficulty = sum(
+        difficulty = float(sum(
             energy * difficulty_weights[band] 
             for band, energy in normalized_energies.items()
-        )
+        ))
         
         return {
             'concept_distribution': normalized_energies,
             'primary_learning_type': primary_type,
             'estimated_difficulty': min(difficulty, 1.0),
-            'frequency_entropy': self._calculate_frequency_entropy(freq_np)
+            'frequency_entropy': float(self._calculate_frequency_entropy(freq_np))
         }
     
     def _calculate_frequency_entropy(self, frequencies: np.ndarray) -> float:
         """Calculate entropy of frequency distribution (measure of complexity)"""
         # Normalize frequencies to probability distribution
-        freq_sum = np.sum(frequencies)
+        freq_sum = float(np.sum(frequencies))
         if freq_sum == 0:
             return 0.0
         
-        prob_dist = frequencies / freq_sum
+        prob_dist = frequencies / (freq_sum + 1e-8)
         
         # Calculate Shannon entropy
-        entropy = -np.sum(prob_dist * np.log(prob_dist + 1e-8))
+        entropy = -float(np.sum(prob_dist * np.log(prob_dist + 1e-8)))
         
         # Normalize to 0-1 range
-        max_entropy = np.log(len(frequencies))
-        return entropy / max_entropy if max_entropy > 0 else 0.0
+        max_entropy = float(np.log(len(frequencies)))
+        return float(entropy / max_entropy) if max_entropy > 0 else 0.0
     
-    def calculate_educational_harmony(self, freq1: torch.Tensor, freq2: torch.Tensor) -> Dict[str, float]:
+    def calculate_educational_harmony(self, freq1: Any, freq2: Any) -> Dict[str, float]:
         """Calculate harmonic relationships between two educational frequency patterns"""
-        freq1_np = freq1.detach().numpy().flatten()
-        freq2_np = freq2.detach().numpy().flatten()
+        freq1_np = self._to_numpy(freq1).flatten()
+        freq2_np = self._to_numpy(freq2).flatten()
         
         harmonic_scores = {}
         total_harmony = 0.0

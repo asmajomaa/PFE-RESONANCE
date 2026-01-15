@@ -1,7 +1,13 @@
 
 import sys
 import os
+import io
 from contextlib import asynccontextmanager
+
+# Force UTF-8 for Windows console
+if sys.platform == 'win32':
+    sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
+    sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding='utf-8')
 from fastapi import FastAPI, UploadFile, File, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
@@ -109,24 +115,79 @@ async def get_graph():
     nodes = []
     links = []
     
+    # Unique nodes by label/filename to avoid clutter in the sidebar
+    # (Though we keep all in the graph for structure)
+    seen_labels = set()
     for node_id in G.nodes():
         node_attr = G.nodes[node_id]
-        # Basic info for visualizer
+        content_type = node_attr.get('type', 'theory')
+        
+        # Mapping types to groups for coloring in the 3D field
+        group_map = {'theory': 1, 'exercise': 2, 'code': 3, 'example': 4}
+        group = group_map.get(content_type, 1)
+        
         nodes.append({
-            "id": node_id,
-            "type": node_attr.get('type', 'unknown'),
+            "id": int(node_id),
+            "type": content_type,
+            "group": group,
+            "val": 15, # Attraction weight/visual size
             "label": node_attr.get('metadata', {}).get('filename', f"Node {node_id}"),
-            # We could add "frequency_color" here later
         })
         
     for u, v, data in G.edges(data=True):
         links.append({
-            "source": u,
-            "target": v,
-            "value": data.get('weight', 0) # This is distance (1-resonance)
+            "source": int(u),
+            "target": int(v),
+            "value": float(data.get('weight', 0.5))
         })
         
     return {"nodes": nodes, "links": links}
+
+@app.get("/insights/{node_id}")
+async def get_node_insights(node_id: int):
+    """
+    Return detailed insights for a specific node (Frequency Analysis, Summary, etc.)
+    """
+    if not engine:
+        raise HTTPException(status_code=503, detail="Engine not initialized")
+    
+    try:
+        # Get node data from graph
+        node_data = engine.graph.get_node(node_id)
+        if not node_data:
+            return {
+                "id": node_id,
+                "label": f"Node {node_id}",
+                "message": "Node not found in graph."
+            }
+            
+        signature = node_data.get('signature')
+        if not signature:
+            return {
+                "id": node_id,
+                "label": node_data.get('metadata', {}).get('filename', f"Node {node_id}"),
+                "message": "Resonance signature not found for this node."
+            }
+            
+        # Analyze frequency profile
+        analysis = engine.encoder.frequency_analyzer.analyze_educational_profile(
+            signature['frequency_profile']
+        )
+        
+        # Generate a quick summary via tuner
+        summary = engine.tuner.generate_summary(node_id, num_sentences=3)
+        
+        return {
+            "id": node_id,
+            "filename": signature.get('metadata', {}).get('filename', "Unknown"),
+            "type": signature.get('type', 'theory'),
+            "analysis": analysis,
+            "summary": summary,
+            "frequency_profile": signature['frequency_profile'].tolist()
+        }
+    except Exception as e:
+        print(f"Error getting insights: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
 
 if __name__ == "__main__":
     import uvicorn

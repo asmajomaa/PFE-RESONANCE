@@ -9,39 +9,14 @@ const ForceGraph3D = dynamic(() => import('react-force-graph-3d'), {
     ssr: false
 });
 
-export default function ResonanceField() {
-    const [data, setData] = useState<{ nodes: any[], links: any[] }>({ nodes: [], links: [] });
+interface ResonanceFieldProps {
+    data: { nodes: any[], links: any[] };
+    onNodeSelect: (id: number) => void;
+}
+
+export default function ResonanceField({ data, onNodeSelect }: ResonanceFieldProps) {
     const graphRef = useRef<any>(null);
 
-    useEffect(() => {
-        // Determine API URL (localhost in dev)
-        const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
-
-        // Fetch Graph Data
-        fetch(`${API_URL}/graph`)
-            .then(res => res.json())
-            .then(graphData => {
-                setData(graphData);
-            })
-            .catch(err => {
-                console.error("Failed to fetch graph:", err);
-                // Fallback dummy data for demo
-                setData({
-                    nodes: [
-                        { id: 0, label: "Machine Learning 101", group: 1, val: 20 },
-                        { id: 1, label: "Linear Regression Ex", group: 2, val: 10 },
-                        { id: 2, label: "Gradient Descent", group: 1, val: 15 },
-                        { id: 3, label: "Python Code", group: 3, val: 10 }
-                    ],
-                    links: [
-                        { source: 0, target: 1 },
-                        { source: 2, target: 1 },
-                        { source: 2, target: 3 },
-                        { source: 0, target: 2 }
-                    ]
-                })
-            });
-    }, []);
 
     return (
         <div className="w-full h-full bg-white relative">
@@ -60,6 +35,9 @@ export default function ResonanceField() {
                 backgroundColor="#ffffff"
                 showNavInfo={false}
                 onNodeClick={(node: any) => {
+                    // Trigger selection handler
+                    onNodeSelect(node.id);
+
                     // Focus camera on node
                     if (graphRef.current) {
                         const distance = 40;
