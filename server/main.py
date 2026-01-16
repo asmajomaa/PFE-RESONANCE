@@ -29,9 +29,9 @@ async def lifespan(app: FastAPI):
     """
     global engine
     print("🚀 Initializing Resonance Engine (Web Backend)...")
-    # Initialize with default settings (CPU/GPU auto-detect via Torch)
-    # Using 64 bands as per architectural spec
-    engine = ResonanceEngine(frequency_dim=64)
+    # Upgraded to 128 bands with mHC (Manifold-Constrained) stabilization
+    engine = ResonanceEngine(frequency_dim=128)
+    print("✨ mHC Manifold Stabilization Active")
     yield
     print("🛑 Shutting down Resonance Engine...")
     engine = None
@@ -142,6 +142,36 @@ async def get_graph():
         })
         
     return {"nodes": nodes, "links": links}
+
+@app.get("/quiz/{node_id}")
+async def get_quiz(node_id: int):
+    if not engine:
+        raise HTTPException(status_code=503, detail="Engine not initialized")
+    try:
+        quiz = engine.tuner.generate_quiz(node_id)
+        return {"id": node_id, "quiz": quiz}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.get("/qcm/{node_id}")
+async def get_qcm(node_id: int):
+    if not engine:
+        raise HTTPException(status_code=503, detail="Engine not initialized")
+    try:
+        qcm = engine.tuner.generate_qcm(node_id)
+        return {"id": node_id, "qcm": qcm}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.get("/exercises/{node_id}")
+async def get_exercises(node_id: int):
+    if not engine:
+        raise HTTPException(status_code=503, detail="Engine not initialized")
+    try:
+        exercises = engine.tuner.generate_exercises(node_id)
+        return {"id": node_id, "exercises": exercises}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
 
 @app.get("/insights/{node_id}")
 async def get_node_insights(node_id: int):

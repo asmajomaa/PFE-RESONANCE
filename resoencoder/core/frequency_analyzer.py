@@ -10,38 +10,91 @@ class EducationalFrequencyAnalyzer(nn.Module):
     Simulates harmonic patterns in learning concepts
     """
     
-    def __init__(self, input_dim: int = 256, num_frequency_bands: int = 64):
+    def __init__(
+        self, 
+        input_dim: int = 256, 
+        num_frequency_bands: int = 64,
+        hidden_dim: int = 256,
+        num_layers: int = 4,
+        dropout: float = 0.1
+    ):
         super().__init__()
         self.input_dim = input_dim
         self.num_bands = num_frequency_bands
+        self.hidden_dim = hidden_dim
+        self.num_layers = num_layers
+        self.dropout_rate = dropout
         
         # Neural network to learn educational frequency patterns
-        self.frequency_net = nn.Sequential(
-            nn.Linear(input_dim, 128),
-            nn.LayerNorm(128),
-            nn.GELU(),
-            nn.Dropout(0.1),
-            nn.Linear(128, 64),
-            nn.GELU(),
-            nn.Linear(64, num_frequency_bands),
-            nn.Sigmoid()  # Output between 0-1 for each frequency band
-        )
+        layers = []
+        curr_dim = input_dim
         
-        # Educational concept bands
-        self.concept_bands = {
-            "fundamental": list(range(0, 12)),      # Basic definitions, simple concepts
-            "procedural": list(range(12, 28)),      # Step-by-step processes, algorithms
-            "analytical": list(range(28, 44)),      # Analysis, proofs, reasoning                                    
-            "applicative": list(range(44, 56)),     # Practical applications, examples
-            "creative": list(range(56, 64))         # Problem-solving, extensions
+        for i in range(num_layers - 1):
+            layers.extend([
+                nn.Linear(curr_dim, hidden_dim),
+                nn.LayerNorm(hidden_dim),
+                nn.GELU(),
+                nn.Dropout(dropout)
+            ])
+            curr_dim = hidden_dim
+            
+        layers.append(nn.Linear(curr_dim, num_frequency_bands))
+        layers.append(nn.Sigmoid())
+        
+        self.frequency_net = nn.Sequential(*layers)
+        
+        # Educational concept bands (Defined as ratios to be resolution-independent)
+        ratios = {
+            "fundamental": (0.0, 0.1875),
+            "procedural": (0.1875, 0.4375),
+            "analytical": (0.4375, 0.6875),
+            "applicative": (0.6875, 0.875),
+            "creative": (0.875, 1.0)
         }
+        
+        self.concept_bands = {}
+        for band, (start, end) in ratios.items():
+            start_idx = int(start * num_frequency_bands)
+            end_idx = int(end * num_frequency_bands)
+            self.concept_bands[band] = list(range(start_idx, end_idx))
         
         # Harmonic relationships for educational concepts
         self.harmonic_ratios = [0.5, 0.67, 1.0, 1.5, 2.0, 3.0]
         
+        # mHC Manifold Projection Parameters
+        # epsilon controls the "tightness" of the manifold constraint
+        self.manifold_epsilon = 1e-6
+        self.manifold_base = nn.Parameter(torch.ones(num_frequency_bands) / num_frequency_bands)
+        
+    def manifold_projection(self, x: torch.Tensor) -> torch.Tensor:
+        """
+        mHC-inspired Manifold Projection.
+        Ensures the signal stays on a defined educational manifold,
+        preventing 'mode collapse' as frequency resolution scales.
+        """
+        # 1. Identity restoration (Residual shift towards the manifold base)
+        # This keeps the signal 'grounded' in the concept space
+        residual = 0.5 * (x + self.manifold_base)
+        
+        # 2. Project onto the educational energy manifold (L2 normalization constrained)
+        # This ensures the 'Identity Mapping' property of residual connections is preserved
+        norm = torch.norm(residual, p=2, dim=-1, keepdim=True) + self.manifold_epsilon
+        projected = residual / norm
+        
+        return projected
+
     def forward(self, embeddings: torch.Tensor) -> torch.Tensor:
-        """Convert embeddings to educational frequency patterns"""
-        return self.frequency_net(embeddings)
+        """
+        Convert embeddings to educational frequency patterns with mHC stabilization.
+        """
+        # Standard HC generation
+        raw_frequencies = self.frequency_net(embeddings)
+        
+        # Apply Manifold Constraint (mHC)
+        # This ensures that deep/wide educational networks remain stable
+        stable_frequencies = self.manifold_projection(raw_frequencies)
+        
+        return stable_frequencies
     
     def _to_numpy(self, data: Any) -> np.ndarray:
         """Helper to convert torch.Tensor or list to numpy.ndarray safely."""

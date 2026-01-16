@@ -39,14 +39,35 @@ export default function Home() {
   const handleNodeSelect = async (id: number) => {
     setIsLoading(true);
     try {
-      const res = await fetch(`${API_URL}/insights/${id}`);
-      const info = await res.json();
-      setSelectedNode(info);
+      const [insightsRes, quizRes, qcmRes, exercisesRes] = await Promise.all([
+        fetch(`${API_URL}/insights/${id}`),
+        fetch(`${API_URL}/quiz/${id}`),
+        fetch(`${API_URL}/qcm/${id}`),
+        fetch(`${API_URL}/exercises/${id}`)
+      ]);
+
+      const insights = await insightsRes.json();
+      const quiz = await quizRes.json();
+      const qcm = await qcmRes.json();
+      const exercises = await exercisesRes.json();
+
+      setSelectedNode({
+        ...insights,
+        quiz: quiz.quiz || [],
+        qcm: qcm.qcm || [],
+        exercises: exercises.exercises || []
+      });
     } catch (err) {
-      console.error("Failed to fetch insights:", err);
-      // Simple fallback
+      console.error("Failed to fetch node data:", err);
       const basicNode = graphData.nodes.find(n => n.id === id);
-      setSelectedNode({ id, label: basicNode?.label || "Unknown Node", summary: "Failed to load detailed insights." });
+      setSelectedNode({
+        id,
+        label: basicNode?.label || "Unknown Node",
+        summary: "Failed to load detailed insights.",
+        quiz: [],
+        qcm: [],
+        exercises: []
+      });
     } finally {
       setIsLoading(false);
     }

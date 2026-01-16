@@ -1,0 +1,480 @@
+{
+  "documents": [
+    {
+      "text": "A Deep Reinforcement Learning Approach for Ramp Metering Based on Traffic Video Data Ramp metering that uses traffic signals to regulate vehicle flows from the on-ramps has been widely implemented to improve vehicle mobility of the freeway. Previous studies generally update signal timings in real-time based on predefined traffic measures collected by point detectors, such as traffic volumes and occupancies. Comparing with point detectors, traffic cameras-which have been increasingly deployed on road networks-could cover larger areas and provide more detailed traffic information. In this work, we propose a deep reinforcement learning (DRL) method to explore the potential of traffic video data in improving the efficiency of ramp metering. The proposed method uses traffic video frames as inputs and learns the optimal control strategies directly from the high-dimensional visual inputs. A real-world case study demonstrates that, in comparison with a state-of-the-practice method, the proposed DRL method results in 1) lower travel times in the mainline, 2) shorter vehicle queues at the on-ramp, and 3) higher traffic flows downstream of the merging area. The results suggest that the proposed method is able to extract useful information from the video data for better ramp metering controls.",
+      "labels": {
+        "fundamental": 0.05,
+        "procedural": 0.05,
+        "analytical": 0.6,
+        "applicative": 0.0,
+        "creative": 0.3
+      },
+      "difficulty": 8.5,
+      "source": "arxiv_cs.AI",
+      "level": "graduate",
+      "id": "public_0007"
+    },
+    {
+      "text": "On Barycentric transformations of Fano polytopes We introduce the notion of barycentric transformation of Fano polytopes, from which we can assign a certain type to each Fano polytope. The type can be viewed as a measure of the extent to which the given Fano polytope is close to be Kähler-Einstein. In particular, we expect that every Kähler-Einstein or symmetric Fano polytope is of type $B_\\infty$. We verify this expectation for some low dimensional cases. We emphasize that for a Fano polytope $X$ of dimension $1$, $3$ or $5$, $X$ is Kähler-Einstein if and only if it is of type $B_\\infty$.",
+      "labels": {
+        "fundamental": 0.05,
+        "procedural": 0.05,
+        "analytical": 0.6,
+        "applicative": 0.0,
+        "creative": 0.3
+      },
+      "difficulty": 8.5,
+      "source": "arxiv_math.CO",
+      "level": "graduate",
+      "id": "public_0015"
+    },
+    {
+      "text": "Arithmetization of well-formed parenthesis strings. Motzkin Numbers of the Second Kind In this paper, we perform an arithmetization of well-formed parenthesis strings with zeros (Motzkin words) and of corresponding Motzkin paths. The transformations used are reminiscent of Gödel numbering for mathematical objects of some formal language. We construct a Motzkin series that is as close as possible to natural numbers by many formal features. Parenthesis strings are encoded by ternary codes and corresponding natural numbers, Motzkin numbers of the 2nd kind, which made it possible to formalize and simplify the analysis of the successor function, to specify and clarify the procedure for selecting a successor. In the process of arithmetization of well-wormed parenthesis strings, various special numbers appeared. In this regard, in conclusion we will talk a little about numbers of the form $3^n+2$ and mirror numbers $2*3^n+1$.",
+      "labels": {
+        "fundamental": 0.05,
+        "procedural": 0.05,
+        "analytical": 0.6,
+        "applicative": 0.0,
+        "creative": 0.3
+      },
+      "difficulty": 8.5,
+      "source": "arxiv_math.CO",
+      "level": "graduate",
+      "id": "public_0016"
+    },
+    {
+      "text": "Unsupervised in-distribution anomaly detection of new physics through conditional density estimation Anomaly detection is a key application of machine learning, but is generally focused on the detection of outlying samples in the low probability density regions of data. Here we instead present and motivate a method for unsupervised in-distribution anomaly detection using a conditional density estimator, designed to find unique, yet completely unknown, sets of samples residing in high probability density regions. We apply this method towards the detection of new physics in simulated Large Hadron Collider (LHC) particle collisions as part of the 2020 LHC Olympics blind challenge, and show how we detected a new particle appearing in only 0.08% of 1 million collision events. The results we present are our original blind submission to the 2020 LHC Olympics, where it achieved the state-of-the-art performance.",
+      "labels": {
+        "fundamental": 0.05,
+        "procedural": 0.05,
+        "analytical": 0.6,
+        "applicative": 0.0,
+        "creative": 0.3
+      },
+      "difficulty": 8.5,
+      "source": "arxiv_cs.LG",
+      "level": "graduate",
+      "id": "public_0002"
+    },
+    {
+      "text": "Proof by induction: Base case - verify the statement holds for n=1. Inductive step - assume it holds for n=k, then prove it holds for n=k+1. By mathematical induction, the statement is true for all natural numbers.",
+      "labels": {
+        "fundamental": 0.0,
+        "procedural": 0.1,
+        "analytical": 0.8,
+        "applicative": 0.0,
+        "creative": 0.1
+      },
+      "difficulty": 8.0,
+      "source": "synthetic",
+      "level": "advanced",
+      "id": "public_0032"
+    },
+    {
+      "text": "Single-level Optimization For Differential Architecture Search In this paper, we point out that differential architecture search (DARTS) makes gradient of architecture parameters biased for network weights and architecture parameters are updated in different datasets alternatively in the bi-level optimization framework. The bias causes the architecture parameters of non-learnable operations to surpass that of learnable operations. Moreover, using softmax as architecture parameters' activation function and inappropriate learning rate would exacerbate the bias. As a result, it's frequently observed that non-learnable operations are dominated in the search phase. To reduce the bias, we propose to use single-level to replace bi-level optimization and non-competitive activation function like sigmoid to replace softmax. As a result, we could search high-performance architectures steadily. Experiments on NAS Benchmark 201 validate our hypothesis and stably find out nearly the optimal architecture. On DARTS space, we search the state-of-the-art architecture with 77.0% top1 accuracy (training setting follows PDARTS and without any additional module) on ImageNet-1K and steadily search architectures up-to 76.5% top1 accuracy (but not select the best from the searched architectures) which is comparable with current reported best result.",
+      "labels": {
+        "fundamental": 0.05,
+        "procedural": 0.05,
+        "analytical": 0.6,
+        "applicative": 0.0,
+        "creative": 0.3
+      },
+      "difficulty": 8.5,
+      "source": "arxiv_cs.LG",
+      "level": "graduate",
+      "id": "public_0006"
+    },
+    {
+      "text": "Challenge: Design an algorithm that finds the shortest path in a graph with negative edge weights. Consider: What are the limitations of Dijkstra's algorithm? How does Bellman-Ford handle this? Can you improve on the time complexity?",
+      "labels": {
+        "fundamental": 0.0,
+        "procedural": 0.1,
+        "analytical": 0.2,
+        "applicative": 0.1,
+        "creative": 0.6
+      },
+      "difficulty": 9.0,
+      "source": "synthetic",
+      "level": "expert",
+      "id": "public_0034"
+    },
+    {
+      "text": "Sensing with the harmonic oscillator A system obeying the harmonic oscillator equation of motion can be used as a force or proper acceleration sensor. In this short review we derive analytical expressions for the sensitivity of such sensors in a range of different situations, considering noise of thermal and measurement origins and a formalism for dealing with oscillators whose natural frequency $ω_0$ jitters. A special case where the sensitivity can be improved beyond the standard expressions and some applications with examples are also discussed.",
+      "labels": {
+        "fundamental": 0.05,
+        "procedural": 0.05,
+        "analytical": 0.6,
+        "applicative": 0.0,
+        "creative": 0.3
+      },
+      "difficulty": 8.5,
+      "source": "arxiv_physics.class-ph",
+      "level": "graduate",
+      "id": "public_0021"
+    },
+    {
+      "text": "Ensemble model for pre-discharge icd10 coding prediction The translation of medical diagnosis to clinical coding has wide range of applications in billing, aetiology analysis, and auditing. Currently, coding is a manual effort while the automation of such task is not straight forward. Among the challenges are the messy and noisy clinical records, case complexities, along with the huge ICD10 code space. Previous work mainly relied on discharge notes for prediction and was applied to a very limited data scale. We propose an ensemble model incorporating multiple clinical data sources for accurate code predictions. We further propose an assessment mechanism to provide confidence rates in predicted outcomes. Extensive experiments were performed on two new real-world clinical datasets (inpatient &amp; outpatient) with unaltered case-mix distributions from Maharaj Nakorn Chiang Mai Hospital. We obtain multi-label classification accuracies of 0.73 and 0.58 for average precision, 0.56 and 0.35 for F1-scores and 0.71 and 0.4 accuracy in predicting principal diagnosis for inpatient and outpatient datasets respectively.",
+      "labels": {
+        "fundamental": 0.05,
+        "procedural": 0.05,
+        "analytical": 0.6,
+        "applicative": 0.0,
+        "creative": 0.3
+      },
+      "difficulty": 8.5,
+      "source": "arxiv_cs.LG",
+      "level": "graduate",
+      "id": "public_0005"
+    },
+    {
+      "text": "Towards sample-efficient episodic control with DAC-ML The sample-inefficiency problem in Artificial Intelligence refers to the inability of current Deep Reinforcement Learning models to optimize action policies within a small number of episodes. Recent studies have tried to overcome this limitation by adding memory systems and architectural biases to improve learning speed, such as in Episodic Reinforcement Learning. However, despite achieving incremental improvements, their performance is still not comparable to how humans learn behavioral policies. In this paper, we capitalize on the design principles of the Distributed Adaptive Control (DAC) theory of mind and brain to build a novel cognitive architecture (DAC-ML) that, by incorporating a hippocampus-inspired sequential memory system, can rapidly converge to effective action policies that maximize reward acquisition in a challenging foraging task.",
+      "labels": {
+        "fundamental": 0.05,
+        "procedural": 0.05,
+        "analytical": 0.6,
+        "applicative": 0.0,
+        "creative": 0.3
+      },
+      "difficulty": 8.5,
+      "source": "arxiv_stat.ML",
+      "level": "graduate",
+      "id": "public_0029"
+    },
+    {
+      "text": "Detecting Botnet Attacks in IoT Environments: An Optimized Machine Learning Approach The increased reliance on the Internet and the corresponding surge in connectivity demand has led to a significant growth in Internet-of-Things (IoT) devices. The continued deployment of IoT devices has in turn led to an increase in network attacks due to the larger number of potential attack surfaces as illustrated by the recent reports that IoT malware attacks increased by 215.7% from 10.3 million in 2017 to 32.7 million in 2018. This illustrates the increased vulnerability and susceptibility of IoT devices and networks. Therefore, there is a need for proper effective and efficient attack detection and mitigation techniques in such environments. Machine learning (ML) has emerged as one potential solution due to the abundance of data generated and available for IoT devices and networks. Hence, they have significant potential to be adopted for intrusion detection for IoT environments. To that end, this paper proposes an optimized ML-based framework consisting of a combination of Bayesian optimization Gaussian Process (BO-GP) algorithm and decision tree (DT) classification model to detect attacks on IoT devices in an effective and efficient manner. The performance of the proposed framework is evaluated using the Bot-IoT-2018 dataset. Experimental results show that the proposed optimized framework has a high detection accuracy, precision, recall, and F-score, highlighting its effectiveness and robustness for the detection of botnet attacks in IoT environments.",
+      "labels": {
+        "fundamental": 0.05,
+        "procedural": 0.05,
+        "analytical": 0.6,
+        "applicative": 0.0,
+        "creative": 0.3
+      },
+      "difficulty": 8.5,
+      "source": "arxiv_cs.LG",
+      "level": "graduate",
+      "id": "public_0003"
+    },
+    {
+      "text": "Rethink AI-based Power Grid Control: Diving Into Algorithm Design Recently, deep reinforcement learning (DRL)-based approach has shown promisein solving complex decision and control problems in power engineering domain.In this paper, we present an in-depth analysis of DRL-based voltage control fromaspects of algorithm selection, state space representation, and reward engineering.To resolve observed issues, we propose a novel imitation learning-based approachto directly map power grid operating points to effective actions without any interimreinforcement learning process. The performance results demonstrate that theproposed approach has strong generalization ability with much less training time.The agent trained by imitation learning is effective and robust to solve voltagecontrol problem and outperforms the former RL agents.",
+      "labels": {
+        "fundamental": 0.05,
+        "procedural": 0.05,
+        "analytical": 0.6,
+        "applicative": 0.0,
+        "creative": 0.3
+      },
+      "difficulty": 8.5,
+      "source": "arxiv_cs.AI",
+      "level": "graduate",
+      "id": "public_0008"
+    },
+    {
+      "text": "Skeleton-based Approaches based on Machine Vision: A Survey Recently, skeleton-based approaches have achieved rapid progress on the basis of great success in skeleton representation. Plenty of researches focus on solving specific problems according to skeleton features. Some skeleton-based approaches have been mentioned in several overviews on object detection as a non-essential part. Nevertheless, there has not been any thorough analysis of skeleton-based approaches attentively. Instead of describing these techniques in terms of theoretical constructs, we devote to summarizing skeleton-based approaches with regard to application fields and given tasks as comprehensively as possible. This paper is conducive to further understanding of skeleton-based application and dealing with particular issues.",
+      "labels": {
+        "fundamental": 0.05,
+        "procedural": 0.05,
+        "analytical": 0.6,
+        "applicative": 0.0,
+        "creative": 0.3
+      },
+      "difficulty": 8.5,
+      "source": "arxiv_cs.AI",
+      "level": "graduate",
+      "id": "public_0012"
+    },
+    {
+      "text": "Upper Confidence Bounds for Combining Stochastic Bandits We provide a simple method to combine stochastic bandit algorithms. Our approach is based on a \"meta-UCB\" procedure that treats each of $N$ individual bandit algorithms as arms in a higher-level $N$-armed bandit problem that we solve with a variant of the classic UCB algorithm. Our final regret depends only on the regret of the base algorithm with the best regret in hindsight. This approach provides an easy and intuitive alternative strategy to the CORRAL algorithm for adversarial bandits, without requiring the stability conditions imposed by CORRAL on the base algorithms. Our results match lower bounds in several settings, and we provide empirical validation of our algorithm on misspecified linear bandit and model selection problems.",
+      "labels": {
+        "fundamental": 0.05,
+        "procedural": 0.05,
+        "analytical": 0.6,
+        "applicative": 0.0,
+        "creative": 0.3
+      },
+      "difficulty": 8.5,
+      "source": "arxiv_stat.ML",
+      "level": "graduate",
+      "id": "public_0025"
+    },
+    {
+      "text": "Statistics of the separation between sliding rigid rough surfaces: Simulations and extreme value theory approach When a rigid rough solid slides on a rigid rough surface, it experiences a random motion in the direction normal to the average contact plane. Here, through simulations of the separation at single-point contact between self-affine topographies, we characterize the statistical and spectral properties of this normal motion. In particular, its rms amplitude is much smaller than that of the equivalent roughness of the two topographies, and depends on the ratio of the slider's lateral size over a characteristic wavelength of the topography. In addition, due to the non-linearity of the sliding contact process, the normal motion's spectrum contains wavelengths smaller than the smallest wavelength present in the underlying topographies. We show that the statistical properties of the normal motion's amplitude are well captured by a simple analytic model based on the extreme value theory framework, extending its applicability to sliding-contact-related topics.",
+      "labels": {
+        "fundamental": 0.05,
+        "procedural": 0.05,
+        "analytical": 0.6,
+        "applicative": 0.0,
+        "creative": 0.3
+      },
+      "difficulty": 8.5,
+      "source": "arxiv_physics.class-ph",
+      "level": "graduate",
+      "id": "public_0023"
+    },
+    {
+      "text": "Learning Structures in Earth Observation Data with Gaussian Processes Gaussian Processes (GPs) has experienced tremendous success in geoscience in general and for bio-geophysical parameter retrieval in the last years. GPs constitute a solid Bayesian framework to formulate many function approximation problems consistently. This paper reviews the main theoretical GP developments in the field. We review new algorithms that respect the signal and noise characteristics, that provide feature rankings automatically, and that allow applicability of associated uncertainty intervals to transport GP models in space and time. All these developments are illustrated in the field of geoscience and remote sensing at a local and global scales through a set of illustrative examples.",
+      "labels": {
+        "fundamental": 0.05,
+        "procedural": 0.05,
+        "analytical": 0.6,
+        "applicative": 0.0,
+        "creative": 0.3
+      },
+      "difficulty": 8.5,
+      "source": "arxiv_stat.ML",
+      "level": "graduate",
+      "id": "public_0027"
+    },
+    {
+      "text": "Cubes and cubical chains and cochains in combinatorial topology The present paper is a continuation of author's paper arXiv:1909.00940 [math.AT] devoted to the lemmas of Alexander and Sperner, but is independent from it. We begin by a step back from Alexander and Sperner to Lebesgue work on the invariance of the dimension. In contrast with almost everybody else, Lebesgue worked with cubes rather than with simplices. His methods were developed by Hurewicz and Lusternik-Schnirelmann and then forgotten. In the present paper these methods are recast in the language of cubical chains and cochains.\n  After this, we present a new approach to Lebesgue and Lusternik-Schnirelmann theorems which is both conceptual and elementary. It is based on adaptation of Serre's definition of products of singular cubical cochains to discrete setting. The main results are new purely combinatorial \"cubical lemmas\". This approach also clarifies the cubical versions of Sperner lemma of Kuhn and Ky Fan. In particular, Ky Fan's lemma can be understood as a natural strengthening of Lebesgue or Kuhn's results under a transversality assumption.\n  The exposition does not assume any knowledge of algebraic topology.",
+      "labels": {
+        "fundamental": 0.05,
+        "procedural": 0.05,
+        "analytical": 0.6,
+        "applicative": 0.0,
+        "creative": 0.3
+      },
+      "difficulty": 8.5,
+      "source": "arxiv_math.CO",
+      "level": "graduate",
+      "id": "public_0014"
+    },
+    {
+      "text": "A Topological Design Tool for the Synthesis of Antenna Radiation Patterns Patch antennas are among the most popular radiating elements, yet their quasi-2-D structure reduces the degrees of freedom available to tailor their radiation pattern. To overcome this limitation, a possible solution consists in etching on a grounded substrate two concentric radiating elements and combining two modes (one for each element) with proper amplitude/phase relations. Although this technique leads, in principle, to an infinite number of possible configurations (i.e., each patch element can support an infinite number of modes), the theoretical and experimental verifications available in the literature are limited to the first two radiating modes (TM 11 and TM 21 ) of a circular patch antenna. Recently, we have shown that the design of this circular patch can be effectively performed by exploiting the topological properties of vortex fields and, in particular, by controlling the phase singularity exhibited by the higher order right-handed circularly polarized (RHCP) TM 21 mode of the circular patch. Since the number of RHCP higher order modes of a circular patch is infinite, we can in principle deal with an arbitrary number of phase singularity points, whose combined control leads to unprecedented possibilities to shape the radiation pattern of a circular patch. In this article, we present a complete design tool to determine the number and position of phase singularity points arising when combining the RHCP modes of a circular patch antenna and, eventually, manipulate them to synthesize the required radiation pattern. As a realistic application example, we show how the proposed tool can be used to effectively design a single antenna whose radiation pattern can be properly tailored to switch between two different states, i.e., a sector and a saddle shape, widely used in base stations for mobile and satellite communications, respectively.",
+      "labels": {
+        "fundamental": 0.05,
+        "procedural": 0.05,
+        "analytical": 0.6,
+        "applicative": 0.0,
+        "creative": 0.3
+      },
+      "difficulty": 8.5,
+      "source": "arxiv_physics.class-ph",
+      "level": "graduate",
+      "id": "public_0018"
+    },
+    {
+      "text": "A variable in programming is a named storage location that holds a value. Variables have a name, a type, and a value that can change during program execution.",
+      "labels": {
+        "fundamental": 0.9,
+        "procedural": 0.1,
+        "analytical": 0.0,
+        "applicative": 0.0,
+        "creative": 0.0
+      },
+      "difficulty": 2.0,
+      "source": "synthetic",
+      "level": "beginner",
+      "id": "public_0030"
+    },
+    {
+      "text": "The Stationary Worldlines and Power Distributions of a Point Charge The uniform acceleration of a point charge moving along a stationary worldline, which emits constant radiated power was investigated. A classification of motion of a particle along stationary worldlines into six types is made. The angular distribution of this power is found for all stationary worldlines including those with torsion and hypertorsion and their properties and features are also described. Their proper accelerations, acceleration ratios, minimum velocities and constant power emissions are computed. The graphs of emitted radiation with different speeds are illustrated in two and three dimensional space. Additionally, the maximum angle and Thomas precession of radiation is found.",
+      "labels": {
+        "fundamental": 0.05,
+        "procedural": 0.05,
+        "analytical": 0.6,
+        "applicative": 0.0,
+        "creative": 0.3
+      },
+      "difficulty": 8.5,
+      "source": "arxiv_physics.class-ph",
+      "level": "graduate",
+      "id": "public_0022"
+    },
+    {
+      "text": "I like fish, especially dolphins: Addressing Contradictions in Dialogue Modeling To quantify how well natural language understanding models can capture consistency in a general conversation, we introduce the DialoguE COntradiction DEtection task (DECODE) and a new conversational dataset containing both human-human and human-bot contradictory dialogues. We then compare a structured utterance-based approach of using pre-trained Transformer models for contradiction detection with the typical unstructured approach. Results reveal that: (i) our newly collected dataset is notably more effective at providing supervision for the dialogue contradiction detection task than existing NLI data including those aimed to cover the dialogue domain; (ii) the structured utterance-based approach is more robust and transferable on both analysis and out-of-distribution dialogues than its unstructured counterpart. We also show that our best contradiction detection model correlates well with human judgments and further provide evidence for its usage in both automatically evaluating and improving the consistency of state-of-the-art generative chatbots.",
+      "labels": {
+        "fundamental": 0.05,
+        "procedural": 0.05,
+        "analytical": 0.6,
+        "applicative": 0.0,
+        "creative": 0.3
+      },
+      "difficulty": 8.5,
+      "source": "arxiv_cs.AI",
+      "level": "graduate",
+      "id": "public_0011"
+    },
+    {
+      "text": "Fairness, Welfare, and Equity in Personalized Pricing We study the interplay of fairness, welfare, and equity considerations in personalized pricing based on customer features. Sellers are increasingly able to conduct price personalization based on predictive modeling of demand conditional on covariates: setting customized interest rates, targeted discounts of consumer goods, and personalized subsidies of scarce resources with positive externalities like vaccines and bed nets. These different application areas may lead to different concerns around fairness, welfare, and equity on different objectives: price burdens on consumers, price envy, firm revenue, access to a good, equal access, and distributional consequences when the good in question further impacts downstream outcomes of interest. We conduct a comprehensive literature review in order to disentangle these different normative considerations and propose a taxonomy of different objectives with mathematical definitions. We focus on observational metrics that do not assume access to an underlying valuation distribution which is either unobserved due to binary feedback or ill-defined due to overriding behavioral concerns regarding interpreting revealed preferences. In the setting of personalized pricing for the provision of goods with positive benefits, we discuss how price optimization may provide unambiguous benefit by achieving a \"triple bottom line\": personalized pricing enables expanding access, which in turn may lead to gains in welfare due to heterogeneous utility, and improve revenue or budget utilization. We empirically demonstrate the potential benefits of personalized pricing in two settings: pricing subsidies for an elective vaccine, and the effects of personalized interest rates on downstream outcomes in microcredit.",
+      "labels": {
+        "fundamental": 0.05,
+        "procedural": 0.05,
+        "analytical": 0.6,
+        "applicative": 0.0,
+        "creative": 0.3
+      },
+      "difficulty": 8.5,
+      "source": "arxiv_stat.ML",
+      "level": "graduate",
+      "id": "public_0028"
+    },
+    {
+      "text": "QUACKIE: A NLP Classification Task With Ground Truth Explanations NLP Interpretability aims to increase trust in model predictions. This makes evaluating interpretability approaches a pressing issue. There are multiple datasets for evaluating NLP Interpretability, but their dependence on human provided ground truths raises questions about their unbiasedness. In this work, we take a different approach and formulate a specific classification task by diverting question-answering datasets. For this custom classification task, the interpretability ground-truth arises directly from the definition of the classification problem. We use this method to propose a benchmark and lay the groundwork for future research in NLP interpretability by evaluating a wide range of current state of the art methods.",
+      "labels": {
+        "fundamental": 0.05,
+        "procedural": 0.05,
+        "analytical": 0.6,
+        "applicative": 0.0,
+        "creative": 0.3
+      },
+      "difficulty": 8.5,
+      "source": "arxiv_stat.ML",
+      "level": "graduate",
+      "id": "public_0026"
+    },
+    {
+      "text": "Generalizing the Method of Images for Complex Boundary Conditions : Application on the LHC Beam Screen This paper seeks to show that the beam screen of the LHC has an important effect on the electric field of the LHC beam, a few tens of sigmas away from its center. To do so, we develop two new methods for finding the effect of a complex conducting boundary for boundary value problems in electrostatics. Both methods are based on a generalization of the method of images and require low computing power. The result is an exact solution to the problem of a discretized conducting boundary, which we take to be an approximation of the real solution. As an application, we compute the total electric field inside the LHC beam screen and show that neglecting the effect of the conducting boundary is only accurate to 1% for locations closer than 10$σ$ from the center of the beam, and only accurate to 10% for locations closer than 30$σ$.",
+      "labels": {
+        "fundamental": 0.05,
+        "procedural": 0.05,
+        "analytical": 0.6,
+        "applicative": 0.0,
+        "creative": 0.3
+      },
+      "difficulty": 8.5,
+      "source": "arxiv_physics.class-ph",
+      "level": "graduate",
+      "id": "public_0019"
+    },
+    {
+      "text": "Data Assimilation in the Latent Space of a Neural Network There is an urgent need to build models to tackle Indoor Air Quality issue. Since the model should be accurate and fast, Reduced Order Modelling technique is used to reduce the dimensionality of the problem. The accuracy of the model, that represent a dynamic system, is improved integrating real data coming from sensors using Data Assimilation techniques. In this paper, we formulate a new methodology called Latent Assimilation that combines Data Assimilation and Machine Learning. We use a Convolutional neural network to reduce the dimensionality of the problem, a Long-Short-Term-Memory to build a surrogate model of the dynamic system and an Optimal Interpolated Kalman Filter to incorporate real data. Experimental results are provided for CO2 concentration within an indoor space. This methodology can be used for example to predict in real-time the load of virus, such as the SARS-COV-2, in the air by linking it to the concentration of CO2.",
+      "labels": {
+        "fundamental": 0.05,
+        "procedural": 0.05,
+        "analytical": 0.6,
+        "applicative": 0.0,
+        "creative": 0.3
+      },
+      "difficulty": 8.5,
+      "source": "arxiv_stat.ML",
+      "level": "graduate",
+      "id": "public_0024"
+    },
+    {
+      "text": "Recoloring graphs of treewidth 2 Two (proper) colorings of a graph are adjacent if they differ on exactly one vertex. Jerrum proved that any $(d + 2)$-coloring of any d-degenerate graph can be transformed into any other via a sequence of adjacent colorings. A result of Bonamy et al. ensures that a shortest transformation can have a quadratic length even for $d = 1$. Bousquet and Perarnau proved that a linear transformation exists for between $(2d + 2)$-colorings. It is open to determine if this bound can be reduced. In this note, we prove that it can be reduced for graphs of treewidth 2, which are 2-degenerate. There exists a linear transformation between 5-colorings. It completes the picture for graphs of treewidth 2 since there exist graphs of treewidth 2 such a linear transformation between 4-colorings does not exist.",
+      "labels": {
+        "fundamental": 0.05,
+        "procedural": 0.05,
+        "analytical": 0.6,
+        "applicative": 0.0,
+        "creative": 0.3
+      },
+      "difficulty": 8.5,
+      "source": "arxiv_math.CO",
+      "level": "graduate",
+      "id": "public_0013"
+    },
+    {
+      "text": "Design Rule Checking with a CNN Based Feature Extractor Design rule checking (DRC) is getting increasingly complex in advanced nodes technologies. It would be highly desirable to have a fast interactive DRC engine that could be used during layout. In this work, we establish the proof of feasibility for such an engine. The proposed model consists of a convolutional neural network (CNN) trained to detect DRC violations. The model was trained with artificial data that was derived from a set of $50$ SRAM designs. The focus in this demonstration was metal 1 rules. Using this solution, we can detect multiple DRC violations 32x faster than Boolean checkers with an accuracy of up to 92. The proposed solution can be easily expanded to a complete rule set.",
+      "labels": {
+        "fundamental": 0.05,
+        "procedural": 0.05,
+        "analytical": 0.6,
+        "applicative": 0.0,
+        "creative": 0.3
+      },
+      "difficulty": 8.5,
+      "source": "arxiv_cs.LG",
+      "level": "graduate",
+      "id": "public_0001"
+    },
+    {
+      "text": "Fuzzy Commitments Offer Insufficient Protection to Biometric Templates Produced by Deep Learning In this work, we study the protection that fuzzy commitments offer when they are applied to facial images, processed by the state of the art deep learning facial recognition systems. We show that while these systems are capable of producing great accuracy, they produce templates of too little entropy. As a result, we present a reconstruction attack that takes a protected template, and reconstructs a facial image. The reconstructed facial images greatly resemble the original ones. In the simplest attack scenario, more than 78% of these reconstructed templates succeed in unlocking an account (when the system is configured to 0.1% FAR). Even in the \"hardest\" settings (in which we take a reconstructed image from one system and use it in a different system, with different feature extraction process) the reconstructed image offers 50 to 120 times higher success rates than the system's FAR.",
+      "labels": {
+        "fundamental": 0.05,
+        "procedural": 0.05,
+        "analytical": 0.6,
+        "applicative": 0.0,
+        "creative": 0.3
+      },
+      "difficulty": 8.5,
+      "source": "arxiv_cs.AI",
+      "level": "graduate",
+      "id": "public_0009"
+    },
+    {
+      "text": "Generalization in portfolio-based algorithm selection Portfolio-based algorithm selection has seen tremendous practical success over the past two decades. This algorithm configuration procedure works by first selecting a portfolio of diverse algorithm parameter settings, and then, on a given problem instance, using an algorithm selector to choose a parameter setting from the portfolio with strong predicted performance. Oftentimes, both the portfolio and the algorithm selector are chosen using a training set of typical problem instances from the application domain at hand. In this paper, we provide the first provable guarantees for portfolio-based algorithm selection. We analyze how large the training set should be to ensure that the resulting algorithm selector's average performance over the training set is close to its future (expected) performance. This involves analyzing three key reasons why these two quantities may diverge: 1) the learning-theoretic complexity of the algorithm selector, 2) the size of the portfolio, and 3) the learning-theoretic complexity of the algorithm's performance as a function of its parameters. We introduce an end-to-end learning-theoretic analysis of the portfolio construction and algorithm selection together. We prove that if the portfolio is large, overfitting is inevitable, even with an extremely simple algorithm selector. With experiments, we illustrate a tradeoff exposed by our theoretical analysis: as we increase the portfolio size, we can hope to include a well-suited parameter setting for every possible problem instance, but it becomes impossible to avoid overfitting.",
+      "labels": {
+        "fundamental": 0.05,
+        "procedural": 0.05,
+        "analytical": 0.6,
+        "applicative": 0.0,
+        "creative": 0.3
+      },
+      "difficulty": 8.5,
+      "source": "arxiv_cs.AI",
+      "level": "graduate",
+      "id": "public_0010"
+    },
+    {
+      "text": "Collaborative residual learners for automatic icd10 prediction using prescribed medications Clinical coding is an administrative process that involves the translation of diagnostic data from episodes of care into a standard code format such as ICD10. It has many critical applications such as billing and aetiology research. The automation of clinical coding is very challenging due to data sparsity, low interoperability of digital health systems, complexity of real-life diagnosis coupled with the huge size of ICD10 code space. Related work suffer from low applicability due to reliance on many data sources, inefficient modelling and less generalizable solutions. We propose a novel collaborative residual learning based model to automatically predict ICD10 codes employing only prescriptions data. Extensive experiments were performed on two real-world clinical datasets (outpatient &amp; inpatient) from Maharaj Nakorn Chiang Mai Hospital with real case-mix distributions. We obtain multi-label classification accuracy of 0.71 and 0.57 of average precision, 0.57 and 0.38 of F1-score and 0.73 and 0.44 of accuracy in predicting principal diagnosis for inpatient and outpatient datasets respectively.",
+      "labels": {
+        "fundamental": 0.05,
+        "procedural": 0.05,
+        "analytical": 0.6,
+        "applicative": 0.0,
+        "creative": 0.3
+      },
+      "difficulty": 8.5,
+      "source": "arxiv_cs.LG",
+      "level": "graduate",
+      "id": "public_0004"
+    },
+    {
+      "text": "Mutual derivation between arbitrary distribution forms of momenta and momentum components The mutual derivation between arbitrary distribution forms of momenta and momentum components of particles produced in an isotropic emission source are systematically studied in terms of probability theory and mathematical statistics. The distributions of rapidities and pseudorapidities are expediently studied. As an example, the classical and relativistic ideal gas models are used to show these distributions by the analytic and Monte Carlo methods. As an application, the experimental rapidity and transverse momentum spectra of light flavor particles produced in high energy collisions are analyzed by a multi-component relativistic ideal gas model in which the single model can be replaced by other models and distributions.",
+      "labels": {
+        "fundamental": 0.05,
+        "procedural": 0.05,
+        "analytical": 0.6,
+        "applicative": 0.0,
+        "creative": 0.3
+      },
+      "difficulty": 8.5,
+      "source": "arxiv_physics.class-ph",
+      "level": "graduate",
+      "id": "public_0020"
+    },
+    {
+      "text": "Sharp discrete isoperimetric inequalities in periodic graphs via discrete PDE and Semidiscrete Optimal Transport We develop criteria based on a calibration argument via discrete PDE and semidiscrete optimal transport, for finding sharp isoperimetric inequalities of the form $(\\sharp Ω)^{d-1} \\le C (\\sharp \\overrightarrow{\\partialΩ})^d$ where $Ω$ is a subset of vertices of a graph and $\\overrightarrow{\\partialΩ}$ is the oriented edge-boundary of $Ω$, as well as the optimum isoperimetric shapes $Ω$. The method is a discrete counterpart to Optimal Transport and ABP method proofs valid in the continuum, and answers a question appearing in Hamamuki \\cite{hamamuki}, extending that work valid for rectangular grids, to a larger class of graphs, including graphs dual to simplicial meshes of equal volume. We also connect the problem to the theory Voronoi tessellations and of Aleksandrov solutions from semidiscrete optimal transport. The role of the geometric-arithmetic inequality that was used in previous works in the continuum case and in the $\\mathbb Z^d$-graph case is now played by a geometric cell-optimization constant, where the optimization problem is like in Minkowski's proof of his classical theorem for convex polyhedra. Finally, we study the optimal constant in the related discrete Neumann boundary problem, and present a series of possible directions for a further classification of discrete edge-isoperimetric constants and shapes.",
+      "labels": {
+        "fundamental": 0.05,
+        "procedural": 0.05,
+        "analytical": 0.6,
+        "applicative": 0.0,
+        "creative": 0.3
+      },
+      "difficulty": 8.5,
+      "source": "arxiv_math.CO",
+      "level": "graduate",
+      "id": "public_0017"
+    },
+    {
+      "text": "Real-world example: Netflix uses collaborative filtering to recommend movies. They analyze user viewing patterns and find similar users. If User A and User B watched similar movies, and User A liked Movie X, Netflix recommends Movie X to User B.",
+      "labels": {
+        "fundamental": 0.1,
+        "procedural": 0.1,
+        "analytical": 0.0,
+        "applicative": 0.7,
+        "creative": 0.1
+      },
+      "difficulty": 6.0,
+      "source": "synthetic",
+      "level": "intermediate",
+      "id": "public_0033"
+    },
+    {
+      "text": "To sort an array using bubble sort: First, compare adjacent elements. If they are in wrong order, swap them. Repeat this process for all elements. Continue until no swaps are needed.",
+      "labels": {
+        "fundamental": 0.1,
+        "procedural": 0.8,
+        "analytical": 0.1,
+        "applicative": 0.0,
+        "creative": 0.0
+      },
+      "difficulty": 5.0,
+      "source": "synthetic",
+      "level": "intermediate",
+      "id": "public_0031"
+    }
+  ]
+}

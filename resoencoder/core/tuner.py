@@ -138,6 +138,97 @@ class ResonanceTuner:
         
         return questions
     
+    def generate_qcm(self,
+                     node_id: int,
+                     num_questions: int = 5,
+                     difficulty: str = 'medium') -> List[Dict[str, any]]:
+        """
+        Generate Multiple Choice Questions (QCM) from material.
+        
+        Args:
+            node_id: Node ID
+            num_questions: Number of questions
+            difficulty: 'easy', 'medium', 'hard'
+            
+        Returns:
+            List of MCQ dicts
+        """
+        node_data = self.graph.get_node(node_id)
+        signature = node_data['signature']
+        
+        if 'sentences' not in signature:
+            return []
+        
+        sentences = signature['sentences']
+        
+        # Select key sentences
+        if 'sentence_centrality' in signature:
+            centrality = signature['sentence_centrality']
+            top_indices = np.argsort(centrality)[-num_questions*2:][::-1]
+            key_sentences = [sentences[i] for i in top_indices]
+        else:
+            key_sentences = sentences[:num_questions*2]
+            
+        questions = []
+        for i, sentence in enumerate(key_sentences[:num_questions]):
+            question = self._create_mcq_from_sentence(
+                sentence, 
+                sentences, # Use other sentences for distractors
+                question_num=i+1,
+                difficulty=difficulty
+            )
+            if question:
+                questions.append(question)
+                
+        return questions
+
+    def _create_mcq_from_sentence(self,
+                                 sentence: str,
+                                 all_sentences: List[str],
+                                 question_num: int,
+                                 difficulty: str) -> Optional[Dict]:
+        """Create a multiple choice question from a sentence."""
+        words = sentence.split()
+        stopwords = {'the', 'a', 'an', 'and', 'or', 'but', 'in', 'on', 'at', 'to', 'for', 'of', 'with', 'is', 'are', 'was', 'were'}
+        key_words = [w.strip('.,;:!?').lower() for w in words if len(w) > 5 and w.lower() not in stopwords]
+        
+        if not key_words:
+            return None
+            
+        # Correct answer
+        correct_answer = random.choice(key_words)
+        
+        # Generate distractors from other sentences
+        distractors = set()
+        for s in all_sentences:
+            s_words = [w.strip('.,;:!?').lower() for w in s.split() if len(w) > 5 and w.lower() not in stopwords]
+            for w in s_words:
+                if w != correct_answer and w not in distractors:
+                    distractors.add(w)
+            if len(distractors) >= 10: break
+            
+        if len(distractors) < 3:
+            # Fallback distractors if text is too short
+            distractors.update(['option alpha', 'option beta', 'option gamma'])
+            
+        options = random.sample(list(distractors), 3) + [correct_answer]
+        random.shuffle(options)
+        
+        question_text = sentence.replace(correct_answer, "______", 1)
+        if question_text == sentence: # Replace failed (case sensitive maybe)
+            # Try case insensitive replace
+            pattern = re.compile(re.escape(correct_answer), re.IGNORECASE)
+            question_text = pattern.sub("______", sentence, count=1)
+
+        return {
+            'question_num': question_num,
+            'type': 'multiple_choice',
+            'question': question_text,
+            'options': options,
+            'correct_answer': correct_answer,
+            'difficulty': difficulty
+        }
+
     def _create_question_from_sentence(self,
                                       sentence: str,
                                       question_num: int,
