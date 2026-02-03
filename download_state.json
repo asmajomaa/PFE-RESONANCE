@@ -1,0 +1,30 @@
+{
+  "synthetic": {
+    "last_download": "2026-01-30T11:03:09.716038",
+    "count": 1000
+  },
+  "arxiv": {
+    "last_download": "2026-01-30T11:46:35.439546",
+    "count": 1992
+  },
+  "gutenberg": {
+    "last_download": "2026-01-30T11:11:32.403015",
+    "count": 2000
+  },
+  "stackexchange": {
+    "last_download": "2026-01-30T11:46:00.720158",
+    "count": 0
+  },
+  "wikipedia": {
+    "last_download": "2026-01-30T11:58:14.261963",
+    "count": 717
+  },
+  "simple_wikipedia": {
+    "last_download": "2026-01-30T11:15:11.932663",
+    "count": 500
+  },
+  "wikibooks": {
+    "last_download": "2026-01-30T11:30:23.255233",
+    "count": 0
+  }
+}

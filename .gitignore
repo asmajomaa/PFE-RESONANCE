@@ -1,0 +1,22 @@
+# Environment variables
+.env
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+venv/
+.venv/
+training_output/
+training_results_*/
+logs/
+
+# Node.js
+node_modules/
+dist/
+build/
+.next/
+
+# Dataset
+public_dataset.json
+quick_dataset.json

@@ -1,0 +1,92 @@
+{
+  "version": "2.0.0",
+  "created_at": "2026-01-30T10:11:29.247760",
+  "description": "Public educational dataset downloaded from 1 sources",
+  "statistics": {
+    "total_documents": 2,
+    "total_images": 2,
+    "total_tables": 0,
+    "sources": {
+      "synthetic": 2
+    },
+    "band_distribution": {
+      "fundamental": 100.0,
+      "procedural": 0.0,
+      "analytical": 0.0,
+      "applicative": 0.0,
+      "creative": 0.0
+    },
+    "difficulty": {
+      "average": 2.5,
+      "min": 2.5,
+      "max": 2.5,
+      "std": 0.0
+    },
+    "text_length": {
+      "average_chars": 371,
+      "total_chars": 742,
+      "min": 365,
+      "max": 377
+    }
+  },
+  "documents": [
+    {
+      "id": "synthetic_20260130_0365_9992",
+      "text": "A variable in programming is a named storage location that holds a value. Variables have three attributes: name, type, and value. The name identifies the variable, the type defines what kind of data it can store, and the value is the actual data stored in the variable. Variables are fundamental to all programming languages and enable dynamic behavior in programs.",
+      "labels": {
+        "fundamental": 0.9,
+        "procedural": 0.05,
+        "analytical": 0.03,
+        "applicative": 0.02,
+        "creative": 0.0
+      },
+      "difficulty": 2.5,
+      "source": "synthetic",
+      "source_id": "synth_0",
+      "metadata": {
+        "title": "Programming Variables - 0",
+        "tags": [
+          "programming",
+          "fundamentals",
+          "variables"
+        ],
+        "type": "synthetic",
+        "index": 0
+      },
+      "downloaded_at": "2026-01-30 10:11:29.243069",
+      "images": [
+        "https://placeholder.resonance.engine/image_0.png"
+      ],
+      "tables": []
+    },
+    {
+      "id": "synthetic_20260130_0377_1364",
+      "text": "A variable in programming is a named storage location that holds a value. Variables have three attributes: name, type, and value. The name identifies the variable, the type defines what kind of data it can store, and the value is the actual data stored in the variable. Variables are fundamental to all programming languages and enable dynamic behavior in programs. (Variant 1)",
+      "labels": {
+        "fundamental": 0.9,
+        "procedural": 0.05,
+        "analytical": 0.03,
+        "applicative": 0.02,
+        "creative": 0.0
+      },
+      "difficulty": 2.5,
+      "source": "synthetic",
+      "source_id": "synth_1",
+      "metadata": {
+        "title": "Programming Variables - 1",
+        "tags": [
+          "programming",
+          "fundamentals",
+          "variables"
+        ],
+        "type": "synthetic",
+        "index": 1
+      },
+      "downloaded_at": "2026-01-30 10:11:29.243128",
+      "images": [
+        "https://placeholder.resonance.engine/image_1.png"
+      ],
+      "tables": []
+    }
+  ]
+}
