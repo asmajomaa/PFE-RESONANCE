@@ -1255,6 +1255,13 @@ class WikibooksSource(DataSource):
             # Generate ID
             doc_id = self._generate_document_id(subject, len(cleaned_text))
             
+            # Try to get images
+            images = []
+            if 'pageimage' in page_data:
+                images.append(page_data['pageimage'])
+            elif 'thumbnail' in page_data:
+                images.append(page_data['thumbnail'].get('source', ''))
+            
             return DownloadedDocument(
                 id=doc_id,
                 text=cleaned_text,
@@ -1597,6 +1604,7 @@ class StackExchangeSource(DataSource):
             # Adjust based on answer count and score
             answer_count = item.get('answer_count', 0)
             score = item.get('score', 0)
+            view_count = item.get('view_count', 0)
             
             if answer_count > 0:
                 labels.creative = min(0.4, labels.creative + 0.1)
@@ -1604,23 +1612,10 @@ class StackExchangeSource(DataSource):
             if score > 10:
                 labels.analytical = min(0.5, labels.analytical + 0.1)
             
-            return DownloadedDocument(
-                id=self._generate_document_id(str(item.get('question_id')), len(cleaned_text)),
-                text=cleaned_text,
-                labels=labels,
-                difficulty=DownloadedDocument.estimate_difficulty(cleaned_text, labels),
-                source="stackexchange",
-                source_id=str(item.get('question_id')),
-                metadata=metadata,
-                url=item.get('link', ''),
-                images=images
-            )
-            
             # Estimate difficulty
             difficulty = DownloadedDocument.estimate_difficulty(cleaned_text, labels)
             
             # Adjust difficulty based on score and views
-            view_count = item.get('view_count', 0)
             if view_count > 10000:
                 difficulty = min(10.0, difficulty + 1.0)
             
@@ -1639,18 +1634,16 @@ class StackExchangeSource(DataSource):
                 "last_activity_date": item.get('last_activity_date', '')
             }
             
-            # Generate ID
-            doc_id = self._generate_document_id(str(item.get('question_id', '')), len(cleaned_text))
-            
             return DownloadedDocument(
-                id=doc_id,
+                id=self._generate_document_id(str(item.get('question_id')), len(cleaned_text)),
                 text=cleaned_text,
                 labels=labels,
                 difficulty=difficulty,
                 source="stackexchange",
-                source_id=str(item.get('question_id', '')),
+                source_id=str(item.get('question_id')),
                 metadata=metadata,
-                url=item.get('link', '')
+                url=item.get('link', ''),
+                images=images
             )
             
         except Exception as e:
