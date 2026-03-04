@@ -1,0 +1,284 @@
+{
+  "timestamp": "2026-02-27T18:09:41.668005",
+  "dataset_path": "c:\\Users\\choua\\Desktop\\resonance_engin\\educational_dataset_calibrated.parquet",
+  "validation_results": {
+    "schema": {
+      "total_columns": 14,
+      "total_rows": 1024,
+      "columns": [
+        "id",
+        "text",
+        "source",
+        "labels",
+        "label_confidence",
+        "label_uncertainty",
+        "label_calibration",
+        "label_rejected",
+        "label_method",
+        "tables",
+        "images",
+        "table_count",
+        "image_count",
+        "metadata"
+      ],
+      "dtypes": {
+        "id": "String",
+        "text": "String",
+        "source": "String",
+        "labels": "Struct({'fundamental': Float64, 'procedural': Float64, 'analytical': Float64, 'applicative': Float64, 'creative': Float64})",
+        "label_confidence": "Float64",
+        "label_uncertainty": "Struct({'model': Float64, 'entropy': Float64, 'total': Float64})",
+        "label_calibration": "Struct({'applied': Boolean, 'method': String, 'ece': Null, 'quality': Null})",
+        "label_rejected": "Boolean",
+        "label_method": "String",
+        "tables": "List(Null)",
+        "images": "List(Null)",
+        "table_count": "Int64",
+        "image_count": "Int64",
+        "metadata": "Struct({'hf_repo': String, 'hf_name': String, 'ingested_at': String, 'score': Float64, 'char_count': Int64, 'labeling_time_ms': Float64})"
+      },
+      "memory_usage_mb": 5.190359115600586,
+      "missing_required_columns": [
+        "fundamental",
+        "procedural",
+        "analytical",
+        "applicative",
+        "creative",
+        "difficulty"
+      ]
+    },
+    "quality": {
+      "total_nulls": 0,
+      "nulls_by_column": {
+        "id": 0,
+        "text": 0,
+        "source": 0,
+        "labels": 0,
+        "label_confidence": 0,
+        "label_uncertainty": 0,
+        "label_calibration": 0,
+        "label_rejected": 0,
+        "label_method": 0,
+        "tables": 0,
+        "images": 0,
+        "table_count": 0,
+        "image_count": 0,
+        "metadata": 0
+      },
+      "duplicate_rows": 0,
+      "empty_strings": {},
+      "completeness_score": 100.0
+    }
+  },
+  "sample": {
+    "sample_size": 5,
+    "columns_shown": [
+      "id",
+      "source",
+      "labels",
+      "label_confidence",
+      "label_uncertainty",
+      "label_calibration",
+      "label_rejected",
+      "label_method",
+      "tables",
+      "images",
+      "table_count",
+      "image_count",
+      "metadata",
+      "text_preview"
+    ],
+    "data": [
+      {
+        "id": "fed1a4c27cbfdff45e737643375a9482",
+        "source": "HuggingFaceFW/fineweb-edu",
+        "labels": {
+          "fundamental": 0.1573486328125,
+          "procedural": 0.341064453125,
+          "analytical": 0.145263671875,
+          "applicative": 0.27001953125,
+          "creative": 0.0863037109375
+        },
+        "label_confidence": 0.246,
+        "label_uncertainty": {
+          "model": 0.382,
+          "entropy": 1.54,
+          "total": 1.921875
+        },
+        "label_calibration": {
+          "applied": false,
+          "method": "none",
+          "ece": null,
+          "quality": null
+        },
+        "label_rejected": false,
+        "label_method": "neural_bloom_calibrated",
+        "tables": [],
+        "images": [],
+        "table_count": 0,
+        "image_count": 0,
+        "metadata": {
+          "hf_repo": "HuggingFaceFW/fineweb-edu",
+          "hf_name": "sample-10BT",
+          "ingested_at": "2026-02-15T13:53:24.048080+00:00",
+          "score": 4.0,
+          "char_count": 2909,
+          "labeling_time_ms": 164.17
+        },
+        "text_preview": "The Solar and Heliospheric Observatory (SOHO) spacecraft is expected to discover its 1,000TH comet t"
+      },
+      {
+        "id": "12e37c5994bd5f8332e74414eb34398d",
+        "source": "HuggingFaceFW/fineweb-edu",
+        "labels": {
+          "fundamental": 0.2705078125,
+          "procedural": 0.28466796875,
+          "analytical": 0.14501953125,
+          "applicative": 0.2137451171875,
+          "creative": 0.0858154296875
+        },
+        "label_confidence": 0.246,
+        "label_uncertainty": {
+          "model": 0.384,
+          "entropy": 1.541,
+          "total": 1.92578125
+        },
+        "label_calibration": {
+          "applied": false,
+          "method": "none",
+          "ece": null,
+          "quality": null
+        },
+        "label_rejected": false,
+        "label_method": "neural_bloom_calibrated",
+        "tables": [],
+        "images": [],
+        "table_count": 0,
+        "image_count": 0,
+        "metadata": {
+          "hf_repo": "HuggingFaceFW/fineweb-edu",
+          "hf_name": "sample-10BT",
+          "ingested_at": "2026-02-15T13:53:24.048124+00:00",
+          "score": 4.59375,
+          "char_count": 2800,
+          "labeling_time_ms": 9.56
+        },
+        "text_preview": "Learn something new every day More Info... by email A predicate is part of a sentence or clause in E"
+      },
+      {
+        "id": "145bbb2d07d80a4ca2879d2af364cc46",
+        "source": "HuggingFaceFW/fineweb-edu",
+        "labels": {
+          "fundamental": 0.2403564453125,
+          "procedural": 0.299560546875,
+          "analytical": 0.145263671875,
+          "applicative": 0.2281494140625,
+          "creative": 0.08660888671875
+        },
+        "label_confidence": 0.246,
+        "label_uncertainty": {
+          "model": 0.38,
+          "entropy": 1.539,
+          "total": 1.919921875
+        },
+        "label_calibration": {
+          "applied": false,
+          "method": "none",
+          "ece": null,
+          "quality": null
+        },
+        "label_rejected": false,
+        "label_method": "neural_bloom_calibrated",
+        "tables": [],
+        "images": [],
+        "table_count": 0,
+        "image_count": 0,
+        "metadata": {
+          "hf_repo": "HuggingFaceFW/fineweb-edu",
+          "hf_name": "sample-10BT",
+          "ingested_at": "2026-02-15T13:53:24.048133+00:00",
+          "score": 4.4375,
+          "char_count": 7721,
+          "labeling_time_ms": 10.25
+        },
+        "text_preview": "General Chemistry/Periodicity and Electron Configurations Blocks of the Periodic Table The Periodic "
+      },
+      {
+        "id": "e8dbc8131d037a5b18d1fac182514d47",
+        "source": "HuggingFaceFW/fineweb-edu",
+        "labels": {
+          "fundamental": 0.2205810546875,
+          "procedural": 0.26123046875,
+          "analytical": 0.144775390625,
+          "applicative": 0.1912841796875,
+          "creative": 0.18212890625
+        },
+        "label_confidence": 0.245,
+        "label_uncertainty": {
+          "model": 0.385,
+          "entropy": 1.542,
+          "total": 1.9267578125
+        },
+        "label_calibration": {
+          "applied": false,
+          "method": "none",
+          "ece": null,
+          "quality": null
+        },
+        "label_rejected": false,
+        "label_method": "neural_bloom_calibrated",
+        "tables": [],
+        "images": [],
+        "table_count": 0,
+        "image_count": 0,
+        "metadata": {
+          "hf_repo": "HuggingFaceFW/fineweb-edu",
+          "hf_name": "sample-10BT",
+          "ingested_at": "2026-02-15T13:53:24.048139+00:00",
+          "score": 4.46875,
+          "char_count": 1971,
+          "labeling_time_ms": 10.44
+        },
+        "text_preview": "A new tool to identify the calls of bat species could help conservation efforts. Because bats are no"
+      },
+      {
+        "id": "d00a72033159bf81bbc8ffc6a5311de9",
+        "source": "HuggingFaceFW/fineweb-edu",
+        "labels": {
+          "fundamental": 0.202880859375,
+          "procedural": 0.318115234375,
+          "analytical": 0.144775390625,
+          "applicative": 0.248046875,
+          "creative": 0.086181640625
+        },
+        "label_confidence": 0.245,
+        "label_uncertainty": {
+          "model": 0.384,
+          "entropy": 1.542,
+          "total": 1.92578125
+        },
+        "label_calibration": {
+          "applied": false,
+          "method": "none",
+          "ece": null,
+          "quality": null
+        },
+        "label_rejected": false,
+        "label_method": "neural_bloom_calibrated",
+        "tables": [],
+        "images": [],
+        "table_count": 0,
+        "image_count": 0,
+        "metadata": {
+          "hf_repo": "HuggingFaceFW/fineweb-edu",
+          "hf_name": "sample-10BT",
+          "ingested_at": "2026-02-15T13:53:24.048144+00:00",
+          "score": 4.3125,
+          "char_count": 1546,
+          "labeling_time_ms": 10.7
+        },
+        "text_preview": "An accessor method is an instance method that gets or sets the value of a property of an object. In "
+      }
+    ]
+  }
+}

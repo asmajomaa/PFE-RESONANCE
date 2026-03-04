@@ -43,7 +43,7 @@ class ResonanceEncoder(BASE_CLASS):
     def __init__(self, 
                  text_model_name: str = 'sentence-transformers/all-MiniLM-L6-v2',
                  resonance_dim: int = 256,
-                 num_frequency_bands: int = 64,
+                 num_frequency_bands: int = 128,
                  device: str = 'cpu'):
         super().__init__()
         
@@ -100,7 +100,23 @@ class ResonanceEncoder(BASE_CLASS):
         # Align attribute names with tests
         self.text_encoder = self.text_model
         self.embedding_dim = text_embedding_dim
+        self.embedding_dim = text_embedding_dim
         self.frequency_dim = num_frequency_bands
+        self._training_mode = True
+
+    def eval(self):
+        """Set model to evaluation mode"""
+        self._training_mode = False
+        if TORCH_AVAILABLE and isinstance(self, nn.Module):
+            super().train(False)
+        return self
+
+    def train(self, mode: bool = True):
+        """Set model to training mode"""
+        self._training_mode = mode
+        if TORCH_AVAILABLE and isinstance(self, nn.Module):
+            super().train(mode)
+        return self
 
     def _create_projection_network(self, input_dim: int, output_dim: int):
         """Create projection network (torch if available, else numpy weights)."""

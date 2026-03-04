@@ -1,0 +1,10 @@
+2026-03-04 08:46:04,046 - __main__ - INFO - Starting full dataset validation...
+2026-03-04 08:46:04,046 - __main__ - INFO - Attempting to load dataset from: c:\Users\choua\Desktop\resonance_engin\educational_dataset_calibrated.parquet
+2026-03-04 08:46:04,737 - __main__ - INFO - Detected nested 'labels' struct, flattening...
+2026-03-04 08:46:04,741 - __main__ - INFO - Using 'metadata.score' as difficulty column
+2026-03-04 08:46:04,741 - __main__ - INFO - Successfully loaded 1,024 rows and 20 columns (after flattening)
+2026-03-04 08:46:04,741 - __main__ - INFO - Schema validation complete. Memory usage: 5.24 MB
+2026-03-04 08:46:04,750 - __main__ - INFO - Label analysis complete for 5 columns
+2026-03-04 08:46:04,754 - __main__ - INFO - Data quality check complete. Completeness: 100.00%
+2026-03-04 08:46:04,754 - __main__ - INFO - Validation complete!
+2026-03-04 08:46:04,757 - __main__ - INFO - Report saved to: validation_report_20260304_084604.json

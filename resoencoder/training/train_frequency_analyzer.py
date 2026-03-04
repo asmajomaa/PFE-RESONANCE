@@ -40,16 +40,21 @@ from dataclasses import dataclass, asdict
 from enum import Enum
 import random
 import numpy as np
-import pandas as pd
+import polars as pl
 from tqdm import tqdm
 import warnings
 warnings.filterwarnings('ignore')
+
+# Fix import paths
+sys.path.append(str(Path(__file__).parent.parent.parent))
+from resoencoder.core.calibration import CalibrationConfig, CalibrationPipeline
 
 # Pydantic imports
 from pydantic import (
     BaseModel, 
     Field, 
     validator, 
+    field_validator,
     confloat, 
     conint, 
     ValidationError,
@@ -152,7 +157,7 @@ class TrainingConfig(BaseSettings):
     gradient_clip: confloat(ge=0.0, le=10.0) = Field(1.0, description="Gradient clipping norm")
     
     # Model parameters
-    input_dim: conint(ge=128, le=4096) = Field(768, description="Input embedding dimension")
+    input_dim: conint(ge=128, le=4096) = Field(384, description="Input embedding dimension")
     num_frequency_bands: conint(ge=32, le=512) = Field(128, description="Number of frequency bands")
     hidden_dim: conint(ge=128, le=2048) = Field(512, description="Hidden dimension")
     num_layers: conint(ge=1, le=10) = Field(3, description="Number of layers")
@@ -202,14 +207,19 @@ class TrainingConfig(BaseSettings):
     label_smoothing: confloat(ge=0.0, le=0.5) = Field(0.0, description="Label smoothing epsilon")
     mixup_alpha: confloat(ge=0.0, le=1.0) = Field(0.0, description="Mixup alpha parameter")
     
+    # Calibration
+    calibration: CalibrationConfig = Field(default_factory=CalibrationConfig)
+    
     model_config = ConfigDict(
         env_prefix="TRAINING_",
         env_file=".env",
         env_file_encoding="utf-8",
-        case_sensitive=False
+        case_sensitive=False,
+        extra="ignore"
     )
     
-    @validator('data_path')
+    @field_validator('data_path')
+    @classmethod
     def validate_data_path(cls, v):
         """Validate that data path exists."""
         if not Path(v).exists():
@@ -320,11 +330,15 @@ class EducationalDocumentDataset(Dataset):
         self.transform = transform
         
         # Load data
-        with open(data_path, 'r', encoding='utf-8') as f:
-            raw_data = json.load(f)
-        
-        # Filter and process documents
-        self.documents = self._process_documents(raw_data['documents'])
+        if str(data_path).endswith('.parquet'):
+            self.df = pl.read_parquet(data_path)
+            # Process polars dataframe
+            self.documents = self._process_polars_df(self.df)
+        else:
+            with open(data_path, 'r', encoding='utf-8') as f:
+                raw_data = json.load(f)
+            # Filter and process documents
+            self.documents = self._process_documents(raw_data['documents'])
         
         # Pre-compute embeddings (can be memory intensive)
         self.embeddings = self._precompute_embeddings()
@@ -335,6 +349,38 @@ class EducationalDocumentDataset(Dataset):
         
         logger.info(f"Loaded {len(self.documents)} documents for {split} split")
     
+    def _process_polars_df(self, df: pl.DataFrame) -> List[Dict]:
+        """Process documents from Polars DataFrame."""
+        documents = []
+        
+        # Check if cognitive columns exist
+        cognitive_cols = ['fundamental', 'procedural', 'analytical', 'applicative', 'creative']
+        has_labels = all(col in df.columns for col in cognitive_cols)
+        
+        for row in df.to_dicts():
+            try:
+                if not row.get('text') or len(str(row['text']).strip()) < 10:
+                    continue
+                
+                doc = {
+                    'text': str(row['text']),
+                    'difficulty': float(row.get('difficulty', 5.0))
+                }
+                
+                if has_labels:
+                    doc['labels'] = {col: float(row[col]) for col in cognitive_cols}
+                elif 'labels' in row and isinstance(row['labels'], dict):
+                    doc['labels'] = row['labels']
+                else:
+                    # Fallback for unlabeled data - should not happen with our calibrated dataset
+                    continue
+                
+                documents.append(doc)
+            except Exception as e:
+                continue
+                
+        return documents
+
     def _process_documents(self, raw_documents: List[Dict]) -> List[Dict]:
         """Process and validate documents."""
         processed = []
@@ -388,16 +434,27 @@ class EducationalDocumentDataset(Dataset):
             batch_texts = texts[i:i+batch_size]
             
             with torch.no_grad():
-                # Use encoder's underlying model
-                if hasattr(self.encoder, 'model'):
-                    embeddings_np = self.encoder.model.encode(
+                # Use encoder's underlying model (now with correct attribute check)
+                if hasattr(self.encoder, 'text_model'):
+                    embeddings_np = self.encoder.text_model.encode(
+                        batch_texts, 
+                        convert_to_tensor=False,
+                        show_progress_bar=False
+                    )
+                elif hasattr(self.encoder, 'text_encoder'):
+                    embeddings_np = self.encoder.text_encoder.encode(
                         batch_texts, 
                         convert_to_tensor=False,
                         show_progress_bar=False
                     )
                 else:
-                    # Fallback
-                    embeddings_np = np.random.randn(len(batch_texts), self.config.input_dim)
+                    # Fallback should be more explicit if possible
+                    logger.warning("No text_model found in encoder, using fallback encoding")
+                    embeddings_list = []
+                    for txt in batch_texts:
+                        sig = self.encoder.encode_text(txt)
+                        embeddings_list.append(sig['embedding'])
+                    embeddings_np = np.stack(embeddings_list)
                 
                 embeddings = torch.tensor(embeddings_np, dtype=torch.float32)
                 all_embeddings.append(embeddings)
@@ -677,14 +734,20 @@ class AdvancedResonanceLoss(nn.Module):
             # Use mean instead of sum to remain scale-invariant across band widths
             aggregated[:, i] = torch.mean(frequencies[:, start:end], dim=1)
         
-        # Normalize to distribution
-        aggregated = torch.softmax(aggregated, dim=1)
+        # Normalize to distribution using numerically stable log_softmax
+        # LogSoftmax is much more stable than log(softmax)
+        log_aggregated = torch.log_softmax(aggregated, dim=1)
         
         # 2. KL divergence for distribution matching
-        kl_loss = self.kl_div(
-            torch.log(aggregated + 1e-8),
+        # Set reduction='batchmean' as per PyTorch docs for KLDivLoss
+        kl_loss = nn.KLDivLoss(reduction='batchmean')(
+            log_aggregated,
             target_labels
         )
+        
+        # Guard against potential NaNs in KL divergence if something still goes wrong
+        if torch.isnan(kl_loss):
+            kl_loss = torch.tensor(0.0, device=frequencies.device, requires_grad=True)
         
         # 3. Manifold constraint
         manifold_loss = self.manifold_energy_constraint(frequencies)
@@ -1177,6 +1240,7 @@ class EducationalFrequencyTrainer:
         self.scheduler = None
         self.criterion = None
         self.gradient_accumulator = None
+        self.calibration_pipeline = None
         
         # Set random seeds for reproducibility
         self._set_seeds()
@@ -1248,6 +1312,12 @@ class EducationalFrequencyTrainer:
         # Setup gradient accumulator
         self.gradient_accumulator = GradientAccumulator(
             self.config.gradient_accumulation
+        )
+        
+        # Setup calibration pipeline
+        self.calibration_pipeline = CalibrationPipeline(
+            self.config.calibration,
+            device=self.device
         )
         
         logger.info(f"Experiment ID: {self.experiment_metadata.experiment_id}")
@@ -1563,6 +1633,10 @@ class EducationalFrequencyTrainer:
         all_difficulties = []
         all_predicted_difficulties = []
         
+        # Calibration data collection
+        val_logits_list = []
+        val_labels_list = []
+        
         for batch_idx, (embeddings, labels, difficulties, _) in enumerate(pbar):
             # Move data to device
             embeddings = embeddings.to(self.device, non_blocking=True)
@@ -1624,6 +1698,11 @@ class EducationalFrequencyTrainer:
                 'Mani': f"{loss_dict['manifold']:.2f}",
                 'acc': f"{batch_metrics.get('accuracy', 0):.3f}"
             })
+            
+            # Collect data for calibration (cognitive band energies)
+            val_logits_list.append(aggregated.detach().cpu().numpy())
+            # Convert label distribution to hard labels for standard calibrators
+            val_labels_list.append(torch.argmax(labels, dim=1).detach().cpu().numpy())
         
         # Compute epoch metrics
         epoch_metrics = metrics.compute_epoch_metrics()
@@ -1641,6 +1720,14 @@ class EducationalFrequencyTrainer:
         
         # Log metrics
         self.logger.log_metrics(epoch_metrics, epoch, prefix='val')
+        
+        # Store validation data in pipeline for final calibration
+        if self.config.calibration.enabled:
+            v_logits = np.concatenate(val_logits_list, axis=0)
+            v_labels = np.concatenate(val_labels_list, axis=0)
+            # Use only a subset to avoid memory explosion if validation is huge
+            for i in range(len(v_logits)):
+                self.calibration_pipeline.collect_validation_data(v_logits[i], int(v_labels[i]))
         
         return epoch_metrics
     
@@ -1729,6 +1816,27 @@ class EducationalFrequencyTrainer:
                 'learning_rate': self.optimizer.param_groups[0]['lr']
             })
         
+        # Run final calibration fitting
+        if self.config.calibration.enabled:
+            logger.info("Fitting multi-method calibration suite...")
+            try:
+                cal_stats = self.calibration_pipeline.fit()
+                # Log final stats
+                logger.info(f"Final Calibration Stats: ECE={cal_stats.ece:.4f}, MCE={cal_stats.mce:.4f}, NLL={cal_stats.nll:.4f}")
+                # Log to tracking backends
+                self.logger.log_metrics({
+                    'ece': cal_stats.ece,
+                    'mce': cal_stats.mce,
+                    'nll': cal_stats.nll,
+                    'brier': cal_stats.brier
+                }, self.config.num_epochs, prefix='final_calibration')
+                
+                # Save calibration parameters
+                cal_path = Path(self.config.output_dir) / self.experiment_metadata.experiment_id / "calibration.json"
+                self.calibration_pipeline.save(cal_path)
+            except Exception as e:
+                logger.warning(f"Failed to fit calibration: {e}")
+
         # Save final model and metadata
         self.save_final_model()
         
@@ -1862,7 +1970,7 @@ class HyperparameterOptimizer:
         if not OPTUNA_AVAILABLE:
             raise ImportError("Optuna is not installed. Install with: pip install optuna")
     
-    def objective(self, trial: optuna.trial.Trial) -> float:
+    def objective(self, trial: Any) -> float:
         """Objective function for hyperparameter optimization."""
         # Suggest hyperparameters
         suggested_config = {
@@ -1912,7 +2020,7 @@ class HyperparameterOptimizer:
         
         return best_val_loss
     
-    def optimize(self) -> optuna.study.Study:
+    def optimize(self) -> Any:
         """Run hyperparameter optimization."""
         logger.info(f"Starting hyperparameter optimization with {self.n_trials} trials...")
         

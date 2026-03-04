@@ -63,7 +63,8 @@ class EducationalFrequencyAnalyzer(nn.Module):
         
         # mHC Manifold Projection Parameters
         # epsilon controls the "tightness" of the manifold constraint
-        self.manifold_epsilon = 1e-6
+        # Increased for 128-band stability
+        self.manifold_epsilon = 1e-4
         self.manifold_base = nn.Parameter(torch.ones(num_frequency_bands) / num_frequency_bands)
         
     def manifold_projection(self, x: torch.Tensor) -> torch.Tensor:
@@ -160,17 +161,19 @@ class EducationalFrequencyAnalyzer(nn.Module):
         """Calculate entropy of frequency distribution (measure of complexity)"""
         # Normalize frequencies to probability distribution
         freq_sum = float(np.sum(frequencies))
-        if freq_sum == 0:
+        if freq_sum < 1e-8:
             return 0.0
         
-        prob_dist = frequencies / (freq_sum + 1e-8)
+        prob_dist = frequencies / (freq_sum + 1e-10)
+        # Avoid exact zeros for log
+        prob_dist = np.clip(prob_dist, 1e-10, 1.0)
         
         # Calculate Shannon entropy
-        entropy = -float(np.sum(prob_dist * np.log(prob_dist + 1e-8)))
+        entropy = -float(np.sum(prob_dist * np.log(prob_dist)))
         
         # Normalize to 0-1 range
         max_entropy = float(np.log(len(frequencies)))
-        return float(entropy / max_entropy) if max_entropy > 0 else 0.0
+        return float(entropy / max_entropy) if max_entropy > 1e-8 else 0.0
     
     def calculate_educational_harmony(self, freq1: Any, freq2: Any) -> Dict[str, float]:
         """Calculate harmonic relationships between two educational frequency patterns"""
