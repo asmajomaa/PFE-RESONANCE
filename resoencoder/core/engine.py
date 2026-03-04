@@ -11,6 +11,7 @@ from pathlib import Path
 from .encoder import ResonanceEncoder
 from .graph import ResonanceGraph
 from .tuner import ResonanceTuner
+from .vectordb_manager import VectorDBManager
 
 def create_resonance_engine(resonance_dim=128, frequency_bands=64, resonance_threshold=0.5, device=None):
     """
@@ -71,6 +72,12 @@ class ResonanceEngine:
         
         print("\n3. Initializing Tuner...")
         self.tuner = ResonanceTuner(encoder=self.encoder, graph=self.graph)
+        
+        print("\n4. Initializing Vector Database...")
+        self.vector_db = VectorDBManager(
+            db_path="./.resonance_vectors", 
+            embedding_dim=self.encoder.embedding_dim
+        )
         
         print("\n" + "=" * 70)
         print("  ENGINE READY")
@@ -488,25 +495,76 @@ class ResonanceEngine:
             node_ids.append(node_id)
         return node_ids
 
-    def query(self, query_text: str, top_k: int = 5, threshold: float = 0.3) -> List[Dict]:
-        """Query materials by text, returning top-k resonant materials."""
-        # Encode the query
-        query_sig = self.encoder.encode_text(query_text, content_type='theory', metadata={'title': query_text})
-        results = []
-        # Iterate through graph nodes
-        for node_id, data in self.graph.graph.nodes(data=True):
-            node_sig = data.get('signature')
+    def query(self, 
+              query_text: str, 
+              top_k: int = 5, 
+              threshold: float = 0.3, 
+              filters: Optional[str] = None,
+              mode: str = "hybrid") -> List[Dict]:
+        """
+        Query materials using specified mode (hybrid, vector, or graph).
+        """
+        # 0. Encode the query
+        query_vector = self.encoder.text_model.encode(query_text) if self.encoder.text_model else self.encoder._hash_embed(query_text)
+        query_sig = self.encoder.encode_text(query_text)
+
+        # 1. VECTOR ONLY MODE
+        if mode == "vector":
+            vector_results = self.vector_db.search(query_vector, top_k=top_k, filters=filters)
+            return [
+                {
+                    "id": row["id"],
+                    "text": row["text"],
+                    "resonance_strength": row.get("score", 0.0), # LanceDB distance/score
+                    "metadata": {k.replace("meta_", ""): v for k, v in row.items() if k.startswith("meta_")}
+                } for _, row in vector_results.iterrows()
+            ]
+
+        # 2. GRAPH ONLY MODE
+        if mode == "graph":
+            results = []
+            for node_id, data in self.graph.graph.nodes(data=True):
+                node_sig = data.get('signature')
+                res = self.encoder.calculate_resonance(query_sig, node_sig)
+                if res['strength'] >= threshold:
+                    results.append({
+                        'node_id': node_id,
+                        'metadata': data.get('metadata', {}),
+                        'resonance_strength': res['strength']
+                    })
+            results.sort(key=lambda x: x['resonance_strength'], reverse=True)
+            return results[:top_k]
+
+        # 3. HYBRID MODE (Default)
+        # Vector Search (Fast ANN) first
+        vector_results = self.vector_db.search(query_vector, top_k=top_k * 2, filters=filters)
+        
+        # Re-rank with Graph Resonance (Deep pedagogical connection)
+        hybrid_results = []
+        
+        for _, row in vector_results.iterrows():
+            # Reconstruction for resonance calculation
+            node_sig = {
+                "embedding": row["vector"],
+                "frequency_profile": self.encoder._simple_frequency_profile(row["vector"], self.encoder.num_frequency_bands),
+                "timestamp": None,
+                "content_type": row.get("meta_content_type", "theory")
+            }
+            
             res = self.encoder.calculate_resonance(query_sig, node_sig)
+            
             if res['strength'] >= threshold:
-                results.append({
-                    'node_id': node_id,
-                    'metadata': data.get('metadata', {}),
-                    'resonance_strength': res['strength'],
-                    'resonance_type': res.get('type', 'unknown'),
-                    'components': res.get('components', {})
+                hybrid_results.append({
+                    "id": row["id"],
+                    "text": row["text"],
+                    "resonance_strength": res['strength'],
+                    "semantic_score": res.get('semantic_score', 0),
+                    "metadata": {k.replace("meta_", ""): v for k, v in row.items() if k.startswith("meta_")}
                 })
-        results.sort(key=lambda x: x['resonance_strength'], reverse=True)
-        return results[:top_k]
+        
+        # Sort by final resonance
+        hybrid_results.sort(key=lambda x: x['resonance_strength'], reverse=True)
+        return hybrid_results[:top_k]
 
     def find_materials(self, **filters) -> List[Dict]:
         """Find materials matching metadata filters. Returns list of metadata dictionaries with node_id."""
