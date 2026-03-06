@@ -649,6 +649,46 @@ class VectorDBManager:
             logger.error(f"Search failed: {e}")
             raise
     
+    def search_by_metadata(
+        self,
+        filters: Union[str, FilterBuilder],
+        limit: int = 10
+    ) -> List[Dict[str, Any]]:
+        """
+        Search records purely by metadata filter without vector similarity.
+        """
+        try:
+            with self._lock:
+                if self.table is None:
+                    return []
+                
+                filter_str = filters.build() if isinstance(filters, FilterBuilder) else filters
+                
+                if self.enable_metrics:
+                    start = time.perf_counter()
+                
+                # LanceDB allow filtering without vector search via to_pandas
+                df = self.table.to_pandas(filter=filter_str, limit=limit)
+                
+                if self.enable_metrics:
+                    self._metrics['total_searches'] += 1
+                
+                results = []
+                for _, row in df.iterrows():
+                    res = {
+                        'id': row['id'],
+                        'text': row.get('text', ''),
+                        'resonance_strength': 1.0, 
+                        'metadata': {k.replace('meta_', ''): v for k, v in row.items() if k.startswith('meta_')}
+                    }
+                    if 'vector' in row:
+                        res['vector'] = row['vector']
+                    results.append(res)
+                return results
+        except Exception as e:
+            logger.error(f"Metadata search failed: {e}")
+            return []
+            
     def multi_search(
         self,
         query_vectors: List[np.ndarray],

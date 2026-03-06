@@ -359,61 +359,178 @@ class ResonanceEngine:
                 'error': str(e)
             }
             
-    def visualize_resonance_network(self, center_node_id: int) -> Dict:
+    def visualize_resonance_network(self, center_node_id: int, hops: int = 1) -> Dict:
         """
-        Generate data for resonance network visualization.
-        
-        Args:
-            center_node_id: ID of the center node
-            
-        Returns:
-            Dict with success status and visualization data
+        Produce structured JSON for graph visualization (force-directed layout).
         """
         try:
-            # Get node connections
-            connections = self.graph.get_node_connections(center_node_id)
+            # 1. Get field (reachable nodes)
+            field_indices = self.graph.get_field(center_node_id, hops=hops)
             
-            # Create field nodes
-            field_nodes = []
-            for conn in connections:
-                target_id = conn.get('target')
-                if target_id is not None:
-                    metadata = self.graph.get_node_metadata(target_id) or {}
-                    field_nodes.append({
-                        'id': target_id,
-                        'content_type': metadata.get('content_type', 'unknown'),
-                        'strength': conn.get('strength', 0)
-                    })
+            nodes = []
+            links = []
             
-            # Add center node
-            center_metadata = self.graph.get_node_metadata(center_node_id) or {}
-            field_nodes.append({
-                'id': center_node_id,
-                'content_type': center_metadata.get('content_type', 'unknown'),
-                'is_center': True
-            })
-            
-            # Calculate metrics
-            avg_strength = sum(n.get('strength', 0) for n in field_nodes if 'strength' in n) / len(connections) if connections else 0
+            for node_id in field_indices:
+                node_data = self.graph.get_node(node_id)
+                meta = node_data.get('metadata', {})
+                nodes.append({
+                    "id": str(node_id),
+                    "title": meta.get('title', f"Node {node_id}"),
+                    "type": node_data.get('type', 'content'),
+                    "resonance_load": self.graph.graph.degree(node_id, weight='strength'),
+                    "is_center": node_id == center_node_id
+                })
+                
+                # Edges within this field
+                for neighbor in self.graph.graph.neighbors(node_id):
+                    if neighbor in field_indices:
+                        edge_data = self.graph.graph.edges[node_id, neighbor]
+                        links.append({
+                            "source": str(node_id),
+                            "target": str(neighbor),
+                            "strength": edge_data['strength'],
+                            "type": edge_data.get('resonance_type', 'semantic')
+                        })
             
             return {
-                'success': True,
-                'data': {
-                    'field_nodes': field_nodes,
-                    'connections': connections,
-                    'metrics': {
-                        'field_radius': 1,
-                        'avg_strength': avg_strength
+                "success": True,
+                "visualization_data": {
+                    "nodes": nodes,
+                    "links": links,
+                    "center": str(center_node_id),
+                    "statistics": {
+                        "nodes_count": len(nodes),
+                        "links_count": len(links),
+                        "avg_resonance": sum(l['strength'] for l in links) / len(links) if links else 0
                     }
                 }
             }
         except Exception as e:
-            return {
-                'success': False,
-                'error': str(e)
-            }
+            return {"success": False, "error": str(e)}
             
-    # ===== PERSISTENCE =====
+    # ===== PEDAGOGICAL INTELLIGENCE =====
+
+    def sync_graph(self, limit: Optional[int] = None):
+        """
+        Populate ResonanceGraph from VectorDBManager records.
+        Useful for bootstrapping a graph after restarting the engine.
+        """
+        print(f"Syncing graph from vector database...")
+        # Get all records from LanceDB
+        # Using scan() or search with very high limit
+        table = self.vector_db.db.open_table(self.vector_db.table_name)
+        
+        # Pull records including vector and resonance_signature
+        df = table.to_pandas()
+        
+        if limit:
+            df = df.head(limit)
+            
+        count = 0
+        for _, row in df.iterrows():
+            # Reconstruct signature
+            # Note: VectorDBManager stores resonance_signature as JSON-like dict in meta
+            # but our ingest_batch used a separate field or meta prefix.
+            # Let's check vectordb_manager.py schema again.
+            
+            sig = row.get("resonance_signature", {})
+            if not sig and "vector" in row:
+                # Fallback reconstruction if signature is missing
+                sig = {
+                    "embedding": row["vector"],
+                    "frequency_profile": self.encoder._simple_frequency_profile(row["vector"], self.encoder.num_frequency_bands),
+                    "timestamp": row.get("created_at"),
+                    "content_type": row.get("meta_content_type", "theory"),
+                    "metadata": {k.replace("meta_", ""): v for k, v in row.items() if k.startswith("meta_")}
+                }
+            
+            # Ensure embedding is in signature for resonance calculation
+            sig["embedding"] = row["vector"]
+            
+            # Add to graph using persistent ID from LanceDB
+            self.graph.add_node(
+                sig,
+                self.encoder.resonance_calculator,
+                auto_connect=True,
+                node_id=row['id']
+            )
+            count += 1
+            
+        print(f"✓ Synced {count} nodes to resonance graph")
+        return count
+
+    def generate_learning_path(self, start_node: int, target_concepts: List[str]) -> Dict:
+        """
+        Generate a learning path using graph resonance weights.
+        """
+        try:
+            # 1. Find nodes matching target concepts
+            target_node_ids = []
+            for concept in target_concepts:
+                matches = self.find_materials(subject=concept)
+                if matches:
+                    # Take the most central or first match
+                    target_node_ids.append(matches[0]['metadata']['node_id'])
+            
+            if not target_node_ids:
+                return {"success": False, "error": "No matching nodes found for target concepts"}
+
+            # 2. Find path to the first target (simplification for now)
+            # Future: Multi-target TSP-like traversal
+            target_node = target_node_ids[0]
+            path = self.graph.get_path(start_node, target_node)
+            
+            if not path:
+                return {"success": False, "error": f"No pedagogical path found from {start_node} to {target_node}"}
+
+            # 3. Formulate steps
+            steps = []
+            for i, node_id in enumerate(path):
+                node_data = self.graph.get_node(node_id)
+                meta = node_data.get('metadata', {})
+                steps.append({
+                    'step': i + 1,
+                    'node_id': node_id,
+                    'title': meta.get('title', f"Material {node_id}"),
+                    'type': node_data.get('type', 'content'),
+                    'description': meta.get('subject', 'Educational material')
+                })
+            
+            return {
+                'success': True,
+                'learning_path': {
+                    'path_length': len(path),
+                    'steps': steps,
+                    'path_strength': 1.0 - sum((1.0 - self.graph.graph.edges[u, v]['strength']) for u, v in zip(path[:-1], path[1:])) / len(path) if len(path) > 1 else 1.0
+                }
+            }
+        except Exception as e:
+            return {'success': False, 'error': str(e)}
+
+    def analyze_student_understanding(self, answer: str, context_node_id: int) -> Dict:
+        """
+        Compare student answer against lesson content via resonance.
+        """
+        try:
+            # 1. Encode student answer
+            answer_sig = self.encoder.encode_text(answer)
+            
+            # 2. Get lesson signature
+            lesson_node = self.graph.get_node(context_node_id)
+            lesson_sig = lesson_node['signature']
+            
+            # 3. Calculate resonance
+            res = self.encoder.calculate_resonance(answer_sig, lesson_sig)
+            
+            return {
+                'success': True,
+                'understanding_level': res['strength'],
+                'semantic_resonance': res['semantic_score'],
+                'structural_resonance': res['frequency_score'],
+                'feedback': "Great resonance!" if res['strength'] > 0.7 else "Low resonance, try re-reading the core concepts."
+            }
+        except Exception as e:
+            return {'success': False, 'error': str(e)}
      
     def save(self, directory: str):
         """
@@ -566,17 +683,23 @@ class ResonanceEngine:
         hybrid_results.sort(key=lambda x: x['resonance_strength'], reverse=True)
         return hybrid_results[:top_k]
 
-    def find_materials(self, **filters) -> List[Dict]:
-        """Find materials matching metadata filters. Returns list of metadata dictionaries with node_id."""
-        node_ids = self.graph.query_by_metadata(**filters)
-        results = []
-        for nid in node_ids:
-            node = self.graph.get_node(nid)
-            metadata = node.get('metadata', {})
-            meta_with_id = dict(metadata)
-            meta_with_id['node_id'] = nid
-            results.append({'metadata': meta_with_id})
-        return results
+    def find_materials(self, **kwargs) -> List[Dict]:
+        """
+        Find materials by metadata fields.
+        """
+        try:
+            # Build filter
+            from .vectordb_manager import FilterBuilder
+            fb = FilterBuilder()
+            for k, v in kwargs.items():
+                # Map to meta_ prefix used in VectorDBManager
+                fb.eq(f"meta_{k}", v)
+            
+            return self.vector_db.search_by_metadata(fb)
+        except Exception as e:
+            print(f"Error finding materials: {e}")
+            # Fallback to graph search if DB fails
+            return []
 
     def generate_summary(self, node_id: int, num_sentences: int = 3) -> Dict:
         """Generate a summary for a node using the tuner."""

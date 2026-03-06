@@ -7,7 +7,7 @@ Stores encoded materials as nodes and discovers resonance connections.
 
 import networkx as nx
 import numpy as np
-from typing import Dict, List, Tuple, Optional, Set
+from typing import Dict, List, Tuple, Optional, Set, Union
 import pickle
 from pathlib import Path
 
@@ -46,7 +46,8 @@ class ResonanceGraph:
     def add_node(self, 
                 signature: Dict[str, any],
                 resonance_calculator,
-                auto_connect: bool = True) -> int:
+                auto_connect: bool = True,
+                node_id: Optional[Union[int, str]] = None) -> Union[int, str]:
         """
         Add a material signature as a node and connect to resonant nodes.
         
@@ -54,12 +55,14 @@ class ResonanceGraph:
             signature: Material signature from encoder
             resonance_calculator: Calculator to compute resonance strength
             auto_connect: Whether to automatically create edges
+            node_id: Optional persistent ID. If None, uses internal counter.
             
         Returns:
             Node ID
         """
-        node_id = self.node_counter
-        self.node_counter += 1
+        if node_id is None:
+            node_id = self.node_counter
+            self.node_counter += 1
         
         # Add node with all signature data
         self.graph.add_node(
@@ -532,61 +535,3 @@ if __name__ == "__main__":
         print(f"  {key}: {value}")
     
     print("\n✅ ResonanceGraph test complete")
-
-
-    def get_node_metadata(self, node_id: int) -> Dict[str, any]:
-        """
-        Return stored metadata for a node, ensuring content_type is present.
-        """
-        if node_id not in self.graph.nodes:
-            return {}
-        data = self.graph.nodes[node_id]
-        metadata = dict(data.get('metadata', {}))
-        # Ensure content_type key exists
-        if 'content_type' not in metadata:
-            node_type = data.get('type')
-            if node_type is not None:
-                metadata['content_type'] = node_type
-        return metadata
-
-    def get_node_connections(self, node_id: int, reverse: bool = False, min_strength: float = None) -> List[Dict[str, any]]:
-        """
-        Return connections for a node as a list of dicts with strength and endpoints.
-        Args:
-            node_id: Node to query
-            reverse: If True, return incoming connections; else outgoing
-            min_strength: Minimum resonance strength to include
-        """
-        if min_strength is None:
-            min_strength = self.threshold
-        connections: List[Dict[str, any]] = []
-        if reverse:
-            for source, _, data in self.graph.in_edges(node_id, data=True):
-                strength = float(data.get('strength', 0.0))
-                if strength >= min_strength:
-                    connections.append({
-                        'source': source,
-                        'target': node_id,
-                        'strength': strength,
-                        'resonance_type': data.get('resonance_type', 'unknown'),
-                        'components': data.get('components', {})
-                    })
-        else:
-            for _, target, data in self.graph.out_edges(node_id, data=True):
-                strength = float(data.get('strength', 0.0))
-                if strength >= min_strength:
-                    connections.append({
-                        'source': node_id,
-                        'target': target,
-                        'strength': strength,
-                        'resonance_type': data.get('resonance_type', 'unknown'),
-                        'components': data.get('components', {})
-                    })
-        connections.sort(key=lambda c: c['strength'], reverse=True)
-        return connections
-    
-    def get_node_count(self) -> int:
-        return self.graph.number_of_nodes()
-    
-    def get_edge_count(self) -> int:
-        return self.graph.number_of_edges()
