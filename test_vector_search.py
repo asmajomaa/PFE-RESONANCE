@@ -563,8 +563,9 @@ class SearchBenchmarkSuite:
         report = RegressionReport(baseline, current_metrics)
         
         # Save report
-        report_file = self.baseline_path / f"regression_report_{datetime.now().isoformat()}.txt"
-        with open(report_file, 'w') as f:
+        timestamp_str = datetime.now().strftime('%Y%m%d_%H%M%S')
+        report_file = self.baseline_path / f"regression_report_{timestamp_str}.txt"
+        with open(report_file, 'w', encoding='utf-8') as f:
             f.write(report.to_summary())
         
         logger.info(f"Regression report saved to {report_file}")
@@ -628,7 +629,7 @@ class SearchBenchmarkSuite:
         
         report_text = "\n".join(report_lines)
         
-        with open(output_path, 'w') as f:
+        with open(output_path, 'w', encoding='utf-8') as f:
             f.write(report_text)
         
         logger.info(f"Report saved to {output_path}")

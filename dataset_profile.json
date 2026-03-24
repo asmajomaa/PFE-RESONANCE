@@ -1,0 +1,50 @@
+{
+  "metadata": {
+    "dataset_path": "educational_dataset_calibrated.parquet",
+    "profiled_at": "2026-03-06T09:51:39.190930",
+    "schema_version": "2.0.0"
+  },
+  "documents": {
+    "total": 1024,
+    "valid": 1023,
+    "invalid": 1,
+    "validity_rate": 0.9990234375
+  },
+  "labels": {
+    "num_classes": 4,
+    "balance_ratio": 4.276785714285714,
+    "distribution": [
+      {
+        "label": "procedural",
+        "count": 479,
+        "percentage": 0.4682306940371456,
+        "avg_confidence": 0.29543283737278186
+      },
+      {
+        "label": "fundamental",
+        "count": 251,
+        "percentage": 0.24535679374389052,
+        "avg_confidence": 0.3221741938496016
+      },
+      {
+        "label": "analytical",
+        "count": 181,
+        "percentage": 0.176930596285435,
+        "avg_confidence": 0.30389235691470995
+      },
+      {
+        "label": "creative",
+        "count": 112,
+        "percentage": 0.10948191593352884,
+        "avg_confidence": 0.33423941476004465
+      }
+    ]
+  },
+  "quality": {
+    "empty_text": 0,
+    "duplicates": 0,
+    "low_confidence": 964,
+    "issues_per_1000": 941.40625
+  },
+  "fingerprint": "40d3f38c04cb507b"
+}

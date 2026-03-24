@@ -1,0 +1,24 @@
+============================================================
+REGRESSION ANALYSIS REPORT
+Generated: 2026-03-06T09:00:45.309694
+============================================================
+
+LATENCY COMPARISON:
+  Baseline P95:    454.73 ms
+  Current P95:     616.63 ms
+  Baseline P99:    454.73 ms
+  Current P99:     637.09 ms
+
+THROUGHPUT COMPARISON:
+  Baseline QPS:      2.20
+  Current QPS:       1.94
+
+RELIABILITY:
+  Baseline:         86.14%
+  Current:          91.21%
+
+DETECTED REGRESSIONS:
+----------------------------------------
+[MEDIUM] P95 latency regressed by 35.6%
+  Baseline: 454.7308, Current: 616.6254
+============================================================

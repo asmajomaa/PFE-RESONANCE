@@ -665,20 +665,32 @@ class VectorDBManager:
                 filter_str = filters.build() if isinstance(filters, FilterBuilder) else filters
                 
                 if self.enable_metrics:
-                    start = time.perf_counter()
-                
-                # LanceDB allow filtering without vector search via to_pandas
-                df = self.table.to_pandas(filter=filter_str, limit=limit)
-                
-                if self.enable_metrics:
                     self._metrics['total_searches'] += 1
+                
+                # Use scanner / filter — compatible with all recent LanceDB versions.
+                # We load the full table as a pandas DataFrame and filter in Python.
+                # This is acceptable for our dataset sizes (< 100k rows).
+                try:
+                    # LanceDB >= 0.5: table.search() supports filter-only via where()
+                    query = self.table.search()
+                    if filter_str:
+                        query = query.where(filter_str)
+                    df = query.limit(limit).to_pandas()
+                except Exception:
+                    # Fallback: pull all rows then filter in pandas
+                    df = self.table.to_pandas()
+                    if filter_str and len(df) > 0:
+                        try:
+                            df = df.query(filter_str).head(limit)
+                        except Exception:
+                            df = df.head(limit)
                 
                 results = []
                 for _, row in df.iterrows():
                     res = {
                         'id': row['id'],
                         'text': row.get('text', ''),
-                        'resonance_strength': 1.0, 
+                        'resonance_strength': 1.0,
                         'metadata': {k.replace('meta_', ''): v for k, v in row.items() if k.startswith('meta_')}
                     }
                     if 'vector' in row:

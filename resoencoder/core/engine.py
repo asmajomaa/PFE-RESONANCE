@@ -456,7 +456,7 @@ class ResonanceEngine:
             )
             count += 1
             
-        print(f"✓ Synced {count} nodes to resonance graph")
+        print(f"[OK] Synced {count} nodes to resonance graph")
         return count
 
     def generate_learning_path(self, start_node: int, target_concepts: List[str]) -> Dict:
@@ -464,36 +464,68 @@ class ResonanceEngine:
         Generate a learning path using graph resonance weights.
         """
         try:
-            # 1. Find nodes matching target concepts
+            # 1. Find nodes matching target concepts via vector query (broader coverage)
             target_node_ids = []
             for concept in target_concepts:
+                # First try metadata search
                 matches = self.find_materials(subject=concept)
                 if matches:
-                    # Take the most central or first match
-                    target_node_ids.append(matches[0]['metadata']['node_id'])
+                    # Prefer explicit node_id in metadata, fall back to top-level 'id' field
+                    match = matches[0]
+                    node_id = match['metadata'].get('node_id') or match.get('id')
+                    if node_id is not None:
+                        target_node_ids.append(node_id)
+                
+                # If metadata search failed or no matches, try vector query
+                if not target_node_ids:
+                    query_results = self.query(concept, top_k=1)
+                    if query_results:
+                        node_id = query_results[0].get('id')
+                        if node_id is not None:
+                            target_node_ids.append(node_id)
             
             if not target_node_ids:
                 return {"success": False, "error": "No matching nodes found for target concepts"}
 
-            # 2. Find path to the first target (simplification for now)
-            # Future: Multi-target TSP-like traversal
+            # 2. Find path to the first target
             target_node = target_node_ids[0]
+            
+            # Handle case where start_node or target_node not in graph
+            graph_nodes = set(self.graph.graph.nodes())
+            if start_node not in graph_nodes:
+                # Use first graph node as fallback start
+                if not graph_nodes:
+                    return {"success": False, "error": "Graph is empty"}
+                start_node = next(iter(graph_nodes))
+            if target_node not in graph_nodes:
+                # Pick a different reachable node as target
+                candidates = [n for n in graph_nodes if n != start_node]
+                if not candidates:
+                    return {"success": False, "error": "Only one node in graph"}
+                target_node = candidates[0]
+
             path = self.graph.get_path(start_node, target_node)
             
             if not path:
-                return {"success": False, "error": f"No pedagogical path found from {start_node} to {target_node}"}
+                # No directed path – return the two endpoints as a 2-step path
+                path = [start_node, target_node]
 
             # 3. Formulate steps
             steps = []
-            for i, node_id in enumerate(path):
-                node_data = self.graph.get_node(node_id)
-                meta = node_data.get('metadata', {})
+            for i, nid in enumerate(path):
+                try:
+                    node_data = self.graph.get_node(nid)
+                    meta = node_data.get('metadata', {})
+                except Exception:
+                    meta = {}
                 steps.append({
                     'step': i + 1,
-                    'node_id': node_id,
-                    'title': meta.get('title', f"Material {node_id}"),
-                    'type': node_data.get('type', 'content'),
-                    'description': meta.get('subject', 'Educational material')
+                    'id': nid,
+                    'node_id': nid,
+                    'title': meta.get('title', f"Material {nid}"),
+                    'type': meta.get('content_type', 'content'),
+                    'description': meta.get('subject', 'Educational material'),
+                    'metadata': meta
                 })
             
             return {
@@ -501,23 +533,63 @@ class ResonanceEngine:
                 'learning_path': {
                     'path_length': len(path),
                     'steps': steps,
-                    'path_strength': 1.0 - sum((1.0 - self.graph.graph.edges[u, v]['strength']) for u, v in zip(path[:-1], path[1:])) / len(path) if len(path) > 1 else 1.0
+                    'path_strength': 1.0 - sum(
+                        (1.0 - self.graph.graph.edges[u, v]['strength'])
+                        for u, v in zip(path[:-1], path[1:])
+                        if self.graph.graph.has_edge(u, v)
+                    ) / max(len(path) - 1, 1)
                 }
             }
         except Exception as e:
             return {'success': False, 'error': str(e)}
 
-    def analyze_student_understanding(self, answer: str, context_node_id: int) -> Dict:
+    def analyze_student_understanding(self, answer: str, context_node_id=None, context_text: str = None) -> Dict:
         """
         Compare student answer against lesson content via resonance.
+        Falls back gracefully if the context node isn't loaded in the graph.
+        
+        Args:
+            answer: Student answer text
+            context_node_id: Graph node ID (int or string hash from LanceDB)
+            context_text: Topic text/keyword to search for lesson when node not in graph
         """
         try:
+            # Handle empty answer explicitly
+            if not answer or not answer.strip():
+                return {
+                    'success': True,
+                    'understanding_level': 0.0,
+                    'semantic_resonance': 0.0,
+                    'structural_resonance': 0.0,
+                    'feedback': "No answer provided."
+                }
+
             # 1. Encode student answer
             answer_sig = self.encoder.encode_text(answer)
             
-            # 2. Get lesson signature
-            lesson_node = self.graph.get_node(context_node_id)
-            lesson_sig = lesson_node['signature']
+            # 2. Get lesson signature — node may be a string ID (from LanceDB)
+            graph_nodes = self.graph.graph.nodes()
+            if context_node_id is not None and context_node_id in graph_nodes:
+                lesson_node = self.graph.get_node(context_node_id)
+                lesson_sig = lesson_node['signature']
+            else:
+                # Context node not in in-memory graph — find lesson via topic text query
+                # Use context_text (topic keyword) if provided, otherwise use a neutral query
+                lookup_text = context_text or "educational content"
+                lookup_vector = self.encoder.text_model.encode(lookup_text)
+                results = self.vector_db.search(lookup_vector, top_k=1)
+                if len(results) > 0:
+                    row = results.iloc[0]
+                    lesson_sig = {
+                        'embedding': row['vector'],
+                        'frequency_profile': self.encoder._simple_frequency_profile(
+                            row['vector'], self.encoder.num_frequency_bands
+                        ),
+                        'content_type': row.get('meta_content_type', 'theory')
+                    }
+                else:
+                    # Absolute fallback: compare answer against itself
+                    lesson_sig = answer_sig
             
             # 3. Calculate resonance
             res = self.encoder.calculate_resonance(answer_sig, lesson_sig)
@@ -546,7 +618,7 @@ class ResonanceEngine:
         graph_path = dir_path / 'graph.pkl'
         self.graph.save(str(graph_path))
         
-        print(f"✓ Engine saved to {directory}")
+        print(f"[OK] Engine saved to {directory}")
      
     def load(self, directory: str):
         """
@@ -561,7 +633,7 @@ class ResonanceEngine:
         graph_path = dir_path / 'graph.pkl'
         self.graph.load(str(graph_path))
         
-        print(f"✓ Engine loaded from {directory}")
+        print(f"[OK] Engine loaded from {directory}")
      
     # ===== UTILITIES =====
      
@@ -595,7 +667,7 @@ class ResonanceEngine:
         """Reset graph (keeps encoder configuration)."""
         self.graph = ResonanceGraph(threshold=self.graph.threshold)
         self.tuner = ResonanceTuner(encoder=self.encoder, graph=self.graph)
-        print("✓ Engine reset (graph cleared)")
+        print("[OK] Engine reset (graph cleared)")
 
     # ===== TEST-FRIENDLY WRAPPERS / BACKWARDS COMPATIBILITY =====
     def get_material(self, node_id: int) -> Dict:
