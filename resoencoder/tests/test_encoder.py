@@ -42,7 +42,7 @@ class TestResonanceEncoder(unittest.TestCase):
         self.assertEqual(self.encoder.embedding_dim, 384)
         self.assertEqual(self.encoder.frequency_dim, 64)
         
-        print("  ✓ Encoder initialized with correct dimensions")
+        print("  [OK] Encoder initialized with correct dimensions")
     
     def test_02_encode_text(self):
         """Test text encoding."""
@@ -69,7 +69,7 @@ class TestResonanceEncoder(unittest.TestCase):
         self.assertEqual(signature['embedding'].shape[0], 384)
         self.assertEqual(signature['frequency_profile'].shape[0], 64)
         
-        print(f"  ✓ Text encoded successfully")
+        print(f"  [OK] Text encoded successfully")
         print(f"    Embedding shape: {signature['embedding'].shape}")
         print(f"    Frequency shape: {signature['frequency_profile'].shape}")
     
@@ -98,7 +98,7 @@ class TestResonanceEncoder(unittest.TestCase):
         self.assertEqual(len(sentences), len(embeddings))
         self.assertEqual(len(sentences), len(centrality))
         
-        print(f"  ✓ Encoded with {len(sentences)} sentences")
+        print(f"  [OK] Encoded with {len(sentences)} sentences")
         print(f"    Sentence embeddings shape: {embeddings.shape}")
         print(f"    Centrality scores: {centrality}")
     
@@ -126,7 +126,7 @@ class TestResonanceEncoder(unittest.TestCase):
         self.assertGreaterEqual(resonance['strength'], 0.0)
         self.assertLessEqual(resonance['strength'], 1.0)
         
-        print(f"  ✓ Resonance calculated")
+        print(f"  [OK] Resonance calculated")
         print(f"    Strength: {resonance['strength']:.3f}")
         print(f"    Semantic: {resonance['semantic_score']:.3f}")
         print(f"    Frequency: {resonance['frequency_score']:.3f}")
@@ -159,7 +159,7 @@ class TestResonanceEncoder(unittest.TestCase):
         self.assertGreater(related_resonance['strength'], 0.1, "Related resonance should be positive")
         self.assertGreater(unrelated_resonance['strength'], 0.1, "Unrelated resonance should be positive")
         
-        print(f"  ✓ Resonance discrimination working")
+        print(f"  [OK] Resonance discrimination working")
         print(f"    Related: {related_resonance['strength']:.3f}")
         print(f"    Unrelated: {unrelated_resonance['strength']:.3f}")
     
@@ -198,7 +198,7 @@ class TestResonanceEncoder(unittest.TestCase):
         strengths = [res[1]['strength'] for res in results]
         self.assertEqual(strengths, sorted(strengths, reverse=True))
         
-        print(f"  ✓ Found {len(results)} resonant items")
+        print(f"  [OK] Found {len(results)} resonant items")
         for idx, (cand_idx, res) in enumerate(results, 1):
             print(f"    {idx}. Candidate {cand_idx}: {res['strength']:.3f}")
     
@@ -224,7 +224,7 @@ class TestResonanceEncoder(unittest.TestCase):
         # Summary should be shorter than original
         self.assertLess(len(summary), len(text))
         
-        print(f"  ✓ Summary generated")
+        print(f"  [OK] Summary generated")
         print(f"    Original: {len(text)} chars")
         print(f"    Summary: {len(summary)} chars")
         print(f"    Summary: {summary[:100]}...")
@@ -257,7 +257,7 @@ class TestResonanceEncoder(unittest.TestCase):
         # Cleanup
         Path(filepath).unlink()
         
-        print(f"  ✓ Signature saved and loaded successfully")
+        print(f"  [OK] Signature saved and loaded successfully")
 
 
 def run_tests():
@@ -268,9 +268,9 @@ def run_tests():
     
     print("\n" + "="*70)
     if result.wasSuccessful():
-        print("  ✅ ALL ENCODER TESTS PASSED")
+        print("  [PASS] ALL ENCODER TESTS PASSED")
     else:
-        print("  ❌ SOME TESTS FAILED")
+        print("  [FAIL] SOME TESTS FAILED")
     print("="*70)
     
     return result.wasSuccessful()

@@ -88,7 +88,7 @@ class TestResonanceTuner(unittest.TestCase):
         self.assertIsInstance(summary, str)
         self.assertGreater(len(summary), 0)
         
-        print(f"  ✓ Summary generated")
+        print(f"  [OK] Summary generated")
         print(f"    Length: {len(summary)} chars")
         print(f"    Preview: {summary[:80]}...")
     
@@ -110,7 +110,7 @@ class TestResonanceTuner(unittest.TestCase):
         self.assertIsInstance(result['resonance_context'], str)
         self.assertIsInstance(result['connected_materials'], int)
         
-        print(f"  ✓ Enhanced summary generated")
+        print(f"  [OK] Enhanced summary generated")
         print(f"    Summary: {result['summary'][:60]}...")
         print(f"    Connected materials: {result['connected_materials']}")
     
@@ -138,7 +138,7 @@ class TestResonanceTuner(unittest.TestCase):
             self.assertEqual(q['type'], 'fill_in_blank')
             self.assertIn('______', q['question'])
         
-        print(f"  ✓ Generated {len(questions)} questions")
+        print(f"  [OK] Generated {len(questions)} questions")
         if questions:
             print(f"    Sample: {questions[0]['question'][:60]}...")
     
@@ -158,7 +158,7 @@ class TestResonanceTuner(unittest.TestCase):
             self.assertIn('resonance_strength', ex)
             self.assertIn('recommendation_reason', ex)
         
-        print(f"  ✓ Found {len(exercises)} exercises")
+        print(f"  [OK] Found {len(exercises)} exercises")
         for i, ex in enumerate(exercises, 1):
             print(f"    {i}. {ex['title']} (strength: {ex['resonance_strength']:.2f})")
     
@@ -184,10 +184,10 @@ class TestResonanceTuner(unittest.TestCase):
             self.assertIn('title', step)
             self.assertIn('type', step)
         
-        print(f"  ✓ Roadmap generated")
+        print(f"  [OK] Roadmap generated")
         print(f"    Total steps: {roadmap['total_steps']}")
         if 'start_title' in roadmap:
-            print(f"    Path: {roadmap['start_title']} → {roadmap['end_title']}")
+            print(f"    Path: {roadmap['start_title']}   {roadmap['end_title']}")
     
     def test_06_analyze_student_performance(self):
         """Test student performance analysis."""
@@ -210,7 +210,7 @@ class TestResonanceTuner(unittest.TestCase):
         self.assertEqual(analysis['num_quizzes'], 2)
         self.assertGreater(analysis['num_weak_areas'], 0)
         
-        print(f"  ✓ Analysis completed")
+        print(f"  [OK] Analysis completed")
         print(f"    Avg score: {analysis['average_score']:.2f}")
         print(f"    Weak areas: {analysis['num_weak_areas']}")
         print(f"    Recommendations: {len(analysis['recommendations'])}")
@@ -239,7 +239,7 @@ class TestResonanceTuner(unittest.TestCase):
         self.assertEqual(insights['total_quizzes'], 5)
         self.assertGreater(len(insights['material_stats']), 0)
         
-        print(f"  ✓ Insights generated")
+        print(f"  [OK] Insights generated")
         print(f"    Total quizzes: {insights['total_quizzes']}")
         print(f"    Overall pass rate: {insights['overall_pass_rate']:.1%}")
         print(f"    Problematic materials: {len(insights['problematic_materials'])}")
@@ -256,7 +256,7 @@ class TestResonanceTuner(unittest.TestCase):
         
         self.assertIsInstance(matching, list)
         
-        print(f"  ✓ Frequency filtering completed")
+        print(f"  [OK] Frequency filtering completed")
         print(f"    Matching nodes: {len(matching)}")
         if matching:
             print(f"    Matched IDs: {matching}")
@@ -276,7 +276,7 @@ class TestResonanceTuner(unittest.TestCase):
             
             if questions:
                 self.assertEqual(questions[0]['difficulty'], diff)
-                print(f"  ✓ {diff.capitalize()} quiz: {len(questions)} questions")
+                print(f"  [OK] {diff.capitalize()} quiz: {len(questions)} questions")
     
     def test_10_empty_results_handling(self):
         """Test handling of empty/invalid inputs."""
@@ -290,7 +290,7 @@ class TestResonanceTuner(unittest.TestCase):
         insights = self.tuner.generate_teacher_insights([])
         self.assertEqual(insights['total_quizzes'], 0)
         
-        print(f"  ✓ Empty results handled gracefully")
+        print(f"  [OK] Empty results handled gracefully")
 
 
 def run_tests():
@@ -301,9 +301,9 @@ def run_tests():
     
     print("\n" + "="*70)
     if result.wasSuccessful():
-        print("  ✅ ALL TUNER TESTS PASSED")
+        print("  [PASS] ALL TUNER TESTS PASSED")
     else:
-        print("  ❌ SOME TESTS FAILED")
+        print("  [FAIL] SOME TESTS FAILED")
     print("="*70)
     
     return result.wasSuccessful()

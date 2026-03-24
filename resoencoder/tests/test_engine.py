@@ -34,7 +34,7 @@ class TestResonanceEngine(unittest.TestCase):
         self.assertIsNotNone(self.engine.graph)
         self.assertIsNotNone(self.engine.tuner)
         
-        print(f"  ✓ Engine initialized")
+        print(f"  [OK] Engine initialized")
         print(f"    Encoder: Ready")
         print(f"    Graph: Ready")
         print(f"    Tuner: Ready")
@@ -61,7 +61,7 @@ class TestResonanceEngine(unittest.TestCase):
         material = self.engine.get_material(node_id)
         self.assertEqual(material['metadata']['title'], 'Test Chapter')
         
-        print(f"  ✓ Text ingested (Node ID: {node_id})")
+        print(f"  [OK] Text ingested (Node ID: {node_id})")
     
     def test_03_ingest_batch(self):
         """Test batch ingestion."""
@@ -87,7 +87,7 @@ class TestResonanceEngine(unittest.TestCase):
         self.assertEqual(len(node_ids), 3)
         self.assertTrue(all(isinstance(nid, int) for nid in node_ids))
         
-        print(f"  ✓ Batch ingested: {len(node_ids)} materials")
+        print(f"  [OK] Batch ingested: {len(node_ids)} materials")
     
     def test_04_query_materials(self):
         """Test querying for resonant materials."""
@@ -109,7 +109,7 @@ class TestResonanceEngine(unittest.TestCase):
             self.assertIn('resonance_strength', result)
             self.assertIn('resonance_type', result)
         
-        print(f"  ✓ Query executed")
+        print(f"  [OK] Query executed")
         print(f"    Results: {len(results)} materials")
         if results:
             print(f"    Top result: {results[0]['metadata']['title']}")
@@ -127,7 +127,7 @@ class TestResonanceEngine(unittest.TestCase):
         if chapters:
             self.assertEqual(chapters[0]['metadata']['type'], 'chapter')
         
-        print(f"  ✓ Metadata search completed")
+        print(f"  [OK] Metadata search completed")
         print(f"    Chapters found: {len(chapters)}")
     
     def test_06_generate_summary(self):
@@ -150,7 +150,7 @@ class TestResonanceEngine(unittest.TestCase):
         self.assertIn('summary', summary)
         self.assertIsInstance(summary['summary'], str)
         
-        print(f"  ✓ Summary generated")
+        print(f"  [OK] Summary generated")
         print(f"    Length: {len(summary['summary'])} chars")
     
     def test_07_generate_quiz(self):
@@ -167,7 +167,7 @@ class TestResonanceEngine(unittest.TestCase):
         self.assertIn('questions', quiz)
         self.assertIn('num_questions', quiz)
         
-        print(f"  ✓ Quiz generated")
+        print(f"  [OK] Quiz generated")
         print(f"    Material: {quiz['material_title']}")
         print(f"    Questions: {quiz['num_questions']}")
     
@@ -181,7 +181,7 @@ class TestResonanceEngine(unittest.TestCase):
         
         self.assertIsInstance(exercises, list)
         
-        print(f"  ✓ Exercises generated")
+        print(f"  [OK] Exercises generated")
         print(f"    Count: {len(exercises)}")
     
     def test_09_generate_learning_roadmap(self):
@@ -200,7 +200,7 @@ class TestResonanceEngine(unittest.TestCase):
         self.assertIn('steps', roadmap)
         self.assertIn('total_steps', roadmap)
         
-        print(f"  ✓ Roadmap generated")
+        print(f"  [OK] Roadmap generated")
         print(f"    Steps: {roadmap['total_steps']}")
     
     def test_10_analyze_student(self):
@@ -219,7 +219,7 @@ class TestResonanceEngine(unittest.TestCase):
         self.assertIn('average_score', analysis)
         self.assertIn('recommendations', analysis)
         
-        print(f"  ✓ Student analyzed")
+        print(f"  [OK] Student analyzed")
         print(f"    Avg score: {analysis['average_score']:.2f}")
     
     def test_11_generate_teacher_insights(self):
@@ -239,7 +239,7 @@ class TestResonanceEngine(unittest.TestCase):
         self.assertIn('total_quizzes', insights)
         self.assertIn('overall_pass_rate', insights)
         
-        print(f"  ✓ Insights generated")
+        print(f"  [OK] Insights generated")
         print(f"    Pass rate: {insights['overall_pass_rate']:.1%}")
     
     def test_12_get_graph_statistics(self):
@@ -251,7 +251,7 @@ class TestResonanceEngine(unittest.TestCase):
         self.assertIn('num_nodes', stats)
         self.assertIn('num_edges', stats)
         
-        print(f"  ✓ Statistics retrieved")
+        print(f"  [OK] Statistics retrieved")
         print(f"    Nodes: {stats['num_nodes']}")
         print(f"    Edges: {stats['num_edges']}")
     
@@ -269,7 +269,7 @@ class TestResonanceEngine(unittest.TestCase):
             self.assertIn('metadata', mat)
             self.assertIn('centrality_score', mat)
         
-        print(f"  ✓ Central materials found: {len(central)}")
+        print(f"  [OK] Central materials found: {len(central)}")
     
     def test_14_get_status(self):
         """Test engine status retrieval."""
@@ -285,7 +285,7 @@ class TestResonanceEngine(unittest.TestCase):
         self.assertEqual(status['status'], 'running')
         self.assertEqual(status['components']['encoder'], 'ready')
         
-        print(f"  ✓ Status retrieved")
+        print(f"  [OK] Status retrieved")
         print(f"    Status: {status['status']}")
         print(f"    Materials: {status['statistics']['num_nodes']}")
     
@@ -310,7 +310,7 @@ class TestResonanceEngine(unittest.TestCase):
                 original_nodes
             )
         
-        print(f"  ✓ Engine saved and loaded")
+        print(f"  [OK] Engine saved and loaded")
         print(f"    Nodes preserved: {original_nodes}")
     
     def test_16_reset_engine(self):
@@ -326,7 +326,7 @@ class TestResonanceEngine(unittest.TestCase):
         
         self.assertEqual(nodes_after, 0)
         
-        print(f"  ✓ Engine reset")
+        print(f"  [OK] Engine reset")
         print(f"    Nodes before: {nodes_before}")
         print(f"    Nodes after: {nodes_after}")
 
@@ -339,9 +339,9 @@ def run_tests():
     
     print("\n" + "="*70)
     if result.wasSuccessful():
-        print("  ✅ ALL ENGINE TESTS PASSED")
+        print("  [PASS] ALL ENGINE TESTS PASSED")
     else:
-        print("  ❌ SOME TESTS FAILED")
+        print("  [FAIL] SOME TESTS FAILED")
     print("="*70)
     
     return result.wasSuccessful()

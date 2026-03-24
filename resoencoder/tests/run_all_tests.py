@@ -37,17 +37,17 @@ def print_summary(results):
     total_failed = sum(r['failed'] for r in results.values())
     total_time = sum(r['time'] for r in results.values())
     
-    print(f"\n📊 Overall Results:")
+    print(f"\nOverall Results:")
     print(f"  Total Tests: {total_tests}")
-    print(f"  Passed: {total_passed} ✅")
-    print(f"  Failed: {total_failed} ❌")
+    print(f"  Passed: {total_passed} [PASS]")
+    print(f"  Failed: {total_failed} [FAIL]")
     success_rate = (total_passed/total_tests*100) if total_tests > 0 else 0.0
     print(f"  Success Rate: {success_rate:.1f}%")
     print(f"  Total Time: {total_time:.2f}s")
     
-    print(f"\n📋 Test Suite Breakdown:")
+    print(f"\n[INFO] Test Suite Breakdown:")
     for suite_name, data in results.items():
-        status = "✅ PASS" if data['success'] else "❌ FAIL"
+        status = "PASS" if data['success'] else "FAIL"
         print(f"\n  {suite_name}:")
         print(f"    Status: {status}")
         print(f"    Tests: {data['passed']}/{data['total']}")
@@ -87,7 +87,7 @@ def run_test_suite(name, test_module_name, verbosity=1):
         }
     
     except Exception as e:
-        print(f"\n❌ Error running {name}: {e}")
+        print(f"\n[FAIL] Error running {name}: {e}")
         return {
             'success': False,
             'time': time.time() - start_time,
@@ -107,7 +107,7 @@ def main():
     verbose = '--verbose' in args
     
     if fast_mode:
-        print("\n⚡ Fast mode: Skipping integration tests")
+        print("\nFast mode: Skipping integration tests")
     
     print(f"\nStarting tests at {time.strftime('%Y-%m-%d %H:%M:%S')}")
     print(f"Python version: {sys.version.split()[0]}")
@@ -146,15 +146,15 @@ def main():
     print_header("FINAL VERDICT")
     
     if all_success:
-        print("\n✅ ALL TESTS PASSED!")
-        print("\n🎉 Resonance Engine is ready for production!")
+        print("\nALL TESTS PASSED!")
+        print("\nResonance Engine is ready for production!")
         print("\nNext steps:")
         print("  1. Integrate with Flask backend")
         print("  2. Deploy to production")
         print("  3. Start building ResoLearn!")
         return 0
     else:
-        print("\n❌ SOME TESTS FAILED")
+        print("\n[FAIL] SOME TESTS FAILED")
         print("\nPlease fix failing tests before proceeding.")
         return 1
 

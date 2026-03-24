@@ -2,7 +2,7 @@
 tests/test_integration.py
 
 Integration tests for complete ResoLearn workflow.
-Tests end-to-end scenarios: Teacher uploads → Student learns → Analytics.
+Tests end-to-end scenarios: Teacher uploads   Student learns   Analytics.
 """
 
 import sys
@@ -113,7 +113,7 @@ class TestResoLearnIntegration(unittest.TestCase):
             'week': 2
         })
         
-        print(f"  ✓ Setup complete: 4 materials ingested")
+        print(f"  [OK] Setup complete: 4 materials ingested")
         print(f"    Chapter 1 ID: {cls.chapter1_id}")
         print(f"    Chapter 2 ID: {cls.chapter2_id}")
         print(f"    TP 1 ID: {cls.tp1_id}")
@@ -128,16 +128,16 @@ class TestResoLearnIntegration(unittest.TestCase):
         # 1. Check materials uploaded
         stats = self.engine.get_graph_statistics()
         self.assertGreaterEqual(stats['num_nodes'], 4)
-        print(f"\n✓ Materials uploaded: {stats['num_nodes']} nodes")
+        print(f"\n[OK] Materials uploaded: {stats['num_nodes']} nodes")
         
         # 2. Check automatic connections
         self.assertGreater(stats['num_edges'], 0)
-        print(f"✓ Automatic connections: {stats['num_edges']} edges")
+        print(f"[OK] Automatic connections: {stats['num_edges']} edges")
         
         # 3. Find most connected materials
         central = self.engine.get_central_materials(top_k=2)
         self.assertGreater(len(central), 0)
-        print(f"✓ Central materials: {len(central)} found")
+        print(f"[OK] Central materials: {len(central)} found")
         for mat in central:
             print(f"  - {mat['metadata']['title']} (centrality: {mat['centrality_score']:.2f})")
     
@@ -153,18 +153,18 @@ class TestResoLearnIntegration(unittest.TestCase):
         # 1. Student browses materials
         chapters = self.engine.find_materials(type='chapter')
         self.assertGreater(len(chapters), 0)
-        print(f"\n✓ Step 1: Browse - Found {len(chapters)} chapters")
+        print(f"\n[OK] Step 1: Browse - Found {len(chapters)} chapters")
         
         # 2. Student requests summary
         summary = self.engine.generate_summary(self.chapter2_id, num_sentences=3)
         self.assertIn('summary', summary)
-        print(f"✓ Step 2: Summary generated ({len(summary['summary'])} chars)")
+        print(f"[OK] Step 2: Summary generated ({len(summary['summary'])} chars)")
         print(f"  Preview: {summary['summary'][:80]}...")
         
         # 3. Student takes quiz
         quiz = self.engine.generate_quiz(self.chapter2_id, num_questions=3)
         self.assertGreater(quiz['num_questions'], 0)
-        print(f"✓ Step 3: Quiz generated ({quiz['num_questions']} questions)")
+        print(f"[OK] Step 3: Quiz generated ({quiz['num_questions']} questions)")
         
         # Simulate quiz result (student scores 60%)
         quiz_score = 0.60
@@ -176,7 +176,7 @@ class TestResoLearnIntegration(unittest.TestCase):
         
         # 4. Get personalized exercises
         exercises = self.engine.generate_exercises(self.chapter2_id, num_exercises=2)
-        print(f"✓ Step 4: Exercises recommended ({len(exercises)} exercises)")
+        print(f"[OK] Step 4: Exercises recommended ({len(exercises)} exercises)")
         for ex in exercises:
             print(f"  - {ex['title']} (resonance: {ex['resonance_strength']:.2f})")
         
@@ -185,7 +185,7 @@ class TestResoLearnIntegration(unittest.TestCase):
             start_node_id=self.chapter2_id,
             max_steps=3
         )
-        print(f"✓ Step 5: Learning roadmap ({roadmap['total_steps']} steps)")
+        print(f"[OK] Step 5: Learning roadmap ({roadmap['total_steps']} steps)")
         
         # Return quiz result for next test
         return quiz_result
@@ -217,24 +217,24 @@ class TestResoLearnIntegration(unittest.TestCase):
                 'score': score
             })
         
-        print(f"✓ Simulated 10 student quiz results")
+        print(f"[OK] Simulated 10 student quiz results")
         
         # 1. Generate teacher insights
         insights = self.engine.generate_teacher_insights(all_quiz_results)
         
         self.assertEqual(insights['total_quizzes'], 10)
-        print(f"\n✓ Step 1: Analytics generated")
+        print(f"\n[OK] Step 1: Analytics generated")
         print(f"  Total quizzes: {insights['total_quizzes']}")
         print(f"  Overall pass rate: {insights['overall_pass_rate']:.1%}")
         
         # 2. Check material performance
         self.assertGreater(len(insights['material_stats']), 0)
-        print(f"✓ Step 2: Material performance analyzed")
+        print(f"[OK] Step 2: Material performance analyzed")
         for mat in insights['material_stats']:
             print(f"  - {mat['title']}: {mat['avg_score']:.1%} avg, {mat['pass_rate']:.1%} pass rate")
         
         # 3. Check recommendations
-        print(f"✓ Step 3: Teaching recommendations")
+        print(f"[OK] Step 3: Teaching recommendations")
         if insights['recommendations']:
             for rec in insights['recommendations'][:2]:
                 print(f"  - {rec['suggestion']}")
@@ -252,7 +252,7 @@ class TestResoLearnIntegration(unittest.TestCase):
         results = self.engine.query(query, top_k=3, threshold=0.4)
         
         self.assertGreater(len(results), 0)
-        print(f"\n✓ Query: '{query}'")
+        print(f"\n[OK] Query: '{query}'")
         print(f"  Found {len(results)} resonant materials:")
         for i, res in enumerate(results, 1):
             print(f"  {i}. {res['metadata']['title']}")
@@ -267,7 +267,7 @@ class TestResoLearnIntegration(unittest.TestCase):
             tp_data['signature']
         )
         
-        print(f"\n✓ Chapter-TP Resonance Analysis:")
+        print(f"\n[OK] Chapter-TP Resonance Analysis:")
         print(f"  Overall strength: {resonance['strength']:.3f}")
         print(f"  Semantic: {resonance['semantic_score']:.3f}")
         print(f"  Frequency: {resonance['frequency_score']:.3f}")
@@ -276,7 +276,7 @@ class TestResoLearnIntegration(unittest.TestCase):
         self.assertGreater(resonance['strength'], 0.4)
     
     def test_05_complete_platform_cycle(self):
-        """Test complete platform cycle: Upload → Learn → Analyze."""
+        """Test complete platform cycle: Upload   Learn   Analyze."""
         print("\n" + "="*70)
         print("TEST 5: COMPLETE PLATFORM CYCLE")
         print("="*70)
@@ -303,7 +303,7 @@ class TestResoLearnIntegration(unittest.TestCase):
             'week': 3
         })
         
-        print(f"✓ New chapter uploaded: {new_chapter_id}")
+        print(f"[OK] New chapter uploaded: {new_chapter_id}")
         
         # Student discovers new material
         print("\n=== Student discovers new material ===")
@@ -313,18 +313,18 @@ class TestResoLearnIntegration(unittest.TestCase):
         advanced_results = self.engine.query(advanced_query, top_k=2, threshold=0.3)
         
         self.assertGreater(len(advanced_results), 0)
-        print(f"✓ Student query '{advanced_query}' returned {len(advanced_results)} results")
+        print(f"[OK] Student query '{advanced_query}' returned {len(advanced_results)} results")
         
         # Teacher gets updated analytics
         print("\n=== Teacher gets updated analytics ===")
         
         updated_stats = self.engine.get_graph_statistics()
         self.assertGreaterEqual(updated_stats['num_nodes'], 5)
-        print(f"✓ Platform now has {updated_stats['num_nodes']} materials")
+        print(f"[OK] Platform now has {updated_stats['num_nodes']} materials")
         
         # Verify the cycle completed
         print("\n=== Cycle completion check ===")
-        print("✓ Material uploaded")
-        print("✓ Student discovered material")
-        print("✓ Analytics updated")
-        print("✓ Complete platform cycle successful!")
+        print("[OK] Material uploaded")
+        print("[OK] Student discovered material")
+        print("[OK] Analytics updated")
+        print("[OK] Complete platform cycle successful!")

@@ -54,7 +54,7 @@ class TestResonanceGraph(unittest.TestCase):
         self.assertTrue(self.graph.directed)
         self.assertEqual(self.graph.graph.number_of_nodes(), 0)
         
-        print(f"  ✓ Graph initialized")
+        print(f"  [OK] Graph initialized")
         print(f"    Threshold: {self.graph.threshold}")
         print(f"    Directed: {self.graph.directed}")
     
@@ -74,7 +74,7 @@ class TestResonanceGraph(unittest.TestCase):
         self.assertEqual(node_data['type'], 'test')
         self.assertIn('signature', node_data)
         
-        print(f"  ✓ Node added (ID: {node_id})")
+        print(f"  [OK] Node added (ID: {node_id})")
         print(f"    Nodes: {self.graph.graph.number_of_nodes()}")
     
     def test_03_add_multiple_nodes_with_autoconnect(self):
@@ -96,7 +96,7 @@ class TestResonanceGraph(unittest.TestCase):
         
         self.assertEqual(self.graph.graph.number_of_nodes(), 3)
         
-        print(f"  ✓ Added {self.graph.graph.number_of_nodes()} nodes")
+        print(f"  [OK] Added {self.graph.graph.number_of_nodes()} nodes")
         print(f"    Edges created: {self.graph.graph.number_of_edges()}")
     
     def test_04_get_resonant_nodes(self):
@@ -121,7 +121,7 @@ class TestResonanceGraph(unittest.TestCase):
                 self.assertGreaterEqual(strength, 0.0)
                 self.assertLessEqual(strength, 1.0)
         
-        print(f"  ✓ Found {len(resonant)} resonant nodes")
+        print(f"  [OK] Found {len(resonant)} resonant nodes")
         for node_id, strength in resonant:
             print(f"    Node {node_id}: {strength:.3f}")
     
@@ -140,7 +140,7 @@ class TestResonanceGraph(unittest.TestCase):
         self.assertIsInstance(field, set)
         self.assertIn(0, field)  # Should include center node
         
-        print(f"  ✓ Field retrieved")
+        print(f"  [OK] Field retrieved")
         print(f"    Center: Node 0")
         print(f"    Field size: {len(field)} nodes")
         print(f"    Nodes in field: {sorted(field)}")
@@ -167,9 +167,9 @@ class TestResonanceGraph(unittest.TestCase):
             self.assertIsInstance(path, list)
             self.assertEqual(path[0], 0)
             self.assertEqual(path[-1], 3)
-            print(f"  ✓ Path found: {path}")
+            print(f"  [OK] Path found: {path}")
         else:
-            print(f"  ⚠ No path found (nodes not connected)")
+            print(f"  [WARN] No path found (nodes not connected)")
     
     def test_07_query_by_metadata(self):
         """Test querying nodes by metadata."""
@@ -193,7 +193,7 @@ class TestResonanceGraph(unittest.TestCase):
         ds_materials = self.graph.query_by_metadata(subject='Data Structures')
         self.assertEqual(len(ds_materials), 3)
         
-        print(f"  ✓ Query executed")
+        print(f"  [OK] Query executed")
         print(f"    Chapters found: {len(chapters)}")
         print(f"    DS materials: {len(ds_materials)}")
     
@@ -218,7 +218,7 @@ class TestResonanceGraph(unittest.TestCase):
                 self.assertIsInstance(node_id, int)
                 self.assertIsInstance(centrality, float)
         
-        print(f"  ✓ Found {len(central)} central nodes")
+        print(f"  [OK] Found {len(central)} central nodes")
         for node_id, centrality in central:
             print(f"    Node {node_id}: centrality={centrality:.3f}")
     
@@ -240,7 +240,7 @@ class TestResonanceGraph(unittest.TestCase):
         
         self.assertEqual(stats['num_nodes'], 5)
         
-        print(f"  ✓ Statistics generated")
+        print(f"  [OK] Statistics generated")
         for key, value in stats.items():
             print(f"    {key}: {value}")
     
@@ -275,7 +275,7 @@ class TestResonanceGraph(unittest.TestCase):
         # Cleanup
         Path(filepath).unlink()
         
-        print(f"  ✓ Graph saved and loaded")
+        print(f"  [OK] Graph saved and loaded")
         print(f"    Nodes: {original_nodes}")
         print(f"    Edges: {original_edges}")
 
@@ -288,9 +288,9 @@ def run_tests():
     
     print("\n" + "="*70)
     if result.wasSuccessful():
-        print("  ✅ ALL GRAPH TESTS PASSED")
+        print("  [PASS] ALL GRAPH TESTS PASSED")
     else:
-        print("  ❌ SOME TESTS FAILED")
+        print("  [FAIL] SOME TESTS FAILED")
     print("="*70)
     
     return result.wasSuccessful()

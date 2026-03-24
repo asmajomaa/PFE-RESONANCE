@@ -43,7 +43,7 @@ class ResonanceEncoder(BASE_CLASS):
     def __init__(self, 
                  text_model_name: str = 'sentence-transformers/all-MiniLM-L6-v2',
                  resonance_dim: int = 256,
-                 num_frequency_bands: int = 128,
+                 num_frequency_bands: int = 64,
                  device: str = 'cpu'):
         super().__init__()
         
