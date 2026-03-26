@@ -10,6 +10,8 @@ venv/
 training_output/
 training_results_*/
 logs/
+.pytest_cache/
+pytest_output*.log
 
 # Node.js
 node_modules/
@@ -17,6 +19,22 @@ dist/
 build/
 .next/
 
-# Dataset
-public_dataset.json
-quick_dataset.json
+# Dataset & Storage
+public_dataset*.json
+partial_dataset_*.json
+data/
+.resonance_vectors/
+.dataset_baselines/
+.pedagogical_baselines/
+.ingestion_checkpoints/
+.benchmark_baselines/
+.checkpoints/
+*.parquet
+*.pkl
+*.log
+!README.md
+
+# Downloaded / generated files
+lib/
+dataset_images/
+download_state.json

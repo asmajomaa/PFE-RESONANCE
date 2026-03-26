@@ -1,0 +1,17 @@
+pydantic>=2.0
+pydantic-settings
+tenacity
+aiohttp
+aiofiles
+tqdm
+pyyaml
+numpy
+pandas
+lancedb
+pyarrow
+sentence-transformers
+torch
+networkx
+pytest
+pytest-asyncio
+pillow
