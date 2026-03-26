@@ -14,7 +14,7 @@ import threading
 from pathlib import Path
 from typing import Dict, List, Any, Optional, Union, Callable, Iterator
 from dataclasses import dataclass, asdict
-from datetime import datetime
+from datetime import datetime, timezone
 from contextlib import contextmanager
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import logging
@@ -46,10 +46,13 @@ class VectorRecord(BaseModel):
     id: str = Field(..., min_length=1, max_length=64)
     vector: List[float] = Field(..., min_items=2)  # Will validate dim at runtime
     text: str = Field(..., max_length=100_000)  # Prevent pathological inputs
-    created_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     
     # Metadata as structured fields (queryable, indexable)
     meta_subject: Optional[str] = None
+    meta_title: Optional[str] = None
+    meta_type: Optional[str] = None
+    meta_week: Optional[int] = None
     meta_grade_level: Optional[int] = Field(None, ge=1, le=20)
     meta_difficulty: Optional[float] = Field(None, ge=0.0, le=1.0)
     meta_source: Optional[str] = None

@@ -168,16 +168,16 @@ class ResonanceEncoder(BASE_CLASS):
                 projected = self.solution_projection(tensor_emb)  # type: ignore
             else:
                 projected = self.theory_projection(tensor_emb)  # type: ignore
-            projected_np = projected.detach().cpu().numpy()
+            projected_np = projected.detach().cpu().numpy().flatten()
             # Frequency profile
             if self.frequency_analyzer is not None:
                 frequencies = self.frequency_analyzer(projected.unsqueeze(0))  # type: ignore
                 frequency_profile = frequencies.detach().cpu().numpy().flatten()
             else:
-                frequency_profile = self._simple_frequency_profile(projected_np, self.num_frequency_bands)
+                frequency_profile = self._simple_frequency_profile(projected_np, self.num_frequency_bands).flatten()
         else:
-            projected_np = self._apply_numpy_projection(embedding, content_type)
-            frequency_profile = self._simple_frequency_profile(projected_np, self.num_frequency_bands)
+            projected_np = self._apply_numpy_projection(embedding, content_type).flatten()
+            frequency_profile = self._simple_frequency_profile(projected_np, self.num_frequency_bands).flatten()
         
         # Create signature - match test expectations AND calculator expectations
         signature = {

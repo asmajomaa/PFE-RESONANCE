@@ -1,0 +1,230 @@
+﻿============================= test session starts =============================
+platform win32 -- Python 3.13.2, pytest-9.0.2, pluggy-1.6.0
+rootdir: C:\Users\choua\Desktop\resonance_engin
+plugins: anyio-4.10.0, langsmith-0.4.28, asyncio-1.3.0, mock-3.15.1
+asyncio: mode=Mode.STRICT, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+collected 5 items
+
+resoencoder\tests\test_integration.py 
+======================================================================
+  RESOLEARN INTEGRATION TESTS
+======================================================================
+======================================================================
+  INITIALIZING RESONANCE ENGINE
+======================================================================
+
+1. Initializing Encoder...
+Initializing Resonance Encoder...
+Loading pre-trained models...
+Resonance Encoder initialized:
+   - Resonance dimension: 256
+   - Frequency bands: 64
+   - Device: cpu
+
+2. Initializing Graph...
+ResonanceGraph initialized:
+  Threshold: 0.5
+  Directed: True
+
+3. Initializing Tuner...
+ResonanceTuner initialized
+
+4. Initializing Vector Database...
+
+======================================================================
+  ENGINE READY
+======================================================================
+
+Configuration:
+  ò Text Model: sentence-transformers/all-MiniLM-L6-v2
+  ò Embedding Dim: 384
+  ò Frequency Dim: 64
+  ò Graph Threshold: 0.5
+  ò Device: cpu
+======================================================================
+
+
+Setting up course materials...
+  [OK] Setup complete: 4 materials ingested
+    Chapter 1 ID: 0
+    Chapter 2 ID: 1
+    TP 1 ID: 2
+    TD 1 ID: 3
+
+======================================================================
+TEST 1: TEACHER WORKFLOW
+======================================================================
+
+[OK] Materials uploaded: 4 nodes
+[OK] Automatic connections: 6 edges
+[OK] Central materials: 2 found
+  - BFS Implementation (centrality: 1.71)
+  - Graph Practice Problems (centrality: 1.69)
+.
+======================================================================
+TEST 2: STUDENT LEARNING WORKFLOW
+======================================================================
+
+Student: Alice
+F
+======================================================================
+TEST 3: TEACHER ANALYTICS WORKFLOW
+======================================================================
+
+Simulating class quiz results...
+[OK] Simulated 10 student quiz results
+
+[OK] Step 1: Analytics generated
+  Total quizzes: 10
+  Overall pass rate: 70.0%
+[OK] Step 2: Material performance analyzed
+  - Graph Traversal: 67.7% avg, 70.0% pass rate
+[OK] Step 3: Teaching recommendations
+  - No critical issues
+.
+======================================================================
+TEST 4: RESONANCE DISCOVERY
+======================================================================
+F
+======================================================================
+TEST 5: COMPLETE PLATFORM CYCLE
+======================================================================
+
+=== Uploading new chapter ===
+[OK] New chapter uploaded: 4
+
+=== Student discovers new material ===
+F
+
+================================== FAILURES ===================================
+_________ TestResoLearnIntegration.test_02_student_learning_workflow __________
+
+self = <resoencoder.tests.test_integration.TestResoLearnIntegration testMethod=test_02_student_learning_workflow>
+
+    def test_02_student_learning_workflow(self):
+        """Test complete student learning workflow."""
+        print("\n" + "="*70)
+        print("TEST 2: STUDENT LEARNING WORKFLOW")
+        print("="*70)
+    
+        student_name = "Alice"
+        print(f"\nStudent: {student_name}")
+    
+        # 1. Student browses materials
+        chapters = self.engine.find_materials(type='chapter')
+>       self.assertGreater(len(chapters), 0)
+E       AssertionError: 0 not greater than 0
+
+resoencoder\tests\test_integration.py:155: AssertionError
+____________ TestResoLearnIntegration.test_04_resonance_discovery _____________
+
+self = <resoencoder.tests.test_integration.TestResoLearnIntegration testMethod=test_04_resonance_discovery>
+
+    def test_04_resonance_discovery(self):
+        """Test resonance pattern discovery."""
+        print("\n" + "="*70)
+        print("TEST 4: RESONANCE DISCOVERY")
+        print("="*70)
+    
+        # 1. Query for specific concept
+        query = "shortest path in graphs"
+        results = self.engine.query(query, top_k=3, threshold=0.4)
+    
+>       self.assertGreater(len(results), 0)
+E       AssertionError: 0 not greater than 0
+
+resoencoder\tests\test_integration.py:254: AssertionError
+__________ TestResoLearnIntegration.test_05_complete_platform_cycle ___________
+
+self = <resoencoder.tests.test_integration.TestResoLearnIntegration testMethod=test_05_complete_platform_cycle>
+
+    def test_05_complete_platform_cycle(self):
+        """Test complete platform cycle: Upload   Learn   Analyze."""
+        print("\n" + "="*70)
+        print("TEST 5: COMPLETE PLATFORM CYCLE")
+        print("="*70)
+    
+        # New material uploaded mid-semester
+        new_chapter = """
+        Chapter 3: Advanced Graph Algorithms
+    
+        Dijkstra's algorithm finds shortest paths in weighted graphs.
+        It uses a priority queue to select the next vertex.
+        Time complexity with binary heap is O((V + E) log V).
+    
+        Bellman-Ford algorithm handles negative edge weights.
+        It relaxes all edges V-1 times.
+        Can detect negative cycles in the graph.
+        """
+    
+        print("\n=== Uploading new chapter ===")
+    
+        new_chapter_id = self.engine.ingest_text(new_chapter, {
+            'title': 'Advanced Graph Algorithms',
+            'type': 'chapter',
+            'subject': 'Data Structures',
+            'week': 3
+        })
+    
+        print(f"[OK] New chapter uploaded: {new_chapter_id}")
+    
+        # Student discovers new material
+        print("\n=== Student discovers new material ===")
+    
+        # Query for advanced concepts
+        advanced_query = "Dijkstra shortest path weighted graph"
+        advanced_results = self.engine.query(advanced_query, top_k=2, threshold=0.3)
+    
+>       self.assertGreater(len(advanced_results), 0)
+E       AssertionError: 0 not greater than 0
+
+resoencoder\tests\test_integration.py:315: AssertionError
+------------------------------ Captured log call ------------------------------
+ERROR    core.vectordb_manager:vectordb_manager.py:389 Chunk ingestion failed: Can only convert 1-dimensional array values
+============================== warnings summary ===============================
+..\..\AppData\Local\Programs\Python\Python313\Lib\site-packages\pydantic\_internal\_fields.py:132
+  C:\Users\choua\AppData\Local\Programs\Python\Python313\Lib\site-packages\pydantic\_internal\_fields.py:132: UserWarning: Field "model_name" in ColPaliEmbeddings has conflict with protected namespace "model_".
+  
+  You may be able to resolve this warning by setting `model_config['protected_namespaces'] = ()`.
+    warnings.warn(
+
+..\..\AppData\Local\Programs\Python\Python313\Lib\site-packages\pydantic\_internal\_fields.py:132
+  C:\Users\choua\AppData\Local\Programs\Python\Python313\Lib\site-packages\pydantic\_internal\_fields.py:132: UserWarning: Field "model_name" in SigLipEmbeddings has conflict with protected namespace "model_".
+  
+  You may be able to resolve this warning by setting `model_config['protected_namespaces'] = ()`.
+    warnings.warn(
+
+..\..\AppData\Local\Programs\Python\Python313\Lib\site-packages\pydantic\fields.py:795
+  C:\Users\choua\AppData\Local\Programs\Python\Python313\Lib\site-packages\pydantic\fields.py:795: PydanticDeprecatedSince20: `min_items` is deprecated and will be removed, use `min_length` instead. Deprecated in Pydantic V2.0 to be removed in V3.0. See Pydantic V2 Migration Guide at https://errors.pydantic.dev/2.9/migration/
+    warn('`min_items` is deprecated and will be removed, use `min_length` instead', DeprecationWarning)
+
+resoencoder\core\vectordb_manager.py:63
+  C:\Users\choua\Desktop\resonance_engin\resoencoder\core\vectordb_manager.py:63: PydanticDeprecatedSince20: Pydantic V1 style `@validator` validators are deprecated. You should migrate to Pydantic V2 style `@field_validator` validators, see the migration guide for more details. Deprecated in Pydantic V2.0 to be removed in V3.0. See Pydantic V2 Migration Guide at https://errors.pydantic.dev/2.9/migration/
+    @validator('vector')
+
+resoencoder\core\vectordb_manager.py:69
+  C:\Users\choua\Desktop\resonance_engin\resoencoder\core\vectordb_manager.py:69: PydanticDeprecatedSince20: Pydantic V1 style `@validator` validators are deprecated. You should migrate to Pydantic V2 style `@field_validator` validators, see the migration guide for more details. Deprecated in Pydantic V2.0 to be removed in V3.0. See Pydantic V2 Migration Guide at https://errors.pydantic.dev/2.9/migration/
+    @validator('id')
+
+resoencoder/tests/test_integration.py::TestResoLearnIntegration::test_01_teacher_workflow
+  C:\Users\choua\Desktop\resonance_engin\resoencoder\core\vectordb_manager.py:281: DeprecationWarning: table_names() is deprecated, use list_tables() instead
+    if self.table_name in self.db.table_names():
+
+resoencoder/tests/test_integration.py::TestResoLearnIntegration::test_01_teacher_workflow
+  C:\Users\choua\AppData\Local\Programs\Python\Python313\Lib\asyncio\events.py:89: DeprecationWarning: table_names() is deprecated, use list_tables() instead
+    self._context.run(self._callback, *self._args)
+
+resoencoder/tests/test_integration.py::TestResoLearnIntegration::test_01_teacher_workflow
+resoencoder/tests/test_integration.py::TestResoLearnIntegration::test_01_teacher_workflow
+resoencoder/tests/test_integration.py::TestResoLearnIntegration::test_01_teacher_workflow
+resoencoder/tests/test_integration.py::TestResoLearnIntegration::test_01_teacher_workflow
+resoencoder/tests/test_integration.py::TestResoLearnIntegration::test_05_complete_platform_cycle
+  C:\Users\choua\AppData\Local\Programs\Python\Python313\Lib\site-packages\pydantic\main.py:1114: PydanticDeprecatedSince20: The `dict` method is deprecated; use `model_dump` instead. Deprecated in Pydantic V2.0 to be removed in V3.0. See Pydantic V2 Migration Guide at https://errors.pydantic.dev/2.9/migration/
+    warnings.warn('The `dict` method is deprecated; use `model_dump` instead.', category=PydanticDeprecatedSince20)
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED resoencoder/tests/test_integration.py::TestResoLearnIntegration::test_02_student_learning_workflow
+FAILED resoencoder/tests/test_integration.py::TestResoLearnIntegration::test_04_resonance_discovery
+FAILED resoencoder/tests/test_integration.py::TestResoLearnIntegration::test_05_complete_platform_cycle
+================== 3 failed, 2 passed, 12 warnings in 18.08s ==================

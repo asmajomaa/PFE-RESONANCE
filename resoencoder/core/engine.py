@@ -7,6 +7,9 @@ High-level API that combines encoder, graph, and tuner.
 
 from typing import Dict, List, Optional, Union
 from pathlib import Path
+from datetime import datetime
+import numpy as np
+import pandas as pd
 
 from .encoder import ResonanceEncoder
 from .graph import ResonanceGraph
@@ -133,28 +136,71 @@ class ResonanceEngine:
                 'error': str(e)
             }
     
-    def ingest_text(self,
-                   text: str,
-                   metadata: Dict = None) -> int:
+    def ingest_text(self, text: str, metadata: Optional[Dict] = None) -> int:
         """
-        Ingest text material into the engine.
+        Ingest text material into the engine. Stores in both ResonanceGraph and VectorDBManager.
         
         Args:
             text: Text content
-            metadata: Material metadata (title, type, etc.)
+            metadata: Material metadata (title, subject, etc.)
             
         Returns:
-            Node ID in graph
+            int: Node ID in the resonance graph
         """
-        # Encode with sentence-level detail
+        if metadata is None:
+            metadata = {}
+            
+        # 1. Encode the content
+        # Note: encoding already attaches the metadata to the signature
         signature = self.encoder.encode_with_sentences(text, content_type='theory', metadata=metadata)
         
-        # Add to graph (auto-connects to existing nodes)
+        # 2. Add to ResonanceGraph (calculates pedagogical connections)
         node_id = self.graph.add_node(
             signature,
             self.encoder.resonance_calculator
         )
         
+        # Flatten the embedding to ensure it's 1D for the Vector DB
+        embedding_1d = np.array(signature['embedding']).flatten().tolist()
+        
+        # Deep-serialize the signature (convert all numpy arrays to lists for Arrow compatibility)
+        def _deep_serialize(obj):
+            if isinstance(obj, dict):
+                return {k: _deep_serialize(v) for k, v in obj.items()}
+            elif isinstance(obj, list):
+                return [_deep_serialize(v) for v in obj]
+            elif isinstance(obj, np.ndarray):
+                return obj.flatten().tolist()
+            elif isinstance(obj, (np.float32, np.float64)):
+                return float(obj)
+            elif isinstance(obj, (np.int32, np.int64)):
+                return int(obj)
+            elif isinstance(obj, (datetime, pd.Timestamp)):
+                return str(obj)
+            return obj
+
+        serialized_signature = _deep_serialize({k: v for k, v in signature.items() if k != 'embedding'})
+        
+        # 3. Synchronize with VectorDBManager
+        # We use the graph-assigned node_id as the VectorDB ID
+        # We flatten the metadata with meta_ prefix for the VectorRecord schema
+        vector_record = {
+            "id": str(node_id),
+            "vector": embedding_1d,
+            "text": text,
+            "resonance_signature": serialized_signature,
+            "embedding_model_version": getattr(self.encoder, 'model_name', 'unknown')
+        }
+        
+        # Add metadata fields with meta_ prefix
+        for k, v in metadata.items():
+            vector_record[f"meta_{k}"] = v
+        
+        try:
+            self.vector_db.ingest_batch([vector_record])
+        except Exception as e:
+            print(f"[RE-ERROR] Vector DB sync failed for node {node_id}: {e}")
+            
         return node_id
         
     def get_resonance_insights(self, node_id: int) -> Dict:
@@ -694,7 +740,8 @@ class ResonanceEngine:
         Query materials using specified mode (hybrid, vector, or graph).
         """
         # 0. Encode the query
-        query_vector = self.encoder.text_model.encode(query_text) if self.encoder.text_model else self.encoder._hash_embed(query_text)
+        query_vector_raw = self.encoder.text_model.encode(query_text) if self.encoder.text_model else self.encoder._hash_embed(query_text)
+        query_vector = np.array(query_vector_raw).flatten()
         query_sig = self.encoder.encode_text(query_text)
 
         # 1. VECTOR ONLY MODE
