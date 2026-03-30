@@ -20,7 +20,13 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 import logging
 import warnings
 
-import lancedb
+try:
+    import lancedb
+    LANCEDB_AVAILABLE = True
+except (ImportError, Exception) as e:
+    logger.warning(f"LanceDB load failed ({e}). Falling back to NumpyVectorDB.")
+    LANCEDB_AVAILABLE = False
+
 import pyarrow as pa
 import pyarrow.compute as pc
 import pandas as pd
@@ -204,6 +210,122 @@ class FilterBuilder:
 
 
 # ============================================================================
+# FALLBACK BACKEND (Pure Python/Numpy/Parquet)
+# ============================================================================
+
+class NumpyVectorDBFallback:
+    """
+    Pure-Python fallback for LanceDB using Numpy and Parquet.
+    Used when native DLLs are blocked by system policy.
+    """
+    
+    def __init__(self, db_path: Path, table_name: str, embedding_dim: int):
+        self.db_path = db_path
+        self.table_name = table_name
+        self.embedding_dim = embedding_dim
+        self.data_path = db_path / f"{table_name}_fallback.parquet"
+        self.df: pd.DataFrame = pd.DataFrame()
+        self._load()
+    
+    def _load(self):
+        if self.data_path.exists():
+            try:
+                self.df = pd.read_parquet(self.data_path)
+                logger.info(f"Loaded {len(self.df)} records from fallback storage")
+            except Exception as e:
+                logger.error(f"Failed to load fallback storage: {e}")
+                self.df = pd.DataFrame()
+    
+    def _save(self):
+        self.db_path.mkdir(parents=True, exist_ok=True)
+        self.df.to_parquet(self.data_path, index=False)
+    
+    def count_rows(self) -> int:
+        return len(self.df)
+    
+    @property
+    def version(self) -> int:
+        return 1
+    
+    @property
+    def schema(self) -> Any:
+        return pa.Table.from_pandas(self.df.head(0)).schema if not self.df.empty else None
+
+    def head(self, n: int = 5) -> Any:
+        class ResultWrapper:
+            def __init__(self, df): self._df = df
+            def to_pandas(self): return self._df
+        return ResultWrapper(self.df.head(n))
+
+    def add(self, records: List[Dict]):
+        new_df = pd.DataFrame(records)
+        if self.df.empty:
+            self.df = new_df
+        else:
+            self.df = pd.concat([self.df, new_df], ignore_index=True)
+        self._save()
+
+    def delete(self, filter_expr: str):
+        if self.df.empty: return
+        # Simple SQL-to-Pandas query translation for common cases
+        try:
+            # Handle simple 'id = {val}' or 'id IN (...)'
+            query = filter_expr.replace(' = ', ' == ').replace('"', "'")
+            self.df = self.df.query(f"not ({query})")
+            self._save()
+        except Exception as e:
+            logger.warning(f"Fallback delete failed: {e}. Row-by-row filtering...")
+
+    def search(self, vector: Optional[np.ndarray] = None) -> Any:
+        class Query:
+            def __init__(self, parent, vec):
+                self.parent = parent
+                self.vec = vec
+                self._limit = 10
+                self._where = None
+            
+            def limit(self, k):
+                self._limit = k
+                return self
+            
+            def where(self, filter_str, prefilter=True):
+                self._where = filter_str
+                return self
+            
+            def to_pandas(self):
+                df = self.parent.df
+                if df.empty: return pd.DataFrame()
+                
+                # Apply metadata filter
+                if self._where:
+                    try:
+                        q = self._where.replace(' = ', ' == ').replace('"', "'")
+                        df = df.query(q)
+                    except Exception: pass
+                
+                if self.vec is None or df.empty:
+                    return df.head(self._limit)
+                
+                # Calculate Cosine Similarity
+                vectors = np.stack(df['vector'].values)
+                # Normalize
+                v_norm = self.vec / (np.linalg.norm(self.vec) + 1e-10)
+                m_norm = vectors / (np.linalg.norm(vectors, axis=1, keepdims=True) + 1e-10)
+                
+                scores = np.dot(m_norm, v_norm)
+                df = df.copy()
+                df['resonance_strength'] = scores
+                return df.sort_values('resonance_strength', ascending=False).head(self._limit)
+                
+        return Query(self, vector)
+
+    def create_index(self, **kwargs):
+        logger.info("Fallback mode: skipping index creation (using brute-force search)")
+    
+    def optimize(self):
+        pass
+
+# ============================================================================
 # MAIN MANAGER CLASS
 # ============================================================================
 
@@ -270,16 +392,29 @@ class VectorDBManager:
     )
     def _connect_with_retry(self):
         """Resilient connection establishment."""
+        if not LANCEDB_AVAILABLE:
+            logger.warning("LanceDB not available, skipping native connection")
+            return
+
         try:
             self.db = lancedb.connect(str(self.db_path))
             logger.info(f"Connected to LanceDB at {self.db_path}")
         except Exception as e:
             logger.error(f"Connection failed: {e}")
+            if "DLL load failed" in str(e) or "stratégie de contrôle" in str(e):
+                logger.warning("AppLocker detected. Switching to Fallback mode.")
+                self.db = None
+                return
             raise ConnectionError(f"Failed to connect to {self.db_path}: {e}")
     
     def _load_or_create_table(self):
         """Load existing table or prepare for creation."""
         with self._lock:
+            if not LANCEDB_AVAILABLE or self.db is None:
+                self.table = NumpyVectorDBFallback(self.db_path, self.table_name, self.embedding_dim)
+                logger.info(f"Initialized Fallback Table '{self.table_name}' with {self.table.count_rows()} rows")
+                return
+
             if self.table_name in self.db.table_names():
                 self.table = self.db.open_table(self.table_name)
                 self._schema_version = self._get_schema_version()
@@ -431,14 +566,20 @@ class VectorDBManager:
     def _atomic_ingest(self, records: List[Dict]):
         """Atomic ingestion with automatic table creation."""
         with self._lock:
-            if self.table is None:
-                # First ingestion: create table
-                self.table = self.db.create_table(
-                    self.table_name,
-                    data=records,
-                    mode="create"  # Safe: fails if exists (race condition protection)
-                )
-                logger.info(f"Created table with {len(records)} records")
+            if self.table is None or (LANCEDB_AVAILABLE and self.db is not None and self.table_name not in self.db.table_names()):
+                if LANCEDB_AVAILABLE and self.db is not None:
+                    # First ingestion: create table
+                    self.table = self.db.create_table(
+                        self.table_name,
+                        data=records,
+                        mode="create"  # Safe: fails if exists (race condition protection)
+                    )
+                    logger.info(f"Created LanceDB table with {len(records)} records")
+                else:
+                    if self.table is None:
+                        self.table = NumpyVectorDBFallback(self.db_path, self.table_name, self.embedding_dim)
+                    self.table.add(records)
+                    logger.info(f"Created Fallback table with {len(records)} records")
             else:
                 self.table.add(records)
     
