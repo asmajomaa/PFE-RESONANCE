@@ -11,8 +11,8 @@ import torch
 from typing import Tuple, Optional
 
 try:
-    import triton
-    import triton.language as tl
+    import triton  # type: ignore
+    import triton.language as tl  # type: ignore
     TRITON_AVAILABLE = True
 except ImportError:
     TRITON_AVAILABLE = False

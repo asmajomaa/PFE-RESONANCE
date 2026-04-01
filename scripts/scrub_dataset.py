@@ -59,19 +59,19 @@ import zlib
 
 # Third-party with graceful degradation
 try:
-    import aiofiles
+    import aiofiles # type: ignore
     AIOFILES_AVAILABLE = True
 except ImportError:
     AIOFILES_AVAILABLE = False
 
 try:
-    import ijson
+    import ijson # type: ignore
     IJSON_AVAILABLE = True
 except ImportError:
     IJSON_AVAILABLE = False
 
 try:
-    import orjson
+    import orjson # type: ignore
     ORJSON_AVAILABLE = True
     json_loads = orjson.loads
     json_dumps = lambda x, **kw: orjson.dumps(x, **{k: v for k, v in kw.items() if k in ('option',)}).decode()
@@ -81,37 +81,37 @@ except ImportError:
     json_dumps = lambda x, **kw: json.dumps(x, **{k: v for k, v in kw.items() if k != 'option'})
 
 try:
-    from prometheus_client import Counter, Histogram, Gauge, start_http_server
+    from prometheus_client import Counter, Histogram, Gauge, start_http_server # type: ignore
     PROMETHEUS_AVAILABLE = True
 except ImportError:
     PROMETHEUS_AVAILABLE = False
 
 try:
-    from simhash import Simhash
+    from simhash import Simhash # type: ignore
     SIMHASH_AVAILABLE = True
 except ImportError:
     SIMHASH_AVAILABLE = False
 
 try:
-    from datasketch import MinHash, MinHashLSH
+    from datasketch import MinHash, MinHashLSH # type: ignore
     DATASKETCH_AVAILABLE = True
 except ImportError:
     DATASKETCH_AVAILABLE = False
 
 try:
-    import mmh3  # MurmurHash3 for fast hashing
+    import mmh3 # type: ignore
     MMH3_AVAILABLE = True
 except ImportError:
     MMH3_AVAILABLE = False
 
 try:
-    import zstandard as zstd
+    import zstandard as zstd # type: ignore
     ZSTD_AVAILABLE = True
 except ImportError:
     ZSTD_AVAILABLE = False
 
 try:
-    from pydantic import BaseModel, Field, validator
+    from pydantic import BaseModel, Field, field_validator as validator # type: ignore
     PYDANTIC_AVAILABLE = True
 except ImportError:
     PYDANTIC_AVAILABLE = False
@@ -119,7 +119,7 @@ except ImportError:
 
 # Structured logging setup
 try:
-    from pythonjsonlogger import jsonlogger
+    from pythonjsonlogger import jsonlogger # type: ignore
     JSON_LOGGER_AVAILABLE = True
 except ImportError:
     JSON_LOGGER_AVAILABLE = False

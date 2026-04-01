@@ -1,0 +1,40 @@
+datasets:
+  # 1. TABLET (Visual Table Understanding)
+  # Source: https://github.com/shmsw25/tablet
+  tablet:
+    key: "tablet"
+    name: "Tablet"
+    source: "github"
+    source_id: "shmsw25/tablet"
+    description: "Large-scale visual table understanding for algebra and physics."
+    version: "main"
+
+  # 2. DOCLAYNET (Document Layout Analysis)
+  # Source: https://huggingface.co/datasets/ds4sd/DocLayNet
+  doclaynet:
+    key: "doclaynet"
+    name: "DocLayNet"
+    source: "huggingface"
+    source_id: "ds4sd/DocLayNet"
+    description: "Complex academic layouts (formulas, two-column) for scientific reasoning."
+    expected_files: [".zip", ".json", ".png"]
+
+  # 3. SCIVQA (Scientific Visual Question Answering)
+  # Source: https://huggingface.co/datasets/katebor/SciVQA
+  scivqa:
+    key: "scivqa"
+    name: "SciVQA"
+    source: "huggingface"
+    source_id: "katebor/SciVQA"
+    description: "Scientific visual question answering for multimodal grounding."
+
+  # 4. MMFINEREASON (Multimodal Fine-grained Reasoning)
+  # Source: https://huggingface.co/datasets/OpenDataArena/MMFineReason-1.8M
+  mmfinereason:
+    key: "mmfinereason"
+    name: "MMFineReason"
+    source: "huggingface"
+    source_id: "OpenDataArena/MMFineReason-1.8M-Qwen3-VL-235B-Thinking"
+    description: "1.8M samples of step-by-step reasoning traces."
+    expected_files: [".parquet"]
+    metadata_only: false # Enable for testing with limit-files

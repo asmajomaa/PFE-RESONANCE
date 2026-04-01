@@ -16,11 +16,18 @@ from .graph import ResonanceGraph
 from .tuner import ResonanceTuner
 from .vectordb_manager import VectorDBManager
 
-def create_resonance_engine(resonance_dim=128, frequency_bands=64, resonance_threshold=0.5, device=None):
+def create_resonance_engine(model=None, 
+                            text_model=None,
+                            resonance_dim=128, 
+                            frequency_bands=64, 
+                            resonance_threshold=0.5, 
+                            device=None):
     """
     Factory function to create and return a configured ResonanceEngine instance.
     
     Args:
+        model: Sentence transformer model name (alias for text_model)
+        text_model: Sentence transformer model name
         resonance_dim: Dimension for resonance vectors
         frequency_bands: Number of frequency bands for analysis
         resonance_threshold: Threshold for resonance connections
@@ -29,8 +36,9 @@ def create_resonance_engine(resonance_dim=128, frequency_bands=64, resonance_thr
     Returns:
         ResonanceEngine: Configured engine instance
     """
+    effective_model = model or text_model or 'sentence-transformers/all-MiniLM-L6-v2'
     return ResonanceEngine(
-        text_model='sentence-transformers/all-MiniLM-L6-v2',
+        text_model=effective_model,
         frequency_dim=frequency_bands,
         graph_threshold=resonance_threshold,
         device=device

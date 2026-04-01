@@ -23,9 +23,14 @@ import warnings
 try:
     import lancedb
     LANCEDB_AVAILABLE = True
-except (ImportError, Exception) as e:
-    logger.warning(f"LanceDB load failed ({e}). Falling back to NumpyVectorDB.")
+except (ImportError, Exception):
     LANCEDB_AVAILABLE = False
+
+try:
+    from supabase import create_client, Client
+    SUPABASE_AVAILABLE = True
+except (ImportError, Exception):
+    SUPABASE_AVAILABLE = False
 
 import pyarrow as pa
 import pyarrow.compute as pc
@@ -35,7 +40,7 @@ from tenacity import (
     retry, stop_after_attempt, wait_exponential, 
     retry_if_exception_type, before_sleep_log
 )
-from pydantic import BaseModel, Field, validator
+from pydantic import BaseModel, Field, field_validator
 
 logger = logging.getLogger(__name__)
 
@@ -68,13 +73,15 @@ class VectorRecord(BaseModel):
     resonance_signature: Optional[Dict[str, Any]] = None
     embedding_model_version: Optional[str] = "unknown"
     
-    @validator('vector')
+    @field_validator('vector')
+    @classmethod
     def validate_vector_dimension(cls, v):
         if len(v) not in [384, 512, 768, 1024, 1536]:
             raise ValueError(f"Unexpected vector dimension: {len(v)}")
         return v
     
-    @validator('id')
+    @field_validator('id')
+    @classmethod
     def validate_id_format(cls, v):
         if not v.replace('-', '').replace('_', '').isalnum():
             raise ValueError("ID must be alphanumeric with optional hyphens/underscores")
@@ -82,7 +89,7 @@ class VectorRecord(BaseModel):
     
     def to_arrow_dict(self) -> Dict[str, Any]:
         """Convert to Arrow-compatible dict (handles datetime serialization)."""
-        d = self.dict()
+        d = self.model_dump()
         d['created_at'] = pd.Timestamp(self.created_at)
         d['vector'] = np.array(self.vector, dtype=np.float32)
         return d
@@ -107,7 +114,7 @@ class IndexConfig(BaseModel):
         while vector_dim % optimal_sub_vectors != 0 and optimal_sub_vectors > 1:
             optimal_sub_vectors -= 1
         
-        return self.copy(update={
+        return self.model_copy(update={
             "num_partitions": optimal_partitions,
             "num_sub_vectors": optimal_sub_vectors
         })
@@ -129,12 +136,11 @@ class TableStats:
     last_optimized: Optional[datetime]
     
     def to_dict(self) -> Dict[str, Any]:
-        return {
-            **asdict(self),
-            'disk_size_mb': self.disk_size_bytes / (1024 * 1024),
-            'vectors_per_mb': self.num_vectors / (self.disk_size_bytes / (1024 * 1024)) 
-                             if self.disk_size_bytes > 0 else 0
-        }
+        d = asdict(self)
+        size_mb = self.disk_size_bytes / (1024 * 1024)
+        d['disk_size_mb'] = size_mb
+        d['vectors_per_mb'] = self.num_vectors / size_mb if size_mb > 0 else 0
+        return d
 
 
 # ============================================================================
@@ -325,6 +331,68 @@ class NumpyVectorDBFallback:
     def optimize(self):
         pass
 
+
+class SupabaseVectorDB:
+    """
+    Supabase (PostgreSQL + pgvector) backend for VectorDBManager.
+    Allows for cloud-synchronized metadata and vector search.
+    """
+    
+    def __init__(self, url: str, key: str, table_name: str = "resonance_documents"):
+        if not SUPABASE_AVAILABLE:
+            raise ImportError("supabase-py not installed. Run 'pip install supabase'")
+            
+        self.client: Client = create_client(url, key)
+        self.table_name = table_name
+        logger.info(f"Connected to Supabase at {url}")
+
+    def count_rows(self) -> int:
+        res = self.client.table(self.table_name).select("id", count="exact").limit(1).execute()
+        return res.count if res.count is not None else 0
+
+    def add(self, records: List[Dict]):
+        # Map VectorRecord fields to Supabase schema
+        supabase_records = []
+        for r in records:
+            supabase_records.append({
+                "node_id": r["id"],
+                "content": r["text"],
+                "embedding": r["vector"],
+                "metadata": r.get("resonance_signature", {}),
+                "source_type": r.get("meta_type", "unknown"),
+                "local_path": r.get("meta_source", "") # User-specific local path
+            })
+        
+        self.client.table(self.table_name).upsert(supabase_records).execute()
+
+    def search(self, vector: np.ndarray, top_k: int = 10, filters: str = None) -> pd.DataFrame:
+        # Supabase pgvector RPC call (requires 'match_documents' function in Postgres)
+        # For simplicity, we'll use a direct select if match_documents isn't set up,
+        # but in production we'd use a dedicated RPC for vector similarity.
+        rpc_params = {
+            "query_embedding": vector.tolist(),
+            "match_threshold": 0.5,
+            "match_count": top_k,
+        }
+        
+        try:
+            res = self.client.rpc("match_documents", rpc_params).execute()
+            if res.data:
+                df = pd.DataFrame(res.data)
+                df = df.rename(columns={"match_threshold": "resonance_strength"})
+                return df
+        except Exception as e:
+            logger.warning(f"Supabase RPC search failed: {e}. Falling back to metadata filter.")
+            
+        # Fallback to metadata search
+        query = self.client.table(self.table_name).select("*")
+        if filters:
+            # Note: very limited translation of SQL filter to Supabase query
+            pass
+        
+        res = query.limit(top_k).execute()
+        return pd.DataFrame(res.data) if res.data else pd.DataFrame()
+
 # ============================================================================
 # MAIN MANAGER CLASS
 # ============================================================================
@@ -376,6 +444,10 @@ class VectorDBManager:
             'last_backup': None
         }
         
+        # Supabase config
+        self.supabase_url = os.getenv("SUPABASE_URL")
+        self.supabase_key = os.getenv("SUPABASE_SERVICE_KEY")
+        
         self._initialize()
     
     def _initialize(self):
@@ -397,6 +469,12 @@ class VectorDBManager:
             return
 
         try:
+            # Default to Supabase if credentials available
+            if SUPABASE_AVAILABLE and self.supabase_url and self.supabase_key:
+                self.db = "supabase" # Sentinel
+                logger.info("Supabase credentials detected. Preferring Supabase backend.")
+                return
+
             self.db = lancedb.connect(str(self.db_path))
             logger.info(f"Connected to LanceDB at {self.db_path}")
         except Exception as e:
@@ -410,23 +488,30 @@ class VectorDBManager:
     def _load_or_create_table(self):
         """Load existing table or prepare for creation."""
         with self._lock:
-            if not LANCEDB_AVAILABLE or self.db is None:
-                self.table = NumpyVectorDBFallback(self.db_path, self.table_name, self.embedding_dim)
-                logger.info(f"Initialized Fallback Table '{self.table_name}' with {self.table.count_rows()} rows")
+            if self.db == "supabase":
+                self.table = SupabaseVectorDB(self.supabase_url, self.supabase_key, self.table_name)
+                logger.info(f"Initialized Supabase Table '{self.table_name}'")
                 return
 
-            if self.table_name in self.db.table_names():
+            if not LANCEDB_AVAILABLE or self.db is None or isinstance(self.db, str):
+                fallback_table = NumpyVectorDBFallback(self.db_path, self.table_name, self.embedding_dim)
+                self.table = fallback_table # type: ignore
+                logger.info(f"Initialized Fallback Table '{self.table_name}' with {fallback_table.count_rows()} rows")
+                return
+
+            if self.db is not None and hasattr(self.db, "table_names") and self.table_name in self.db.table_names():
                 self.table = self.db.open_table(self.table_name)
-                self._schema_version = self._get_schema_version()
-                
-                # Check for schema migration needs
-                if self._schema_version != self.SCHEMA_VERSION:
-                    logger.warning(
-                        f"Schema version mismatch: {self._schema_version} vs {self.SCHEMA_VERSION}. "
-                        f"Migration may be needed."
-                    )
-                
-                logger.info(f"Loaded table '{self.table_name}' with {self.table.count_rows()} rows")
+                if self.table is not None:
+                    self._schema_version = self._get_schema_version()
+                    
+                    # Check for schema migration needs
+                    if self._schema_version != self.SCHEMA_VERSION:
+                        logger.warning(
+                            f"Schema version mismatch: {self._schema_version} vs {self.SCHEMA_VERSION}. "
+                            f"Migration may be needed."
+                        )
+                    
+                    logger.info(f"Loaded table '{self.table_name}' with {self.table.count_rows()} rows")
             else:
                 logger.info(f"Table '{self.table_name}' will be created on first ingestion")
                 self.table = None
@@ -435,16 +520,18 @@ class VectorDBManager:
         """Read schema version from table metadata."""
         try:
             # Store schema version in table metadata or first row
-            df = self.table.head(1).to_pandas()
-            if 'schema_version' in df.columns:
-                return str(df['schema_version'].iloc[0])
+            if self.table is not None:
+                df = self.table.head(1).to_pandas()
+                if 'schema_version' in df.columns:
+                    return str(df['schema_version'].iloc[0])
         except Exception:
             pass
         return "1.0.0"  # Legacy default
     
     def _ensure_backup_dir(self):
         """Ensure backup directory exists."""
-        self.backup_path.mkdir(parents=True, exist_ok=True)
+        if self.backup_path:
+            self.backup_path.mkdir(parents=True, exist_ok=True)
     
     # ========================================================================
     # INGESTION OPERATIONS
@@ -485,7 +572,7 @@ class VectorDBManager:
             if i % 10_000 == 0 and i > 0:
                 logger.info(f"Ingested {i}/{len(data)} records...")
         
-        self._metrics['total_ingested'] += stats['success']
+        self._metrics['total_ingested'] = self._metrics.get('total_ingested', 0) + stats['success']
         return stats
     
     def _ingest_chunk(
@@ -606,6 +693,7 @@ class VectorDBManager:
         to_update = []
         to_insert = []
         
+        # Use simple for loop to avoid index/slice confusion
         for item in data:
             item_id = item.get(id_column)
             if item_id in existing_ids:
@@ -702,7 +790,7 @@ class VectorDBManager:
         meta_path = self.db_path / f"{self.table_name}_index_meta.json"
         with open(meta_path, 'w') as f:
             json.dump({
-                'config': config.dict(),
+                'config': config.model_dump(),
                 'created_at': datetime.now().isoformat(),
                 'schema_version': self.SCHEMA_VERSION
             }, f, indent=2)
@@ -1069,10 +1157,10 @@ class VectorDBManager:
             logger.warning(f"Read health check failed: {e}")
         
         # Check index
-        stats = self.get_stats()
-        checks['index_healthy'] = stats.index_status == "indexed"
-        checks['row_count'] = stats.num_rows
-        checks['disk_size_mb'] = stats.disk_size_bytes / (1024 * 1024)
+        stats_data = self.get_stats()
+        checks['index_healthy'] = stats_data.index_status == "indexed"
+        checks['row_count'] = stats_data.num_rows
+        checks['disk_size_mb'] = stats_data.disk_size_bytes / (1024 * 1024)
         
         return checks
     

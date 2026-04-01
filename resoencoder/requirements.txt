@@ -7,4 +7,35 @@ pypdf>=3.0
 sentence-transformers>=2.2.2
 lancedb>=0.5.0
 pyarrow>=14.0.0
+polars
+pydantic>=2.0
+pydantic-settings
+structlog
+rich
+supabase
+typer
+tenacity
+aiohttp
+aiofiles
+tqdm
+pyyaml
+torch
+pillow
+orjson
+prometheus-client
+nltk
+opentelemetry-api
+opentelemetry-sdk
+opentelemetry-exporter-otlp
+datasets
+scikit-learn
+transformers
 
+# Production-Grade ETL & Governance
+dvc
+imagehash
+datasketch
+presidio-analyzer
+pypdfium2
+opencv-python-headless
+clip-anytorch

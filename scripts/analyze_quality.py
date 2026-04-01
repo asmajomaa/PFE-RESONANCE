@@ -22,7 +22,7 @@ from collections import Counter, defaultdict
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 from enum import Enum, auto
 from pathlib import Path
 from typing import (
@@ -45,7 +45,7 @@ import zlib
 
 # Third-party imports with graceful degradation
 try:
-    import numpy as np
+    import numpy as np # type: ignore
     from numpy.typing import NDArray
     NUMPY_AVAILABLE = True
 except ImportError:
@@ -57,22 +57,60 @@ try:
 except ImportError:
     ORJSON_AVAILABLE = False
 
-try:
-    from pydantic import BaseModel, Field, field_validator
-    PYDANTIC_AVAILABLE = True
-except ImportError:
-    PYDANTIC_AVAILABLE = False
-    # Fallback dataclass validators
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
     class BaseModel:
-        @property
-        def elapsed_seconds(self) -> float:
-            if self.start_time is None:
-                return 0.0
-            return (datetime.now() - self.start_time).total_seconds() # type: ignore
-    def field_validator(*args, **kwargs):
-        def decorator(f):
-            return f
-        return decorator
+        def __init__(self, **kwargs: Any) -> None: ...
+        def model_dump(self, **kwargs: Any) -> dict[str, Any]: ...
+        def dict(self, **kwargs: Any) -> dict[str, Any]: ...
+        # Standard attributes used across the engine to avoid attribute-access errors
+        total_documents: int
+        total_words: int
+        total_sentences: int
+        total_unique_words: int
+        source_distribution: Dict[str, int]
+        band_distribution: Dict[str, int]
+        word_count_distribution: Dict[str, int]
+        word_count_stats: Dict[str, float]
+        sentence_count_stats: Dict[str, float]
+        vocab_stats: Dict[str, float]
+        ttr_stats: Dict[str, float]
+        short_documents: List[Dict[str, Any]]
+        long_documents: List[Dict[str, Any]]
+        empty_documents: List[Dict[str, Any]]
+        low_vocab_documents: List[Dict[str, Any]]
+        duplicates: List[Dict[str, Any]]
+        quality_scores: Dict[str, Any]
+        processing_summary: Dict[str, Any]
+        recommendations: List[str]
+        priority: str
+        analyzer_version: str
+        analysis_timestamp: Any
+    def Field(default: Any = None, default_factory: Any = None, **kwargs: Any) -> Any: ...
+    def field_validator(*args: Any, **kwargs: Any) -> Any: ...
+    class ConfigDict(dict): pass
+    PYDANTIC_AVAILABLE = True
+else:
+    try:
+        from pydantic import BaseModel, ConfigDict, Field, field_validator
+        PYDANTIC_AVAILABLE = True
+    except ImportError:
+        PYDANTIC_AVAILABLE = False
+        from dataclasses import dataclass, field, asdict
+        class BaseModel:
+            def __init__(self, **kwargs):
+                for k, v in kwargs.items():
+                    setattr(self, k, v)
+            def model_dump(self, **kwargs):
+                return asdict(self) # type: ignore
+            def dict(self, **kwargs):
+                return asdict(self) # type: ignore
+        def Field(default=None, default_factory=None, **kwargs):
+            if default_factory: return field(default_factory=default_factory)
+            return field(default=default)
+        def field_validator(*args, **kwargs): return lambda x: x
+        class ConfigDict(dict): pass
 
 try:
     import aiofiles
@@ -130,35 +168,43 @@ class OutputFormat(Enum):
     JUNIT = "junit"           # CI/CD integration
 
 
-@dataclass(frozen=True)
-class ThresholdConfig:
-    """Immutable configuration for analysis thresholds"""
+class ThresholdConfig(BaseModel):
+    """Configuration for quality thresholds and processing limits"""
+    
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+    
+    # Text length (words)
     short_doc_words: int = 100
     long_doc_words: int = 10000
+    empty_doc_threshold: int = 5
     min_docs_for_training: int = 10000
     short_doc_percent_threshold: float = 0.05
-    min_sentence_words: int = 3
-    vocab_unique_ratio_threshold: float = 0.8
-    max_duplicate_ratio: float = 0.3  # New: duplicate detection
+    min_avg_words_per_doc: int = 200
     
-    # Band distribution targets
-    band_targets: Dict[str, float] = field(default_factory=lambda: {
-        'fundamental': 0.3,
-        'analytical': 0.3,
-        'procedural': 0.2,
-        'creative': 0.1,
-        'specialized': 0.1
+    # Proportions
+    duplicate_percent_threshold: float = 0.1
+    max_duplicate_ratio: float = 0.3
+    
+    # Category targets (e.g., DocLayNet labels)
+    band_targets: Dict[str, float] = Field(default_factory=lambda: {
+        'text': 0.6,
+        'title': 0.1,
+        'table': 0.1,
+        'figure': 0.1,
+        'list': 0.1
     })
     
-    # Performance settings
+    # Resource limits
+    max_workers: int = Field(default_factory=lambda: os.cpu_count() or 4)
     chunk_size: int = 1000
-    max_workers: int = field(default_factory=lambda: os.cpu_count() or 4)
-    use_streaming_threshold_mb: float = 100.0  # Stream files larger than this
+    use_streaming_threshold_mb: float = 100.0
 
 
-@dataclass
-class DocumentMetrics:
-    """Metrics for a single document with validation"""
+class DocumentMetrics(BaseModel):
+    """Metadata and metrics for a single document"""
+    
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+    
     document_id: str
     source: str
     word_count: int
@@ -167,75 +213,56 @@ class DocumentMetrics:
     unique_ratio: float
     avg_word_length: float
     avg_sentence_length: float
-    dominant_band: Optional[str]
-    band_scores: Dict[str, float]
-    readability_score: Optional[float]
-    checksum: str  # Now uses SHA-256
+    dominant_band: Optional[str] = None
+    band_scores: Dict[str, float] = Field(default_factory=dict)
+    readability_score: Optional[float] = None
+    checksum: str
     processing_time_ms: float
-    language_detected: Optional[str] = None  # New
-    duplicate_of: Optional[str] = None       # New: deduplication
-    quality_flags: List[str] = field(default_factory=list)  # New: issue tags
+    language_detected: Optional[str] = None
+    duplicate_of: Optional[str] = None
+    quality_flags: List[str] = Field(default_factory=list)
     
     def to_dict(self) -> Dict[str, Any]:
-        """Safe serialization"""
-        return {
-            'document_id': self.document_id,
-            'source': self.source,
-            'word_count': self.word_count,
-            'sentence_count': self.sentence_count,
-            'vocab_size': self.vocab_size,
-            'unique_ratio': round(self.unique_ratio, 4),  # type: ignore
-            'avg_word_length': round(float(self.avg_word_length), 2) if self.avg_word_length is not None else 0.0,  # type: ignore
-            'avg_sentence_length': round(float(self.avg_sentence_length), 2) if self.avg_sentence_length is not None else 0.0,  # type: ignore
-            'dominant_band': self.dominant_band,
-            'band_scores': {k: round(float(v), 4) for k, v in self.band_scores.items()},  # type: ignore
-            'readability_score': round(float(self.readability_score), 2) if self.readability_score else None,  # type: ignore
-            'checksum': self.checksum,
-            'processing_time_ms': round(self.processing_time_ms, 2),  # type: ignore
-            'language_detected': self.language_detected,
-            'duplicate_of': self.duplicate_of,
-            'quality_flags': self.quality_flags
-        }
+        return self.model_dump()
 
 
-@dataclass
-class DatasetMetrics:
-    """Aggregate metrics with streaming support"""
-    # Basic stats
+class DatasetMetrics(BaseModel):
+    """Aggregated metrics for the entire dataset"""
+    
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+    
     total_documents: int
     total_words: int
     total_sentences: int
     total_unique_words: int
     
-    # Distributions
     source_distribution: Dict[str, int]
     band_distribution: Dict[str, int]
     word_count_distribution: Dict[str, int]
     
-    # Statistics
     word_count_stats: Dict[str, float]
     sentence_count_stats: Dict[str, float]
     vocab_stats: Dict[str, float]
     ttr_stats: Dict[str, float]
     
-    # Anomalies
     short_documents: List[Dict[str, Any]]
     long_documents: List[Dict[str, Any]]
     empty_documents: List[Dict[str, Any]]
     low_vocab_documents: List[Dict[str, Any]]
-    duplicates: List[Dict[str, Any]]  # New
+    duplicates: List[Dict[str, Any]]
     
-    # Quality indicators
     quality_scores: Dict[str, float]
     processing_summary: Dict[str, Any]
-    
-    # Recommendations
     recommendations: List[str]
     priority: Literal["critical", "high", "medium", "low"]
     
-    # New: temporal metrics
-    analysis_timestamp: datetime = field(default_factory=lambda: datetime.now())
     analyzer_version: str = "2.0.0"
+    analysis_timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    
+if not PYDANTIC_AVAILABLE:
+    ThresholdConfig = dataclass(ThresholdConfig) # type: ignore
+    DocumentMetrics = dataclass(DocumentMetrics) # type: ignore
+    DatasetMetrics = dataclass(DatasetMetrics) # type: ignore
 
 
 # ============================================================================
@@ -264,6 +291,8 @@ class SecureSerializer:
             
             # Atomic rename
             temp_path.replace(path)
+            logger.info(f"Saved data to {path}")
+            
         except Exception:
             temp_path.unlink(missing_ok=True)
             raise
@@ -830,7 +859,7 @@ class ConsoleReportGenerator(ReportGenerator):
     
     def generate(self, metrics: DatasetMetrics, document_metrics: List[DocumentMetrics]) -> str:
         lines = []
-        m = metrics
+        m_any: Any = metrics
         
         # Color codes (can be disabled)
         colors = {
@@ -846,41 +875,43 @@ class ConsoleReportGenerator(ReportGenerator):
         lines.append(c('header', "=" * 80))
         lines.append(c('bold', "  DATASET QUALITY ANALYSIS REPORT v2.0"))
         lines.append(c('header', "=" * 80))
-        lines.append(f"Generated: {m.analysis_timestamp.strftime('%Y-%m-%d %H:%M:%S UTC')}")
+        lines.append(f"Generated: {m_any.analysis_timestamp.strftime('%Y-%m-%d %H:%M:%S UTC')}")
         
         # Priority with color
         priority_colors = {'critical': 'red', 'high': 'yellow', 'medium': 'yellow', 'low': 'green'}
-        lines.append(f"Priority: {c(priority_colors.get(m.priority, ''), m.priority.upper())}")
+        lines.append(f"Priority: {c(priority_colors.get(str(m_any.priority), ''), str(m_any.priority).upper())}")
         lines.append("")
         
         # Summary box
         lines.append(c('bold', "┌─ SUMMARY"))
-        lines.append(f"│ Total Documents: {m.total_documents:,}")
-        lines.append(f"│ Total Words: {m.total_words:,}")
-        lines.append(f"│ Total Sentences: {m.total_sentences:,}")
-        lines.append(f"│ Overall Quality: {m.quality_scores.get('overall_quality', 0):.2f}/1.0")
+        lines.append(f"│ Total Documents: {m_any.total_documents:,}")
+        lines.append(f"│ Total Words: {m_any.total_words:,}")
+        lines.append(f"│ Total Sentences: {m_any.total_sentences:,}")
+        lines.append(f"│ Overall Quality: {float(m_any.quality_scores.get('overall_quality', 0)):.2f}/1.0")
         lines.append("")
         
         # Distributions
         lines.append(c('bold', "┌─ DISTRIBUTIONS"))
         
         lines.append("│ Sources:")
-        for src, cnt in sorted(m.source_distribution.items(), key=lambda x: x[1], reverse=True)[:5]:
-            pct = cnt / m.total_documents * 100 if m.total_documents else 0
+        source_items = list(m_any.source_distribution.items()) # type: ignore
+        sorted_sources: Any = sorted(source_items, key=lambda x: x[1], reverse=True)
+        for src, cnt in sorted_sources[:5]: # type: ignore
+            pct = (cnt / m_any.total_documents * 100) if m_any.total_documents else 0
             lines.append(f"│   • {src}: {cnt:,} ({pct:.1f}%)")
         
-        if len(m.source_distribution) > 5:
-            lines.append(f"│   ... and {len(m.source_distribution) - 5} more")
+        if len(m_any.source_distribution) > 5:
+            lines.append(f"│   ... and {len(m_any.source_distribution) - 5} more")
         
         lines.append("")
         
         # Anomalies
         lines.append(c('bold', "┌─ ANOMALIES"))
         anomalies = [
-            ("Empty", len(m.empty_documents)),
-            ("Short", len(m.short_documents)),
-            ("Long", len(m.long_documents)),
-            ("Duplicates", len(m.duplicates)),
+            ("Empty", len(m_any.empty_documents)),
+            ("Short", len(m_any.short_documents)),
+            ("Long", len(m_any.long_documents)),
+            ("Duplicates", len(m_any.duplicates)),
         ]
         for name, count in anomalies:
             color = 'red' if count > 0 else 'green'
@@ -890,7 +921,8 @@ class ConsoleReportGenerator(ReportGenerator):
         
         # Recommendations
         lines.append(c('bold', "┌─ RECOMMENDATIONS"))
-        for i, rec in enumerate(m.recommendations, 1):
+        recs = getattr(m_any, 'recommendations', [])
+        for i, rec in enumerate(recs, 1):
             prefix = c('yellow', "⚠") if "insufficient" in rec or "critical" in rec else c('blue', "ℹ")
             lines.append(f"│ {prefix} {rec}")
         
@@ -1371,8 +1403,7 @@ class DatasetAnalyzer:
         batch_size = self.thresholds.chunk_size
         
         for i, doc in enumerate(reader.iter_documents()):
-            if max_docs is not None:
-            if max_docs is not None and i >= int(max_docs): # type: ignore
+            if max_docs is not None and i >= int(max_docs):
                 break
             
             batch.append(doc)
@@ -1383,11 +1414,6 @@ class DatasetAnalyzer:
                     metrics = self._process_parallel_batch(batch, engine)
                 else:
                     metrics = [engine.analyze_document(d) for d in batch]
-                    metrics_dict: Dict[str, Any] = {} # type: ignore
-                    for err_type, count in getattr(engine, 'error_distribution', {}).items():
-                        metrics_dict["error_types"][err_type] = int(count) # type: ignore
-                    for warn_type, count in getattr(engine, 'warning_distribution', {}).items():
-                        metrics_dict["warning_types"][warn_type] = int(count) # type: ignore
                 
                 metrics_list: List[DocumentMetrics] = [m for m in metrics if m]
                 self.document_metrics.extend(metrics_list)
@@ -1494,20 +1520,20 @@ class DatasetAnalyzer:
         band_dist = Counter(d.dominant_band for d in m if d.dominant_band)
         
         # Word count categories
-        wc_dist: Dict[str, Any] = defaultdict(int) # type: ignore
+        wc_dist: Dict[str, int] = {}
         for wc in word_counts:
             if wc == 0:
-                wc_dist['empty'] += 1
+                wc_dist['empty'] = wc_dist.get('empty', 0) + 1
             elif wc < 100:
-                wc_dist['very_short'] += 1
+                wc_dist['very_short'] = wc_dist.get('very_short', 0) + 1
             elif wc < 500:
-                wc_dist['short'] += 1
+                wc_dist['short'] = wc_dist.get('short', 0) + 1
             elif wc < 2000:
-                wc_dist['medium'] += 1
+                wc_dist['medium'] = wc_dist.get('medium', 0) + 1
             elif wc < 10000:
-                wc_dist['long'] += 1
+                wc_dist['long'] = wc_dist.get('long', 0) + 1
             else:
-                wc_dist['very_long'] += 1
+                wc_dist['very_long'] = wc_dist.get('very_long', 0) + 1
         
         # Anomalies
         short_docs = [
@@ -1532,29 +1558,30 @@ class DatasetAnalyzer:
         ]
         
         # Statistics
-        def calc_stats(values: List[float]) -> Dict[str, float]:
+        def calc_stats(values: List[Any]) -> Dict[str, float]:
             if not values:
-                return {'mean': 0, 'median': 0, 'std': 0, 'min': 0, 'max': 0, 'count': 0}
+                return {'mean': 0.0, 'median': 0.0, 'std': 0.0, 'min': 0.0, 'max': 0.0, 'count': 0}
             
-            if NUMPY_AVAILABLE and len(values) > 100:
-                arr = np.array(values)
+            nums = [float(v) for v in values]
+            if NUMPY_AVAILABLE and len(nums) > 10:
+                arr = np.array(nums)
                 return {
                     'mean': float(np.mean(arr)),
                     'median': float(np.median(arr)),
                     'std': float(np.std(arr)),
                     'min': float(np.min(arr)),
                     'max': float(np.max(arr)),
-                    'count': len(values)
+                    'count': len(nums)
                 }
             else:
                 import statistics
                 return {
-                    'mean': statistics.mean(values),
-                    'median': statistics.median(values),
-                    'std': statistics.stdev(values) if len(values) > 1 else 0,
-                    'min': min(values),
-                    'max': max(values),
-                    'count': len(values)
+                    'mean': statistics.mean(nums),
+                    'median': statistics.median(nums),
+                    'std': statistics.stdev(nums) if len(nums) > 1 else 0.0,
+                    'min': min(nums),
+                    'max': max(nums),
+                    'count': len(nums)
                 }
         
         # Quality scores
@@ -1580,11 +1607,11 @@ class DatasetAnalyzer:
             sentence_count_stats=calc_stats(sent_counts),
             vocab_stats=calc_stats([float(v) for v in vocab_sizes]),
             ttr_stats=calc_stats(unique_ratios),
-            short_documents=short_docs[:100],
-            long_documents=long_docs[:100],
-            empty_documents=empty_docs[:100],
-            low_vocab_documents=low_vocab_docs[:100],
-            duplicates=duplicates[:100],
+            short_documents=[short_docs[i] for i in range(min(100, len(short_docs)))],
+            long_documents=[long_docs[i] for i in range(min(100, len(long_docs)))],
+            empty_documents=[empty_docs[i] for i in range(min(100, len(empty_docs)))],
+            low_vocab_documents=[low_vocab_docs[i] for i in range(min(100, len(low_vocab_docs)))],
+            duplicates=[duplicates[i] for i in range(min(100, len(duplicates)))],
             quality_scores=quality_scores,
             processing_summary={
                 'total_time_sec': self._timing.get('total', 0),
@@ -1692,10 +1719,11 @@ class DatasetAnalyzer:
         # Balance
         if band_dist:
             total_labeled = sum(band_dist.values())
-            for band, target in self.thresholds.band_targets.items():
-                actual = band_dist.get(band, 0) / total_labeled
-                if actual < target * 0.5:
-                    recs.append(f"Underrepresented category '{band}': {actual:.1%} vs target {target:.0%}")
+            if total_labeled > 0:
+                for band, target in self.thresholds.band_targets.items():
+                    actual = band_dist.get(band, 0) / total_labeled # type: ignore
+                    if actual < target * 0.5:
+                        recs.append(f"Underrepresented category '{band}': {actual:.1%} vs target {target:.0%}")
         
         if not recs:
             recs.append(f"Dataset quality is good (score: {scores.get('overall_quality', 0):.2f}/1.0)")

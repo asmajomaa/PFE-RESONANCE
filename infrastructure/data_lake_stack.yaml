@@ -1,0 +1,38 @@
+# infrastructure/data_lake_stack.yaml
+# Production-Grade SOTA Data Lake Infrastructure
+# Deploy via: terraform apply or AWS CloudFormation console
+
+DataLakeInfrastructure:
+  StorageLayer:
+    RawZone:
+      Type: S3/GCS/Azure Blob
+      Lifecycle: 
+        - TransitionToIA: 30 days
+        - Expiration: 7 years
+      Encryption: SSE-KMS with automatic key rotation
+      CrossRegionReplication: Enabled
+      
+    CuratedZone:
+      Type: Delta Lake / Apache Iceberg
+      Format: Parquet with Z-Order optimization
+      Partitioning: [dataset_name, date_ingested, modality]
+      
+    FeatureStore:
+      Type: Tecton / Feast / SageMaker Feature Store
+      OnlineStore: Low-latency serving
+      OfflineStore: Training batch exports
+
+  Orchestration:
+    Primary: Apache Airflow (Managed - MWAA/Cloud Composer)
+    Fallback: Dagster Cloud (for data-aware orchestration)
+    Schedules:
+      - DatasetSync: 0 2 * * *  # Daily at 2 AM
+      - QualityChecks: 0 */6 * * *  # Every 6 hours
+      - CostAudit: 0 9 * * 1  # Weekly cost review
+
+  Compute:
+    Processing: 
+      - Spark on EMR Serverless / Dataproc Serverless
+      - Auto-scaling: 10-1000 executors
+    Validation: Great Expectations Cloud (managed)
+    Transformation: dbt Cloud (for structured data)

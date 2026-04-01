@@ -20,10 +20,10 @@ from contextlib import contextmanager
 import logging
 import warnings
 
-import polars as pl
-import pyarrow as pa
-import numpy as np
-from tenacity import retry, stop_after_attempt, wait_exponential, retry_if_exception_type
+import polars as pl # type: ignore
+import pyarrow as pa # type: ignore
+import numpy as np # type: ignore
+from tenacity import retry, stop_after_attempt, wait_exponential, retry_if_exception_type # type: ignore
 
 # Setup path for imports
 PROJECT_ROOT = Path(__file__).parent.parent

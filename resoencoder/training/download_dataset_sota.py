@@ -793,11 +793,11 @@ class DatasetManager:
         async for task in handler.generate_download_tasks(
             config, self._settings.output_dir
         ):
-            if limit_files is not None and count >= limit_files:
+            if limit_files is not None and count >= limit_files: # type: ignore
                 logger.info(f"Reached limit of {limit_files} files for {config.key}")
                 break
             yield task
-            count += 1
+            count += 1 # type: ignore
         
     async def process_dataset(self, config: DatasetConfig, limit_files: int | None = None) -> DatasetManifest:
         """Process a complete dataset download."""

@@ -15,7 +15,7 @@ from datetime import datetime
 from enum import Enum
 from collections import Counter
 import hashlib
-import textract
+# textract removed for Windows compatibility
 from docx import Document
 import PyPDF2
 import numpy as np
@@ -27,12 +27,12 @@ from pydantic import (
     validator, 
     conlist, 
     confloat, 
-    BaseSettings,
     ValidationError,
     root_validator,
-    ConfigDict
+    ConfigDict,
+    validate_call
 )
-from pydantic.functional_validators import validate_arguments
+from pydantic_settings import BaseSettings
 from tqdm import tqdm
 
 
@@ -110,7 +110,7 @@ class DocumentLabels(BaseModel):
             return round(v, 3)
         return v
     
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_label_sum(cls, values):
         """Ensure all labels sum to approximately 1.0."""
         bands = ['fundamental', 'procedural', 'analytical', 'applicative', 'creative']
@@ -776,13 +776,13 @@ class FileProcessor:
                     return text
             
             else:
-                # Fallback: try textract for other formats
+                # Last resort: read as binary then decode
                 try:
-                    return textract.process(str(filepath)).decode('utf-8')
-                except:
-                    # Last resort: read as binary then decode
                     with open(filepath, 'rb') as f:
                         return f.read().decode('utf-8', errors='ignore')
+                except Exception as e:
+                    logger.error(f"Error reading file {filepath} as binary fallback: {e}")
+                    return ""
         
         except Exception as e:
             logger.error(f"Error reading file {filepath}: {e}")
@@ -819,7 +819,7 @@ class AutoLabeler:
         self.rules = rules
         self.keyword_weights = rules.get_keyword_weights_map()
         
-    @validate_arguments
+    @validate_call
     def analyze_text(self, text: str) -> Dict[str, float]:
         """Analyze text using multiple techniques."""
         text_lower = text.lower()
