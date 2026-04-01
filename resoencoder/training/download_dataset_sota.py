@@ -1059,7 +1059,11 @@ async def load_datasets_config(path: Path | None) -> dict[str, DatasetConfig]:
     
     configs = {}
     for key, cfg_data in data.get("datasets", {}).items():
-        configs[key] = DatasetConfig(key=key, **cfg_data)
+        # Ensure key is set from the YAML key if not explicitly in cfg_data, 
+        # or just let cfg_data take precedence but ensure it's provided.
+        if "key" not in cfg_data:
+            cfg_data["key"] = key
+        configs[key] = DatasetConfig(**cfg_data)
     
     return configs
 
