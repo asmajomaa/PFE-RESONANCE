@@ -1,0 +1,41 @@
+pipeline:
+  name: "Resonance Production 50k"
+  version: "1.0.0"
+  output_path: "data/processed/resonance_v1.parquet"
+  holdout_split: 0.05
+  
+quality_gates:
+  image:
+    min_resolution: [512, 512]
+    max_blur_laplacian: 100.0
+  text:
+    enable_pii_scrubbing: true
+    pii_entities: ["PERSON", "EMAIL_ADDRESS", "PHONE_NUMBER", "LOCATION"]
+    min_length: 50
+  alignment:
+    clip_model: "openai/clip-vit-base-patch32"
+    min_clip_score: 0.25
+    sample_rate: 0.05
+
+deduplication:
+  perceptual_hash_distance: 5
+  minhash_threshold: 0.8
+
+sources:
+  - key: "mmfinereason"
+    name: "MMFineReason"
+    source: "huggingface"
+    source_id: "OpenDataArena/MMFineReason-1.8M-Qwen3-VL-235B-Thinking"
+    split: "rl"
+    target_records: 40000
+  - key: "doclaynet"
+    name: "DocLayNet"
+    source: "huggingface"
+    source_id: "ds4sd/DocLayNet"
+    target_records: 900
+    render_pdf: true
+  - key: "tablet"
+    name: "Tablet"
+    source: "github"
+    source_id: "shmsw25/tablet"
+    target_records: 1500
