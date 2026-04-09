@@ -763,6 +763,7 @@ class ResonanceEngine:
             return [
                 {
                     "id": row["id"],
+                    "node_id": row["id"], # Alias for test compatibility
                     "text": row["text"],
                     "resonance_strength": row.get("score", 0.0), # LanceDB distance/score
                     "metadata": {k.replace("meta_", ""): v for k, v in row.items() if k.startswith("meta_")}
@@ -779,7 +780,8 @@ class ResonanceEngine:
                     results.append({
                         'node_id': node_id,
                         'metadata': data.get('metadata', {}),
-                        'resonance_strength': res['strength']
+                        'resonance_strength': res['strength'],
+                        'resonance_type': res.get('type', 'semantic') # Alias for test compatibility
                     })
             results.sort(key=lambda x: x['resonance_strength'], reverse=True)
             return results[:top_k]
@@ -805,8 +807,10 @@ class ResonanceEngine:
             if res['strength'] >= threshold:
                 hybrid_results.append({
                     "id": row["id"],
+                    "node_id": row["id"], # Alias for test compatibility
                     "text": row["text"],
                     "resonance_strength": res['strength'],
+                    "resonance_type": res.get('type', 'semantic'), # Alias for test compatibility
                     "semantic_score": res.get('semantic_score', 0),
                     "metadata": {k.replace("meta_", ""): v for k, v in row.items() if k.startswith("meta_")}
                 })

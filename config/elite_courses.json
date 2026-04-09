@@ -1,0 +1,32 @@
+[
+    {
+        "subject": "Computer Science",
+        "course": "CS50: Introduction to Computer Science",
+        "level": "undergraduate_year_1",
+        "difficulty_range": [2, 4]
+    },
+    {
+        "subject": "Mathematics",
+        "course": "Math 1a: Introduction to Calculus",
+        "level": "undergraduate_year_1",
+        "difficulty_range": [3, 5]
+    },
+    {
+        "subject": "Physics",
+        "course": "Physics 15a: Introductory Mechanics",
+        "level": "undergraduate_year_1",
+        "difficulty_range": [4, 6]
+    },
+    {
+        "subject": "Physics",
+        "course": "Physics 253a: Quantum Field Theory",
+        "level": "graduate",
+        "difficulty_range": [9, 10]
+    },
+    {
+        "subject": "Computer Science",
+        "course": "CS281: Advanced Machine Learning",
+        "level": "graduate",
+        "difficulty_range": [8, 10]
+    }
+]
