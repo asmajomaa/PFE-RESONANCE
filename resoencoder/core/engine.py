@@ -50,6 +50,11 @@ class ResonanceEngine:
     Main Resonance Engine - Complete system orchestrator.
     One-stop interface for all resonance operations.
     """
+    encoder: ResonanceEncoder
+    graph: ResonanceGraph
+    tuner: ResonanceTuner
+    vector_db: VectorDBManager
+    text_model_name: str
     
     def __init__(self,
                  text_model: str = 'sentence-transformers/all-MiniLM-L6-v2',

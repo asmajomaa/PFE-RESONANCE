@@ -8,7 +8,7 @@ import logging
 from typing import Dict, List, Any, Optional, Union, Tuple, NamedTuple
 from abc import ABC, abstractmethod
 from pathlib import Path
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ConfigDict
 from sklearn.isotonic import IsotonicRegression
 from sklearn.linear_model import LogisticRegression
 
@@ -16,8 +16,14 @@ logger = logging.getLogger(__name__)
 
 class CalibrationConfig(BaseModel):
     """Calibration pipeline configuration"""
+    model_config = ConfigDict(
+        populate_by_name=True,
+        validate_assignment=True,
+        extra='ignore'
+    )
+    
     enabled: bool = True
-    method: str = Field("temperature", pattern="^(temperature|platt|isotonic|ensemble)$")
+    method: str = Field("isotonic", pattern="^(temperature|platt|isotonic|ensemble)$")
     validation_split: float = Field(0.2, ge=0.1, le=0.5)
     max_calibration_samples: int = Field(10_000, ge=1000, le=100_000)
     temperature_lr: float = Field(0.01, ge=0.001, le=0.1)
@@ -25,6 +31,7 @@ class CalibrationConfig(BaseModel):
     ece_bins: int = Field(15, ge=5, le=50)
     calibration_temperature: float = Field(1.0, ge=0.1, le=10.0)
     rejection_threshold: Optional[float] = Field(None, ge=0.0, le=1.0)
+    mc_dropout_samples: int = Field(10, ge=1, le=50) # Bayesian uncertainty parameter
 
 class CalibrationMetrics(NamedTuple):
     """Calibration evaluation metrics"""
@@ -157,7 +164,7 @@ class IsotonicCalibration(BaseCalibrator):
         
         self.model.fit(confidences, correct)
         self.fitted = True
-        logger.info("Isotonic regression fitted")
+        logger.info("Isotonic regression calibrated: Robust non-linear probability mapping active")
     
     def calibrate(self, logits: np.ndarray) -> np.ndarray:
         if not self.fitted:

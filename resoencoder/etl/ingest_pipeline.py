@@ -142,6 +142,7 @@ class ShardedIngestor:
         self.qa = QualityGate(self.config.get("quality_gates", {}))
         self.scrubber = PIIScrubber()
         self.records: List[Dict[str, Any]] = []
+        self.quality_buffer: List[Dict[str, Any]] = [] # Soft rejection pool
         self.stats = {"total": 0, "qa_rejected": 0, "passed": 0}
         
     def _load_config(self, path: Path) -> Dict[str, Any]:
@@ -161,16 +162,32 @@ class ShardedIngestor:
 
     def process_record(self, rec: Record):
         self.stats["total"] += 1
+        
+        # 1. Validation Logic: Image
         if rec.image_data:
             ok, _ = self.qa.validate_image(rec.image_data)
-            if not ok: self.stats["qa_rejected"] += 1; return
-        else: self.stats["qa_rejected"] += 1; return
+            if not ok: 
+                self.stats["qa_rejected"] += 1
+                self.quality_buffer.append(rec.to_dict())  # Soft rejection
+                return
         
+        # 2. Validation Logic: Text
         if rec.text_prompt:
-            if not self.qa.validate_text(rec.text_prompt)[0]: self.stats["qa_rejected"] += 1; return
+            ok, _ = self.qa.validate_text(rec.text_prompt)
+            if not ok:
+                self.stats["qa_rejected"] += 1
+                self.quality_buffer.append(rec.to_dict())  # Soft rejection
+                return
             rec.text_prompt = self.scrubber.scrub(rec.text_prompt)
-            if rec.text_response: rec.text_response = self.scrubber.scrub(rec.text_response)
+            if rec.text_response: 
+                rec.text_response = self.scrubber.scrub(rec.text_response)
+        elif not rec.image_data:
+            # Reject if neither image nor text is present
+            self.stats["qa_rejected"] += 1
+            self.quality_buffer.append(rec.to_dict())
+            return
 
+        # 3. Success Threshold
         self.stats["passed"] += 1
         self.records.append(rec.to_dict())
         
@@ -218,9 +235,10 @@ def main():
                         image_data.save(buf, format=image_data.format or 'PNG')
                         image_data = buf.getvalue()
 
+                    modality = "image_text" if image_data else "text_only"
                     rec = Record(
                         id=f"{source_key}-{i}",
-                        modality="image_text",
+                        modality=modality,
                         image_data=image_data,
                         text_prompt=item.get("prompt") or item.get("text"),
                         text_response=item.get("response") or item.get("label"),
@@ -240,5 +258,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-            # 2. Deduplication
-            if rec.image_data and self.dedup.is_duplicate_image(rec.image_data):

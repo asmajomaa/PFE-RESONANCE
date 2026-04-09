@@ -305,14 +305,14 @@ class SourceConfig(BaseModel):
 class LocalCalibrationConfig(BaseModel):
     """Calibration pipeline configuration"""
     enabled: bool = True
-    method: str = Field("temperature", pattern=r"^(temperature|platt|isotonic|ensemble)$")
+    method: str = Field("isotonic", pattern=r"^(temperature|platt|isotonic|ensemble)$")
     validation_split: float = Field(0.2, ge=0.1, le=0.5)
     max_calibration_samples: int = Field(10_000, ge=1000, le=100_000)
     temperature_lr: float = Field(0.01, ge=0.001, le=0.1)
     temperature_epochs: int = Field(100, ge=10, le=500)
     ece_bins: int = Field(15, ge=5, le=50)
     calibration_temperature: float = Field(1.0, ge=0.1, le=10.0)
-    rejection_threshold: Optional[float] = Field(None, ge=0.0, le=1.0)
+    rejection_threshold: Optional[float] = Field(0.7, ge=0.0, le=1.0)
     
     model_config = ConfigDict(validate_assignment=True)
 
@@ -625,6 +625,40 @@ class CognitiveLabelingNet(nn.Module):
             'logits': logits,
             'uncertainty': uncertainty,
             'features': x  # For potential feature-based calibration
+        }
+
+    @contextmanager
+    def mc_dropout_context(self):
+        """Enable dropout while keeping other layers in eval mode."""
+        prev_states = {}
+        for name, module in self.named_modules():
+            if isinstance(module, nn.Dropout):
+                prev_states[name] = module.training
+                module.train()
+        try:
+            yield
+        finally:
+            for name, module in self.named_modules():
+                if name in prev_states:
+                    module.train(prev_states[name])
+
+    def forward_mc(self, x: torch.Tensor, num_samples: int = 10) -> Dict[str, torch.Tensor]:
+        """Bayesian inference utilizing MC Dropout for better uncertainty estimation."""
+        self.eval() # Base state is eval
+        logits_samples = []
+        uncertainty_samples = []
+        
+        with self.mc_dropout_context():
+            for _ in range(num_samples):
+                out = self.forward(x)
+                logits_samples.append(out['logits'])
+                uncertainty_samples.append(out['uncertainty'])
+        
+        logits_stk = torch.stack(logits_samples)
+        return {
+            'logits': logits_stk.mean(0),
+            'logits_std': logits_stk.std(0),
+            'uncertainty': torch.stack(uncertainty_samples).mean(0)
         }
 
 # ============================================================================
@@ -1130,23 +1164,30 @@ class CognitiveLabelingSystem:
         
         features_tensor = torch.FloatTensor(features).unsqueeze(0).to(self.device)
         
-        # Inference
+        # Inference with Bayesian Uncertainty (MC Dropout)
         async with self._inference_lock:
             try:
                 with torch.inference_mode():
                     with autocast(enabled=self.device.type == 'cuda'):
-                        outputs = self._model(features_tensor)
+                        # Use MC Dropout if requested or configured
+                        if self.calibration.config.mc_dropout_samples > 1:
+                            outputs = self._model.forward_mc(features_tensor, num_samples=self.calibration.config.mc_dropout_samples)
+                        else:
+                            outputs = self._model(features_tensor)
                     
                     logits = outputs['logits'].squeeze().cpu().numpy()
                     model_uncertainty = float(outputs['uncertainty'].squeeze().cpu())
+                    # Bayesian uncertainty (std of logits) if available
+                    mc_uncertainty = float(outputs['logits_std'].mean().cpu()) if 'logits_std' in outputs else 0.0
             except torch.cuda.OutOfMemoryError:
-                logger.error("GPU OOM during inference, falling back to CPU")
+                logger.error("GPU OOM, falling back to CPU")
                 features_tensor = features_tensor.cpu()
                 self._model = self._model.cpu()
                 with torch.inference_mode():
                     outputs = self._model(features_tensor)
                     logits = outputs['logits'].squeeze().numpy()
                     model_uncertainty = float(outputs['uncertainty'].squeeze())
+                    mc_uncertainty = 0.0
                 self._model = self._model.to(self.device)
         
         if collect_for_calibration and hasattr(self.calibration, 'collect_validation_data'):
@@ -1199,11 +1240,9 @@ class CognitiveLabelingSystem:
             final_probs = {k: v/total for k, v in final_probs.items()}
         
         # Check if we should reject prediction
-        total_uncertainty = model_uncertainty + entropy
+        total_uncertainty = model_uncertainty + entropy + (mc_uncertainty if 'mc_uncertainty' in locals() else 0)
         if hasattr(self.calibration, 'should_reject_prediction'):
-            # Round uncertainty for cleaner metadata
-            # Using float() to ensure it's not a tensor
-            rejected = self.calibration.should_reject_prediction(float(total_uncertainty) / 2)  # Normalize to [0,1]
+            rejected = self.calibration.should_reject_prediction(float(total_uncertainty) / 3) # Normalize
         else:
             rejected = False
         
@@ -1798,13 +1837,11 @@ async def main_async():
     # FIX #4: Use LocalCalibrationConfig
     calibration_config = LocalCalibrationConfig(
         enabled=True,
-        method="temperature",
+        method="isotonic",
         validation_split=0.2,
         max_calibration_samples=5000,
-        temperature_lr=0.01,
-        temperature_epochs=100,
-        ece_bins=15,
-        rejection_threshold=0.8
+        rejection_threshold=0.7,
+        mc_dropout_samples=10
     )
     
     sources = [
