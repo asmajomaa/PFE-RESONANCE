@@ -15,6 +15,12 @@ from .encoder import ResonanceEncoder
 from .graph import ResonanceGraph
 from .tuner import ResonanceTuner
 from .vectordb_manager import VectorDBManager
+from .supabase_db import SupabaseDB
+import os
+from dotenv import load_dotenv
+
+# Load environment variables
+load_dotenv()
 
 def create_resonance_engine(resonance_dim=128, frequency_bands=64, resonance_threshold=0.5, device=None):
     """
@@ -47,7 +53,9 @@ class ResonanceEngine:
                  text_model: str = 'sentence-transformers/all-MiniLM-L6-v2',
                  frequency_dim: int = 64,
                  graph_threshold: float = 0.5,
-                 device: str = None):
+                 device: str = None,
+                 use_supabase: bool = True,
+                 use_test_tables: bool = False):
         """
         Initialize complete Resonance Engine.
         
@@ -56,10 +64,24 @@ class ResonanceEngine:
             frequency_dim: Frequency profile dimension
             graph_threshold: Resonance threshold for graph edges
             device: Computing device ('cuda', 'cpu', or None)
+            use_supabase: Whether to use Supabase for persistent storage
         """
+
         print("=" * 70)
         print("  INITIALIZING RESONANCE ENGINE")
         print("=" * 70)
+        
+        # 0. Initialize Supabase if enabled
+        self.supabase_db = None
+        if use_supabase:
+            print("\n0. Initializing Supabase Connection...")
+            url = os.getenv("SUPABASE_URL")
+            key = os.getenv("SUPABASE_ANON_KEY")
+            if url and key:
+                self.supabase_db = SupabaseDB(use_test_tables=use_test_tables)
+                print(f"   Connection established (Test Mode: {use_test_tables})")
+            else:
+                print("   WARNING: Supabase credentials missing from .env")
         
         # Initialize core components
         print("\n1. Initializing Encoder...")
@@ -71,7 +93,10 @@ class ResonanceEngine:
         )
         
         print("\n2. Initializing Graph...")
-        self.graph = ResonanceGraph(threshold=graph_threshold)
+        self.graph = ResonanceGraph(
+            threshold=graph_threshold,
+            supabase_db=self.supabase_db
+        )
         
         print("\n3. Initializing Tuner...")
         self.tuner = ResonanceTuner(encoder=self.encoder, graph=self.graph)
@@ -79,8 +104,15 @@ class ResonanceEngine:
         print("\n4. Initializing Vector Database...")
         self.vector_db = VectorDBManager(
             db_path="./.resonance_vectors", 
-            embedding_dim=self.encoder.embedding_dim
+            embedding_dim=self.encoder.embedding_dim,
+            supabase_db=self.supabase_db
         )
+        
+        # Pull data from DB if possible
+        if self.supabase_db:
+            print("\n5. Syncing state from Supabase...")
+            self.graph.load_from_db()
+
         
         print("\n" + "=" * 70)
         print("  ENGINE READY")
@@ -152,7 +184,7 @@ class ResonanceEngine:
             
         # 1. Encode the content
         # Note: encoding already attaches the metadata to the signature
-        signature = self.encoder.encode_with_sentences(text, content_type='theory', metadata=metadata)
+        signature = self.encoder.encode_with_sentences(text, content_type=metadata.get('content_type', 'theory'), metadata=metadata)
         
         # 2. Add to ResonanceGraph (calculates pedagogical connections)
         node_id = self.graph.add_node(

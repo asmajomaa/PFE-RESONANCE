@@ -8,10 +8,14 @@ from contextlib import asynccontextmanager
 if sys.platform == 'win32':
     sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
     sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding='utf-8')
-from fastapi import FastAPI, UploadFile, File, HTTPException
+from fastapi import FastAPI, UploadFile, File, HTTPException, Depends, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
 from pydantic import BaseModel
 from typing import List, Optional, Dict, Any
+from datetime import timedelta
+
+import auth # Import our new auth module
 
 # Add parent directory to path to import resoencoder
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -30,8 +34,12 @@ async def lifespan(app: FastAPI):
     global engine
     print("🚀 Initializing Resonance Engine (Web Backend)...")
     # Upgraded to 128 bands with mHC (Manifold-Constrained) stabilization
-    engine = ResonanceEngine(frequency_dim=128)
+    # use_supabase=True is now default, but explicitly setting it for clarity
+    engine = ResonanceEngine(frequency_dim=128, use_supabase=True)
     print("✨ mHC Manifold Stabilization Active")
+    if engine.supabase_db:
+        print("☁️  Supabase Cloud Persistence Active")
+
     yield
     print("🛑 Shutting down Resonance Engine...")
     engine = None
@@ -58,6 +66,65 @@ class ContentResponse(BaseModel):
     message: str
     node_data: Dict[str, Any]
 
+# Security Context
+oauth2_scheme = OAuth2PasswordBearer(tokenUrl="token")
+
+async def get_current_user(token: str = Depends(oauth2_scheme)):
+    credentials_exception = HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Could not validate credentials",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+    user = auth.get_user_from_token(token)
+    if user is None:
+        raise credentials_exception
+    return user
+
+async def get_current_active_user(current_user: auth.User = Depends(get_current_user)):
+    if current_user.disabled:
+        raise HTTPException(status_code=400, detail="Inactive user")
+    return current_user
+
+async def check_teacher_role(current_user: auth.User = Depends(get_current_active_user)):
+    if current_user.role != "teacher":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="The user doesn't have enough privileges"
+        )
+    return current_user
+
+@app.post("/token", response_model=auth.Token)
+async def login_for_access_token(form_data: OAuth2PasswordRequestForm = Depends()):
+    try:
+        # Step 1: Sign in with Supabase
+        res = auth.supabase.auth.sign_in_with_password({
+            "email": form_data.username,
+            "password": form_data.password
+        })
+        
+        if not res.session:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Incorrect username or password",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+            
+        return {
+            "access_token": res.session.access_token,
+            "token_type": "bearer"
+        }
+    except Exception as e:
+        print(f"Login error: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail=str(e),
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+@app.get("/users/me", response_model=auth.User)
+async def read_users_me(current_user: auth.User = Depends(get_current_active_user)):
+    return current_user
+
 @app.get("/")
 async def root():
     return {"status": "online", "engine": "active" if engine else "inactive"}
@@ -65,7 +132,8 @@ async def root():
 @app.post("/upload", response_model=ContentResponse)
 async def upload_content(
     file: UploadFile = File(...), 
-    content_type: str = "theory"
+    content_type: str = "theory",
+    current_user: auth.User = Depends(check_teacher_role)
 ):
     """
     Upload a text file (or read raw text) and process it into the graph.
@@ -76,7 +144,15 @@ async def upload_content(
     try:
         # Read content
         content_bytes = await file.read()
-        text_content = content_bytes.decode("utf-8")
+        try:
+            text_content = content_bytes.decode("utf-8")
+        except UnicodeDecodeError:
+            # Fallback to latin-1 if utf-8 fails
+            text_content = content_bytes.decode("latin-1")
+        
+        # Ensure we have some text
+        if not text_content.strip():
+            raise HTTPException(status_code=400, detail="The uploaded file is empty or not a valid text file.")
         
         # Process via Engine
         metadata = {"filename": file.filename}
@@ -86,6 +162,11 @@ async def upload_content(
             metadata=metadata
         )
         
+        if not result.get('success'):
+            error_msg = result.get('error', 'Unknown engine error')
+            print(f"Engine failure: {error_msg}")
+            raise HTTPException(status_code=500, detail=f"Engine failure: {error_msg}")
+            
         return {
             "id": result['node_id'],
             "message": "Content processed successfully",
@@ -100,7 +181,7 @@ async def upload_content(
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.get("/graph")
-async def get_graph():
+async def get_graph(current_user: auth.User = Depends(get_current_active_user)):
     """
     Return the entire graph structure for visualization.
     Format is compatible with react-force-graph.
@@ -144,7 +225,7 @@ async def get_graph():
     return {"nodes": nodes, "links": links}
 
 @app.get("/quiz/{node_id}")
-async def get_quiz(node_id: int):
+async def get_quiz(node_id: int, current_user: auth.User = Depends(get_current_active_user)):
     if not engine:
         raise HTTPException(status_code=503, detail="Engine not initialized")
     try:
@@ -154,7 +235,7 @@ async def get_quiz(node_id: int):
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.get("/qcm/{node_id}")
-async def get_qcm(node_id: int):
+async def get_qcm(node_id: int, current_user: auth.User = Depends(get_current_active_user)):
     if not engine:
         raise HTTPException(status_code=503, detail="Engine not initialized")
     try:
@@ -164,7 +245,7 @@ async def get_qcm(node_id: int):
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.get("/exercises/{node_id}")
-async def get_exercises(node_id: int):
+async def get_exercises(node_id: int, current_user: auth.User = Depends(get_current_active_user)):
     if not engine:
         raise HTTPException(status_code=503, detail="Engine not initialized")
     try:
@@ -174,7 +255,7 @@ async def get_exercises(node_id: int):
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.get("/insights/{node_id}")
-async def get_node_insights(node_id: int):
+async def get_node_insights(node_id: int, current_user: auth.User = Depends(get_current_active_user)):
     """
     Return detailed insights for a specific node (Frequency Analysis, Summary, etc.)
     """

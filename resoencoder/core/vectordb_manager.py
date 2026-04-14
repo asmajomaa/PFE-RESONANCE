@@ -33,6 +33,18 @@ from pydantic import BaseModel, Field, validator
 
 logger = logging.getLogger(__name__)
 
+# Try to import SupabaseDB for cloud persistence
+try:
+    from server.supabase_db import SupabaseDB
+    SUPABASE_AVAILABLE = True
+except ImportError:
+    try:
+        from supabase_db import SupabaseDB
+        SUPABASE_AVAILABLE = True
+    except ImportError:
+        SUPABASE_AVAILABLE = False
+
+
 
 # ============================================================================
 # SCHEMA DEFINITIONS (Type-Safe, Versioned)
@@ -229,13 +241,35 @@ class VectorDBManager:
         table_name: str = "resonance_nodes",
         embedding_dim: int = 768,
         backup_path: Optional[Path] = None,
-        enable_metrics: bool = True
+        enable_metrics: bool = True,
+        use_supabase: bool = False,
+        supabase_db: Optional[Any] = None
     ):
+        self.supabase_db = supabase_db
         self.db_path = Path(db_path).resolve()
         self.table_name = table_name
         self.embedding_dim = embedding_dim
         self.backup_path = backup_path or self.db_path / "backups"
         self.enable_metrics = enable_metrics
+        
+        # Cloud persistence
+        self.use_supabase = use_supabase
+        if self.use_supabase:
+            # If a supabase_db instance was passed, use it. Otherwise create a new one.
+            if supabase_db is not None:
+                self.supabase_db = supabase_db
+            elif SUPABASE_AVAILABLE:
+                try:
+                    self.supabase_db = SupabaseDB()
+                except Exception as e:
+                    print(f"Failed to initialize Supabase connection: {e}")
+                    self.supabase_db = None
+            else:
+                print("Supabase libraries not available. Falling back to local search.")
+                self.supabase_db = None
+        else:
+            self.supabase_db = None
+
         
         # Thread safety
         self._lock = threading.RLock()
@@ -337,6 +371,30 @@ class VectorDBManager:
         if not data:
             return {"success": 0, "failed": 0, "skipped": 0}
         
+        if self.use_supabase and self.supabase_db:
+            success_count = 0
+            for item in data:
+                # Prepare data for Supabase 'nodes' table
+                node_data = {
+                    "content": item.get("text", ""),
+                    "content_type": item.get("meta_content_type", "theory"),
+                    "embedding": item.get("vector"),
+                    "resonance_signature": item.get("resonance_signature", {}),
+                    "metadata": {k.replace("meta_", ""): v for k, v in item.items() if k.startswith("meta_")}
+                }
+                # If explicit ID is provided (e.g. from graph)
+                if "id" in item:
+                    try:
+                        node_data["id"] = int(item["id"])
+                    except:
+                        pass
+                
+                res = self.supabase_db.upsert_node(node_data)
+                if res:
+                    success_count += 1
+            
+            return {"success": success_count, "failed": len(data) - success_count, "skipped": 0}
+
         stats = {"success": 0, "failed": 0, "skipped": 0}
         
         # Chunk large batches to prevent memory pressure
@@ -608,6 +666,37 @@ class VectorDBManager:
         Returns:
             DataFrame with results sorted by relevance
         """
+        if self.use_supabase and self.supabase_db:
+            # Perform search via match_nodes RPC
+            # Convert filter string to something suitable if possible, or just ignore for now
+            # In our system, filters are usually simple meta_X = Y
+            results_data = self.supabase_db.search_nodes(
+                query_embedding=query_vector.tolist(),
+                match_threshold=0.1, # Using a low threshold for top_k
+                match_count=top_k
+            )
+            
+            if not results_data:
+                return pd.DataFrame()
+                
+            # Convert back to DataFrame-like format for compatibility
+            df_results = []
+            for r in results_data:
+                res = {
+                    "id": r["id"],
+                    "text": r["content"],
+                    "vector": r.get("embedding"),
+                    "score": r.get("similarity", 0),
+                    "resonance_signature": r.get("resonance_signature", {})
+                }
+                # Add metadata with meta_ prefix
+                meta = r.get("metadata", {})
+                for k, v in meta.items():
+                    res[f"meta_{k}"] = v
+                df_results.append(res)
+            
+            return pd.DataFrame(df_results)
+
         if self.table is None:
             return pd.DataFrame()
         

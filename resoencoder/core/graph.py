@@ -7,7 +7,7 @@ Stores encoded materials as nodes and discovers resonance connections.
 
 import networkx as nx
 import numpy as np
-from typing import Dict, List, Tuple, Optional, Set, Union
+from typing import Dict, List, Tuple, Optional, Set, Union, Any
 import pickle
 from pathlib import Path
 
@@ -20,16 +20,20 @@ class ResonanceGraph:
     
     def __init__(self, 
                  threshold: float = 0.65,
-                 directed: bool = True):
+                 directed: bool = True,
+                 supabase_db: Optional[Any] = None):
         """
         Initialize Resonance Graph.
         
         Args:
             threshold: Minimum resonance strength to create edge (0-1)
             directed: Whether graph is directed (True for causality)
+            supabase_db: Optional SupabaseDB utility instance for persistence
         """
         self.threshold = threshold
         self.directed = directed
+        self.supabase_db = supabase_db
+
         
         # Create graph
         if directed:
@@ -132,9 +136,23 @@ class ResonanceGraph:
             strength=resonance['strength'],
             semantic_score=resonance['semantic_score'],
             frequency_score=resonance['frequency_score'],
-            resonance_type=resonance.get('type', 'unknown'),
+            resonance_type=resonance.get('type', 'semantic'),
             components=resonance.get('components', {})
         )
+        
+        # Persist edge to Supabase if enabled
+        if self.supabase_db:
+            try:
+                edge_data = {
+                    "source_id": int(source_id),
+                    "target_id": int(target_id),
+                    "weight": float(resonance['strength']),
+                    "resonance_type": str(resonance.get('type', 'semantic'))
+                }
+                self.supabase_db.upsert_edge(edge_data)
+            except Exception as e:
+                print(f"Failed to persist edge to Supabase: {e}")
+
     
     def get_node(self, node_id: int) -> Dict[str, any]:
         """
@@ -453,24 +471,76 @@ class ResonanceGraph:
         
         print(f"Graph saved to {filepath}")
     
-    def load(self, filepath: str):
-        """
-        Load graph from disk.
-        
-        Args:
-            filepath: Path to load file
-        """
-        with open(filepath, 'rb') as f:
-            data = pickle.load(f)
-        
-        self.graph = data['graph']
-        self.threshold = data['threshold']
-        self.directed = data['directed']
-        self.node_counter = data['node_counter']
-        
         print(f"Graph loaded from {filepath}")
         print(f"  Nodes: {self.graph.number_of_nodes()}")
         print(f"  Edges: {self.graph.number_of_edges()}")
+
+    def load_from_db(self):
+        """
+        Load graph from Supabase PostgreSQL.
+        """
+        if not self.supabase_db:
+            print("No SupabaseDB instance found. Cannot load from DB.")
+            return False
+            
+        print("Loading pedagogical graph from Supabase...")
+        
+        # 1. Fetch nodes
+        nodes_data = self.supabase_db.get_all_nodes()
+        max_id = -1
+        for n in nodes_data:
+            node_id = n['id']
+            # Reconstruct signature for in-memory use
+            sig = n.get('resonance_signature', {})
+            if 'embedding' not in sig and 'embedding' in n:
+                sig['embedding'] = n['embedding']
+            
+            self.graph.add_node(
+                node_id,
+                signature=sig,
+                metadata=n.get('metadata', {}),
+                type=n.get('content_type', 'unknown'),
+                created_at=n.get('created_at')
+            )
+            if isinstance(node_id, int) and node_id > max_id:
+                max_id = node_id
+        
+        # Sync counter
+        if max_id >= 0:
+            self.node_counter = max_id + 1
+            
+        # 2. Fetch edges
+        edges_data = self.supabase_db.get_all_edges()
+        for e in edges_data:
+            self.graph.add_edge(
+                e['source_id'],
+                e['target_id'],
+                strength=e['weight'],
+                resonance_type=e['resonance_type']
+            )
+            
+        print(f"Graph loaded from DB: {len(nodes_data)} nodes, {len(edges_data)} edges")
+        return True
+
+    def sync_to_db(self):
+        """
+        Bulk sync currently loaded graph to Supabase.
+        """
+        if not self.supabase_db:
+            return False
+            
+        print("Syncing in-memory graph to Supabase...")
+        # (Usually nodes are synced via VectorDBManager, so we focus on edges here)
+        for u, v, data in self.graph.edges(data=True):
+            edge_data = {
+                "source_id": int(u),
+                "target_id": int(v),
+                "weight": float(data.get('strength', data.get('weight', 0.5))),
+                "resonance_type": str(data.get('resonance_type', 'semantic'))
+            }
+            self.supabase_db.upsert_edge(edge_data)
+        return True
+
 
 
 # Example usage

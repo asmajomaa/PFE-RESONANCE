@@ -10,17 +10,146 @@
   --color-foreground: var(--foreground);
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
-}
+  
+  --color-primary: #4CAE54;
+  --color-primary-dim: #3d8b43;
+  --color-on-primary: #002a07;
+  --color-secondary: #8dedec;
+  --color-surface: #08090a;
+  --color-surface-container: #111418;
+  --color-on-surface: #f6f6fc;
+  --color-on-surface-variant: #aaabb0;
+  --color-outline: rgba(255, 255, 255, 0.12);
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+  --font-headline: var(--font-manrope);
+  --font-body: var(--font-manrope);
+
+  --animate-fade-in-up: fade-in-up 1s ease-out forwards;
+  --animate-float: float 6s ease-in-out infinite;
+  --animate-pulse-slow: pulse 4s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+
+  @keyframes fade-in-up {
+    0% { opacity: 0; transform: translateY(20px); }
+    100% { opacity: 1; transform: translateY(0); }
+  }
+  @keyframes float {
+    0%, 100% { transform: translateY(0); }
+    50% { transform: translateY(-20px); }
   }
 }
 
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+:root {
+  --background: #08090a;
+  --foreground: #f6f6fc;
+}
+
+@keyframes ticker {
+  0% { transform: translateX(0); }
+  100% { transform: translateX(-50%); }
+}
+
+
+/* Implement CSS Scroll Snap */
+.snap-container {
+    height: 100vh;
+    overflow-y: scroll;
+    scroll-snap-type: y mandatory;
+    scroll-behavior: smooth;
+}
+
+.snap-section {
+    scroll-snap-align: start;
+    scroll-snap-stop: always;
+}
+
+.glass-panel {
+    background: rgba(255, 255, 255, 0.03);
+    backdrop-filter: blur(40px);
+    -webkit-backdrop-filter: blur(40px);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.5);
+}
+
+.bg-3d-network {
+    background-image: linear-gradient(to bottom, rgba(8, 9, 10, 0.4), rgba(8, 9, 10, 0.9)), 
+                      url('https://images.unsplash.com/photo-1639322537228-f710d846310a?auto=format&fit=crop&q=80&w=2232');
+    background-size: cover;
+    background-position: center;
+}
+
+.neon-primary-glow {
+    box-shadow: 0 0 20px rgba(76, 174, 84, 0.3), 0 0 40px rgba(76, 174, 84, 0.1);
+}
+
+.text-glow-primary {
+    text-shadow: 0 0 15px rgba(76, 174, 84, 0.4);
+}
+
+.bg-fixed-image {
+    background-image: linear-gradient(to bottom, rgba(8, 9, 10, 0.4), rgba(8, 9, 10, 0.95)), 
+                      url('https://images.unsplash.com/photo-1451187580459-43490279c0fa?auto=format&fit=crop&q=80&w=2072');
+    background-size: cover;
+    background-position: center;
+}
+
+.features-overlay-bg {
+    background-image: radial-gradient(circle at 50% 0%, rgba(76, 174, 84, 0.08), transparent 70%),
+                      url('https://images.unsplash.com/photo-1451187580459-43490279c0fa?auto=format&fit=crop&q=80&w=2072');
+    background-size: cover;
+    background-position: center;
+    background-blend-mode: multiply;
+}
+
+
+.hero-glow {
+    box-shadow: 0 0 50px rgba(76, 174, 84, 0.2);
+}
+
+.hover-lift {
+    transition: all 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+}
+.hover-lift:hover {
+    transform: translateY(-8px);
+    border-color: rgba(76, 174, 84, 0.4);
+    box-shadow: 0 10px 40px -10px rgba(76, 174, 84, 0.3);
+    background: rgba(255, 255, 255, 0.06);
+}
+
+.snap-container::-webkit-scrollbar {
+    width: 4px;
+}
+.snap-container::-webkit-scrollbar-track {
+    background: transparent;
+}
+.snap-container::-webkit-scrollbar-thumb {
+    background: rgba(76, 174, 84, 0.2);
+    border-radius: 10px;
+}
+
+.resonance-bg {
+  background: radial-gradient(circle at 50% 50%, #1e293b 0%, #0a0c10 100%);
+  position: relative;
+  overflow: hidden;
+}
+
+.wave-blob {
+  position: absolute;
+  border-radius: 50%;
+  filter: blur(80px);
+  opacity: 0.4;
+  animation: flow 20s infinite ease-in-out;
+}
+
+.ticker-wrap {
+  width: 100%;
+  overflow: hidden;
+  background: rgba(0, 0, 0, 0.3);
+  backdrop-filter: blur(4px);
+  border-top: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+.ticker-content {
+  display: flex;
+  white-space: nowrap;
+  animation: ticker 40s linear infinite;
 }
