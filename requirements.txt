@@ -27,3 +27,11 @@ python-docx
 PyPDF2
 wandb
 optuna
+pingouin
+mlflow
+matplotlib
+seaborn
+scipy
+polars
+pydantic
+rich
