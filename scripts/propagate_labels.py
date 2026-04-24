@@ -431,15 +431,25 @@ class LabelPropagator:
         if not files:
             raise FileNotFoundError(f"No files found matching {file_pattern} in {shard_dir}")
         
-        # Use Polars scan for lazy loading
-        lfs = [pl.scan_parquet(f) for f in files]
-        combined = pl.concat(lfs)
+        # Use Polars read for eager loading to avoid lazy concat issues
+        dfs = []
+        for f in tqdm(files, desc="Scanning shards"):
+            try:
+                df = pl.read_parquet(f)
+                dfs.append(df.select([
+                    pl.col(id_column).alias("id"),
+                    pl.col(text_column).alias("text")
+                ]))
+            except Exception as e:
+                logger.warning(f"Skipping corrupt shard {f.name}: {e}")
         
-        # Select and rename columns
-        return combined.select([
-            pl.col(id_column).alias("id"),
-            pl.col(text_column).alias("text")
-        ]).filter(
+        if not dfs:
+            raise ValueError("No valid data found in shards")
+            
+        combined = pl.concat(dfs).lazy()
+        
+        # Filter and return
+        return combined.filter(
             pl.col("text").is_not_null() & 
             pl.col("text").str.strip_chars().str.len_chars() > 0
         )
@@ -509,7 +519,7 @@ class LabelPropagator:
         record = DocumentRecord(
             id=doc['id'],
             text=doc['text'],
-            cluster_id=cid,
+            cluster_id=str(cid),
             confidence=round(confidence, 4),
             source_cluster_size=self.cluster_stats.get(cid, {}).get('size', 0),
             **{k: round(v, 4) for k, v in base_labels.items()}
@@ -777,8 +787,8 @@ if __name__ == "__main__":
     
     try:
         metrics = propagate(config_path=args.config, **config_kwargs)
-        logger.info(f"✅ Pipeline completed successfully")
+        logger.info("Pipeline completed successfully")
         sys.exit(0)
     except Exception as e:
-        logger.error(f"❌ Pipeline failed: {e}", exc_info=True)
+        logger.error(f"Pipeline failed: {e}", exc_info=True)
         sys.exit(1)

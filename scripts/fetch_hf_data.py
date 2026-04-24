@@ -1855,6 +1855,36 @@ async def main_async():
             validate_images=True,
         ),
         SourceConfig(
+            repo="microsoft/orca-math-word-problems-200k",
+            split="train",
+            target_count=1000,
+            text_column="question",
+        ),
+        SourceConfig(
+            repo="derek-thomas/ScienceQA",
+            split="test",
+            target_count=500,
+            text_column="question",
+        ),
+        SourceConfig(
+            repo="kaist-ai/DepthQA",
+            split="test",
+            target_count=500,
+            text_column="question",
+        ),
+        SourceConfig(
+            repo="ygong/BloomVQA",
+            split="train",
+            target_count=500,
+            text_column="question",
+        ),
+        SourceConfig(
+            repo="EleutherAI/hendrycks_math",
+            split="train",
+            target_count=1000,
+            text_column="problem",
+        ),
+        SourceConfig(
             repo="izumi-lab/open-text-books",
             split="train",
             target_count=500,

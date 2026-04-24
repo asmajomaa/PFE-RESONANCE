@@ -480,7 +480,9 @@ class ResonanceEncoder:
         """Mock/Alias for the internal model to support .encode() calls."""
         class ModelProxy:
             def __init__(self, encoder): self.encoder = encoder
-            def encode(self, text): return self.encoder.compute_embeddings([text] if isinstance(text, str) else text)[0]
+            def encode(self, text, *args, **kwargs): 
+                texts = [text] if isinstance(text, str) else text
+                return self.encoder.compute_embeddings(texts, show_progress=kwargs.get('show_progress_bar', False))
         return ModelProxy(self)
     
     def stats(self) -> Dict[str, Any]:

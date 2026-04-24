@@ -17,6 +17,7 @@ Features:
 
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 import torch.optim as optim
 from torch.utils.data import Dataset, DataLoader, random_split
 from torch.utils.tensorboard import SummaryWriter
@@ -47,7 +48,7 @@ warnings.filterwarnings('ignore')
 
 # Fix import paths
 sys.path.append(str(Path(__file__).parent.parent.parent))
-from resoencoder.core.calibration import CalibrationConfig, CalibrationPipeline
+from resoencoder.core.calibration import CalibrationConfig, CalibrationPipelineV2 as CalibrationPipeline
 
 # Pydantic imports
 from pydantic import (
@@ -85,7 +86,7 @@ except ImportError:
 # Add parent directory to path
 sys.path.append(str(Path(__file__).parent.parent.parent))
 
-from resoencoder.core.frequency_analyzer import EducationalFrequencyAnalyzer
+from resoencoder.core.frequency_analyzer import EducationalFrequencyAnalyzerV2, FrequencyAnalyzerConfig
 from resoencoder.core.encoder import ResonanceEncoder
 
 # ============================================================================
@@ -177,7 +178,7 @@ class TrainingConfig(BaseSettings):
     
     # Training settings
     device: str = Field("cuda", pattern="^(cuda|cpu|mps)$")
-    num_workers: conint(ge=0, le=64) = Field(4, description="DataLoader workers")
+    num_workers: conint(ge=0, le=64) = Field(0, description="DataLoader workers")
     seed: conint(ge=0, le=2**32-1) = Field(42, description="Random seed")
     use_amp: bool = Field(True, description="Use Automatic Mixed Precision")
     gradient_accumulation: conint(ge=1, le=32) = Field(1, description="Gradient accumulation steps")
@@ -241,6 +242,15 @@ class TrainingConfig(BaseSettings):
         elif v == 'mps' and not hasattr(torch.backends, 'mps'):
             logger.warning("MPS not available, falling back to CPU")
             return 'cpu'
+        return v
+    
+    @validator('num_workers')
+    def validate_workers(cls, v):
+        """Force num_workers=0 on Windows to avoid pickling issues."""
+        if sys.platform == 'win32':
+            if v > 0:
+                logger.info("Forcing num_workers=0 for Windows compatibility")
+            return 0
         return v
     
     @root_validator(skip_on_failure=True)
@@ -359,11 +369,14 @@ class EducationalDocumentDataset(Dataset):
         
         for row in df.to_dicts():
             try:
-                if not row.get('text') or len(str(row['text']).strip()) < 10:
+                # Support both 'text' and 'text_prompt' from merged shards
+                content = row.get('text') or row.get('text_prompt')
+                
+                if not content or len(str(content).strip()) < 10:
                     continue
                 
                 doc = {
-                    'text': str(row['text']),
+                    'text': str(content),
                     'difficulty': float(row.get('difficulty', 5.0))
                 }
                 
@@ -705,82 +718,88 @@ class AdvancedResonanceLoss(nn.Module):
         
         return 0.1 * min_activation + 0.1 * max_activation + 0.01 * diversity_loss
     
+    def ordinal_distance_penalty(self, pred: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
+        """
+        Penalty proportional to the square of the distance between predicted and target bands.
+        Ensures the model is 'less wrong' when it misses the target.
+        """
+        # Get expected band index (mean of distribution)
+        band_indices = torch.arange(5, device=pred.device).float()
+        expected_pred = torch.sum(pred * band_indices, dim=1)
+        expected_target = torch.sum(target * band_indices, dim=1)
+        
+        # L2 distance between expected indices
+        return torch.mean((expected_pred - expected_target) ** 2)
+
+    def r_drop_loss(self, p: torch.Tensor, q: torch.Tensor) -> torch.Tensor:
+        """
+        Symmetric KL divergence between two forward passes with different dropout masks.
+        Ensures consistency and prevents overfitting.
+        """
+        p_loss = F.kl_div(F.log_softmax(p, dim=-1), F.softmax(q, dim=-1), reduction='batchmean')
+        q_loss = F.kl_div(F.log_softmax(q, dim=-1), F.softmax(p, dim=-1), reduction='batchmean')
+        return (p_loss + q_loss) / 2
+
     def forward(
         self,
         frequencies: torch.Tensor,
         target_labels: torch.Tensor,
         predicted_difficulty: torch.Tensor,
-        true_difficulty: torch.Tensor
+        true_difficulty: torch.Tensor,
+        frequencies2: Optional[torch.Tensor] = None # For R-Drop
     ) -> Tuple[torch.Tensor, Dict[str, float]]:
         """
-        Compute total loss with all components.
-        
-        Args:
-            frequencies: (batch, num_bands) - Raw frequency outputs
-            target_labels: (batch, 5) - Target distribution over 5 cognitive bands
-            predicted_difficulty: (batch,) - Predicted difficulty
-            true_difficulty: (batch,) - Ground truth difficulty
-            
-        Returns:
-            total_loss: Scalar tensor
-            loss_dict: Dictionary with individual loss components
+        Compute total loss with HOR components and R-Drop.
         """
         batch_size = frequencies.size(0)
         
-        # 1. Aggregate frequencies to match 5 cognitive bands
-        aggregated = torch.zeros(batch_size, 5, device=frequencies.device)
-        
+        # 1. Aggregate frequencies
+        band_means = []
         for i, (band_name, (start, end)) in enumerate(self.band_ranges.items()):
-            # Use mean instead of sum to remain scale-invariant across band widths
-            aggregated[:, i] = torch.mean(frequencies[:, start:end], dim=1)
+            band_means.append(torch.mean(frequencies[:, start:end], dim=1))
+        aggregated = torch.stack(band_means, dim=1)
         
-        # Normalize to distribution using numerically stable log_softmax
-        # LogSoftmax is much more stable than log(softmax)
-        log_aggregated = torch.log_softmax(aggregated, dim=1)
+        # 2. Base distribution loss (KL)
+        # Use direct log with epsilon for distribution-to-distribution matching
+        log_aggregated = torch.log(aggregated + 1e-10)
+        kl_loss = F.kl_div(log_aggregated, target_labels, reduction='batchmean')
         
-        # 2. KL divergence for distribution matching
-        # Set reduction='batchmean' as per PyTorch docs for KLDivLoss
-        kl_loss = nn.KLDivLoss(reduction='batchmean')(
-            log_aggregated,
-            target_labels
-        )
+        # 3. Ordinal Distance Penalty (HOR)
+        ordinal_loss = self.ordinal_distance_penalty(F.softmax(aggregated, dim=1), target_labels)
         
-        # Guard against potential NaNs in KL divergence if something still goes wrong
-        if torch.isnan(kl_loss):
-            kl_loss = torch.tensor(0.0, device=frequencies.device, requires_grad=True)
+        # 4. R-Drop Consistency (if frequencies2 provided)
+        rdrop_loss = torch.tensor(0.0, device=frequencies.device)
+        if frequencies2 is not None:
+            band_means2 = []
+            for i, (band_name, (start, end)) in enumerate(self.band_ranges.items()):
+                band_means2.append(torch.mean(frequencies2[:, start:end], dim=1))
+            aggregated2 = torch.stack(band_means2, dim=1)
+            rdrop_loss = self.r_drop_loss(aggregated, aggregated2)
         
-        # 3. Manifold constraint
+        # 5. Other components (Manifold, Difficulty, Contradiction)
         manifold_loss = self.manifold_energy_constraint(frequencies)
-        
-        # 4. Difficulty prediction
         difficulty_loss = self.mse(predicted_difficulty, true_difficulty)
+        contradiction_loss = self.contradiction_penalty(torch.softmax(aggregated, dim=1))
         
-        # 5. Contradiction penalty (Replaced unstable correlation)
-        contradiction_loss = self.contradiction_penalty(aggregated)
-        
-        # 6. Frequency band regularization
-        regularization_loss = self.frequency_band_regularization(frequencies)
-        
-        # 7. Total loss with weights
+        # 6. Total Loss
         total_loss = (
             self.config.kl_weight * kl_loss +
+            1.5 * ordinal_loss +        # HOR Ordinal Weight
+            5.0 * rdrop_loss +          # R-Drop Weight
             self.config.manifold_weight * manifold_loss +
             self.config.difficulty_weight * difficulty_loss +
-            0.5 * contradiction_loss +  # Adjusted weight for stability
-            self.config.regularization_weight * regularization_loss
+            0.5 * contradiction_loss
         )
         
-        # Compose loss dictionary
-        loss_dict = {
+        return total_loss, {
             'total': total_loss.item(),
             'kl': kl_loss.item(),
+            'ordinal': ordinal_loss.item(),
+            'rdrop': rdrop_loss.item(),
             'manifold': manifold_loss.item(),
             'difficulty': difficulty_loss.item(),
-            'contradiction': contradiction_loss.item(),
-            'regularization': regularization_loss.item()
+            'contradiction': contradiction_loss.item()
         }
-        
-        return total_loss, loss_dict
     
     def compute_metrics(
         self,
@@ -1330,7 +1349,7 @@ class EducationalFrequencyTrainer:
         # Load pre-trained encoder
         logger.info("Loading pre-trained encoder...")
         self.encoder = ResonanceEncoder(device='cpu')  # Keep on CPU for embedding
-        self.encoder.eval()
+        
         
         # Create dataset
         logger.info(f"Loading dataset from {self.config.data_path}...")
@@ -1428,13 +1447,15 @@ class EducationalFrequencyTrainer:
         logger.info("Setting up model...")
         
         # Create model
-        self.model = EducationalFrequencyAnalyzer(
+        model_cfg = FrequencyAnalyzerConfig(
             input_dim=self.config.input_dim,
             num_frequency_bands=self.config.num_frequency_bands,
             hidden_dim=self.config.hidden_dim,
             num_layers=self.config.num_layers,
-            dropout=self.config.dropout
-        ).to(self.device)
+            dropout=self.config.dropout,
+            device=self.device
+        )
+        self.model = EducationalFrequencyAnalyzerV2(model_cfg).to(self.device)
         
         # Log model architecture
         logger.info(f"Model architecture: {self.model}")
@@ -1480,131 +1501,78 @@ class EducationalFrequencyTrainer:
         return start_epoch
     
     def train_epoch(self, epoch: int) -> Dict[str, float]:
-        """Train for one epoch."""
+        """Train for one epoch with R-Drop support."""
         self.model.train()
         metrics = TrainingMetrics()
         
-        # Progress bar
         pbar = tqdm(
-            self.train_loader,
+            self.train_loader, 
             desc=f"Epoch {epoch+1}/{self.config.num_epochs} [Train]",
             leave=False
         )
         
         for batch_idx, (embeddings, labels, difficulties, _) in enumerate(pbar):
-            # Move data to device
             embeddings = embeddings.to(self.device, non_blocking=True)
             labels = labels.to(self.device, non_blocking=True)
             difficulties = difficulties.to(self.device, non_blocking=True)
             
-            # Forward pass with mixed precision
             with autocast(enabled=self.config.use_amp):
-                frequencies = self.model(embeddings)
+                # Pass 1
+                out1 = self.model(embeddings)
+                freqs1 = out1['band_distribution']
+                diff1 = out1['difficulty']
                 
-                # Calculate predicted difficulty
-                difficulty_weights = torch.tensor(
-                    [0.2, 0.4, 0.7, 0.6, 0.9], 
-                    device=self.device
-                )
+                # Pass 2 (Different dropout mask)
+                out2 = self.model(embeddings)
+                freqs2 = out2['band_distribution']
                 
-                # Aggregate frequencies to 5 bands for difficulty calculation
-                band_ranges = [
-                    (0, int(0.1875 * self.config.num_frequency_bands)),
-                    (int(0.1875 * self.config.num_frequency_bands), int(0.4375 * self.config.num_frequency_bands)),
-                    (int(0.4375 * self.config.num_frequency_bands), int(0.6875 * self.config.num_frequency_bands)),
-                    (int(0.6875 * self.config.num_frequency_bands), int(0.875 * self.config.num_frequency_bands)),
-                    (int(0.875 * self.config.num_frequency_bands), self.config.num_frequency_bands)
-                ]
-                
-                aggregated = torch.zeros(embeddings.size(0), 5, device=self.device)
-                for i, (start, end) in enumerate(band_ranges):
-                    aggregated[:, i] = torch.sum(frequencies[:, start:end], dim=1)
-                
-                predicted_difficulty = torch.sum(aggregated * difficulty_weights, dim=1)
-                
-                # Compute loss
+                # HOR Loss with R-Drop
                 loss, loss_dict = self.criterion(
-                    frequencies, 
-                    labels, 
-                    predicted_difficulty, 
-                    difficulties
+                    freqs1, labels, diff1, difficulties,
+                    frequencies2=freqs2
                 )
                 
-                # Check for NaNs with detailed diagnostics
                 if torch.isnan(loss):
-                    logger.error(f"NaN loss detected at Epoch {epoch+1}, Step {batch_idx}!")
-                    
-                    # Log breakdown of components
-                    nan_components = []
-                    for k, v in loss_dict.items():
-                        if isinstance(v, float) and np.isnan(v):
-                            nan_components.append(k)
-                    
-                    logger.error(f"  FAILED COMPONENTS: {', '.join(nan_components)}")
-                    
-                    # Log input tensor statistics
-                    logger.debug(f"  Input Embeddings: mean={embeddings.mean().item():.4e}, std={embeddings.std().item():.4e}, min={embeddings.min().item():.4e}, max={embeddings.max().item():.4e}")
-                    logger.debug(f"  Model Frequencies: mean={frequencies.mean().item():.4e}, std={frequencies.std().item():.4e}, min={frequencies.min().item():.4e}, max={frequencies.max().item():.4e}")
-                    logger.debug(f"  Target Labels: mean={labels.mean().item():.4e}, sum={labels.sum().item():.4f}")
-                    
-                    # Recovery strategy
-                    if self.config.gradient_accumulation > 1:
-                        logger.warning("  Attempting to skip batch (zeroing gradient contribution)...")
-                        loss = torch.tensor(0.0, device=self.device, requires_grad=True)
-                    else:
-                        raise ValueError(f"CRITICAL: NaN loss in {', '.join(nan_components)}. Training aborted.")
+                    logger.error(f"NaN loss at batch {batch_idx}")
+                    continue
 
-                # Scale loss for gradient accumulation
                 loss = loss / self.config.gradient_accumulation
             
-            # Backward pass
             if self.config.use_amp:
                 self.scaler.scale(loss).backward()
             else:
                 loss.backward()
             
-            # Compute accuracy for training metrics
             with torch.no_grad():
                 batch_metrics = self.criterion.compute_metrics(
-                    frequencies, labels, predicted_difficulty, difficulties
+                    freqs1, labels, diff1, difficulties
                 )
             
-            # Update metrics
             batch_metrics.update(loss_dict)
             batch_metrics['learning_rate'] = self.optimizer.param_groups[0]['lr']
             metrics.update(batch_metrics)
             
-            # Update progress bar with component breakdown for debugging
             pbar.set_postfix({
                 'L': f"{loss_dict['total']:.2f}",
-                'KL': f"{loss_dict.get('kl', 0):.2f}",
-                'Dif': f"{loss_dict.get('difficulty', 0):.2f}",
-                'acc': f"{batch_metrics.get('accuracy', 0):.3f}"
+                'RD': f"{loss_dict.get('rdrop', 0):.2f}",
+                'Ord': f"{loss_dict.get('ordinal', 0):.2f}"
             })
             
-            # Gradient accumulation step
             if self.gradient_accumulator.should_step():
-                # Gradient clipping
                 if self.config.gradient_clip > 0:
                     if self.config.use_amp:
                         self.scaler.unscale_(self.optimizer)
-                    torch.nn.utils.clip_grad_norm_(
-                        self.model.parameters(), 
-                        self.config.gradient_clip
-                    )
+                    torch.nn.utils.clip_grad_norm_(self.model.parameters(), self.config.gradient_clip)
                 
-                # Optimizer step
                 if self.config.use_amp:
                     self.scaler.step(self.optimizer)
                     self.scaler.update()
                 else:
                     self.optimizer.step()
                 
-                # Scheduler step (if step-based)
                 if isinstance(self.scheduler, optim.lr_scheduler.OneCycleLR):
                     self.scheduler.step()
                 
-                # Zero gradients
                 self.optimizer.zero_grad()
         
         # Compute epoch metrics
@@ -1644,28 +1612,10 @@ class EducationalFrequencyTrainer:
             difficulties = difficulties.to(self.device, non_blocking=True)
             
             # Forward pass
-            frequencies = self.model(embeddings)
-            
-            # Calculate predicted difficulty
-            difficulty_weights = torch.tensor(
-                [0.2, 0.4, 0.7, 0.6, 0.9], 
-                device=self.device
-            )
-            
-            # Aggregate frequencies to 5 bands for difficulty calculation
-            band_ranges = [
-                (0, int(0.1875 * self.config.num_frequency_bands)),
-                (int(0.1875 * self.config.num_frequency_bands), int(0.4375 * self.config.num_frequency_bands)),
-                (int(0.4375 * self.config.num_frequency_bands), int(0.6875 * self.config.num_frequency_bands)),
-                (int(0.6875 * self.config.num_frequency_bands), int(0.875 * self.config.num_frequency_bands)),
-                (int(0.875 * self.config.num_frequency_bands), self.config.num_frequency_bands)
-            ]
-            
-            aggregated = torch.zeros(embeddings.size(0), 5, device=self.device)
-            for i, (start, end) in enumerate(band_ranges):
-                aggregated[:, i] = torch.mean(frequencies[:, start:end], dim=1)
-            
-            predicted_difficulty = torch.sum(aggregated * difficulty_weights, dim=1)
+            outputs = self.model(embeddings)
+            frequencies = outputs['band_distribution']
+            predicted_difficulty = outputs['difficulty']
+            aggregated = outputs['concept_distribution']
             
             # Compute loss and metrics
             loss, loss_dict = self.criterion(
@@ -1674,6 +1624,7 @@ class EducationalFrequencyTrainer:
                 predicted_difficulty, 
                 difficulties
             )
+            
             
             # Compute additional metrics
             batch_metrics = self.criterion.compute_metrics(
@@ -2082,7 +2033,7 @@ class ModelEvaluator:
         self.config = TrainingConfig(**config_dict)
         
         # Load model
-        self.model = EducationalFrequencyAnalyzer(
+        self.model = EducationalFrequencyAnalyzerV2(
             input_dim=self.config.input_dim,
             num_frequency_bands=self.config.num_frequency_bands,
             hidden_dim=self.config.hidden_dim,

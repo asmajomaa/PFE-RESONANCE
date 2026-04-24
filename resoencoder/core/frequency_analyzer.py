@@ -110,7 +110,7 @@ class EducationalFrequencyAnalyzerV2(nn.Module):
         """Kaiming initialization for stable gradient flow."""
         for m in self.modules():
             if isinstance(m, nn.Linear):
-                nn.init.kaiming_normal_(m.weight, nonlinearity='gelu')
+                nn.init.kaiming_normal_(m.weight, nonlinearity='relu')
                 if m.bias is not None:
                     nn.init.zeros_(m.bias)
                     
@@ -134,22 +134,55 @@ class EducationalFrequencyAnalyzerV2(nn.Module):
         T = torch.clamp(self.band_temperature, min=0.1)
         band_dist = F.softmax(raw_bands / T, dim=-1)    # (batch, num_bands)
         
-        # 3. Soft concept routing
+        # 3. Soft concept routing (Categorical distribution)
         routing_matrix = F.softmax(self.routing_logits, dim=-1)  # (num_concepts, num_bands)
         concept_logits = band_dist @ routing_matrix.t()          # (batch, num_concepts)
-        concept_dist = F.softmax(concept_logits, dim=-1)         # (batch, num_concepts)
         
-        # 4. Difficulty estimation
+        # 4. Hierarchical Ordinal Mastery (HOR)
+        # Multiplicative Mastery Chain: P(Level >= i) = P(Level >= i-1) * sigmoid(logit_i)
+        # This guarantees P(Level >= i) <= P(Level >= i-1)
+        # and eliminates pedagogical "skipping".
+        
+        # Logits for each gating step
+        gating_probs = torch.sigmoid(concept_logits) # (batch, num_concepts)
+        
+        # Compute levels 1..N recursively without inplace operations
+        mastery_levels = []
+        # Level 0 (Fundamental) is the base gating
+        curr_mastery = gating_probs[:, 0]
+        mastery_levels.append(curr_mastery)
+        
+        for i in range(1, self.num_concepts):
+            curr_mastery = curr_mastery * gating_probs[:, i]
+            mastery_levels.append(curr_mastery)
+            
+        cumulative_mastery = torch.stack(mastery_levels, dim=1)
+        
+        # 5. Derive Categorical Distribution (Probability of being EXACTLY at level i)
+        # P(Level == i) = P(Level >= i) - P(Level >= i+1)
+        # Using torch.stack to avoid inplace operations that break autograd
+        p_exact = []
+        for i in range(self.num_concepts - 1):
+            p_exact.append(cumulative_mastery[:, i] - cumulative_mastery[:, i+1])
+        p_exact.append(cumulative_mastery[:, -1])
+        
+        concept_dist_raw = torch.stack(p_exact, dim=1)
+        
+        # Ensure normalization and numerical stability
+        concept_dist = F.normalize(concept_dist_raw + 1e-10, p=1, dim=-1)
+        
+        # 6. Difficulty estimation (weighted by cumulative mastery depth)
         difficulty_raw = self.difficulty_head(concept_dist).squeeze(-1)  # (batch,)
         difficulty = 1.0 + 9.0 * difficulty_raw  # Scale to [1.0, 10.0]
         
-        # 5. Primary concept (argmax)
+        # 7. Primary concept (argmax)
         primary_idx = concept_dist.argmax(dim=-1)
         primary_concept = [self.concept_names[i] for i in primary_idx.cpu().tolist()]
         
         return {
             "band_distribution": band_dist,
             "concept_distribution": concept_dist,
+            "cumulative_mastery": cumulative_mastery,
             "difficulty": difficulty,
             "primary_concept": primary_concept if len(primary_concept) > 1 else primary_concept[0]
         }
