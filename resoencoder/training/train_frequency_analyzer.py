@@ -301,7 +301,7 @@ class ExperimentMetadata(BaseModel):
     def save(self, path: Path):
         """Save metadata to JSON file."""
         with open(path, 'w', encoding='utf-8') as f:
-            json.dump(self.model_dump(), f, indent=2, ensure_ascii=False)
+            json.dump(self.model_dump(mode='json'), f, indent=2, ensure_ascii=False)
     
     @classmethod
     def load(cls, path: Path) -> 'ExperimentMetadata':
