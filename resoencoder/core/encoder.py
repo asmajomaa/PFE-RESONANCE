@@ -163,7 +163,7 @@ class EmbeddingCache:
         with self._lock:
             try:
                 with tempfile.NamedTemporaryFile(dir=self.cache_dir, delete=False, suffix=".tmp") as tmp:
-                    np.save(tmp.name, embedding)
+                    np.save(tmp, embedding)
                     tmp_path = Path(tmp.name)
                 tmp_path.replace(cache_file)
                 return True
