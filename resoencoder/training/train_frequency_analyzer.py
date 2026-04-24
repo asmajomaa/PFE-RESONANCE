@@ -1748,6 +1748,9 @@ class EducationalFrequencyTrainer:
                     is_best=is_best
                 )
             
+            # Periodic metadata save for real-time tracking
+            self.experiment_metadata.save(experiment_dir / "metadata.json")
+            
             # Log epoch summary
             epoch_time = time.time() - epoch_start_time
             logger.info(
