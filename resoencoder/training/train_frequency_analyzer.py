@@ -1348,7 +1348,7 @@ class EducationalFrequencyTrainer:
         
         # Load pre-trained encoder
         logger.info("Loading pre-trained encoder...")
-        self.encoder = ResonanceEncoder(device='cpu')  # Keep on CPU for embedding
+        self.encoder = ResonanceEncoder(device=str(self.device))  # Respect user's powerful GPU request
         
         
         # Create dataset
@@ -1678,7 +1678,7 @@ class EducationalFrequencyTrainer:
             v_labels = np.concatenate(val_labels_list, axis=0)
             # Use only a subset to avoid memory explosion if validation is huge
             for i in range(len(v_logits)):
-                self.calibration_pipeline.collect_validation_data(v_logits[i], int(v_labels[i]))
+                self.calibration_pipeline.collect(v_logits[i], int(v_labels[i]))
         
         return epoch_metrics
     
