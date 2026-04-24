@@ -22,20 +22,73 @@ deduplication:
   minhash_threshold: 0.8
 
 sources:
-  - key: "mmfinereason"
+  - key: "fineweb_edu"
+    name: "FineWeb-Edu"
+    source: "huggingface"
+    source_id: "HuggingFaceFW/fineweb-edu"
+    target_records: 15000
+    field_mapping:
+      text: "text"
+    split: "train"
+  - key: "orca_math"
+    name: "Orca-Math"
+    source: "huggingface"
+    source_id: "microsoft/orca-math-word-problems-200k"
+    target_records: 10000
+    field_mapping:
+      text: "question"
+      response: "answer"
+    split: "train"
+  - key: "science_qa"
+    name: "ScienceQA"
+    source: "huggingface"
+    source_id: "derek-thomas/ScienceQA"
+    target_records: 5000
+    field_mapping:
+      text: "question"
+      response: "explanation"
+    split: "train"
+  - key: "tabmwp"
+    name: "TabMWP"
+    source: "huggingface"
+    source_id: "TableSenseAI/TabMWP"
+    target_records: 5000
+    field_mapping:
+      text: "question"
+      response: "rationale"
+    split: "train"
+  - key: "depth_qa"
+    name: "DepthQA"
+    source: "huggingface"
+    source_id: "kaist-ai/DepthQA"
+    config: "node_to_q"
+    target_records: 4000
+    field_mapping:
+      text: "text"
+    split: "test"
+  - key: "clear_readability"
+    name: "CommonLit CLEAR"
+    source: "huggingface"
+    source_id: "casey-martin/CommonLit-Ease-of-Readability"
+    target_records: 3000
+    field_mapping:
+      text: "excerpt"
+      difficulty: "target"
+    split: "train"
+  - key: "mmfinereason_sampled"
     name: "MMFineReason"
     source: "huggingface"
     source_id: "OpenDataArena/MMFineReason-1.8M-Qwen3-VL-235B-Thinking"
     split: "rl"
-    target_records: 40000
+    target_records: 5000
   - key: "doclaynet"
     name: "DocLayNet"
     source: "huggingface"
     source_id: "ds4sd/DocLayNet"
-    target_records: 900
+    target_records: 2000
     render_pdf: true
   - key: "tablet"
     name: "Tablet"
     source: "github"
-    source_id: "shmsw25/tablet"
-    target_records: 1500
+    index_url: "https://raw.githubusercontent.com/shmsw25/tablet/main/data/tablet_all.jsonl"
+    target_records: 1000

@@ -1,0 +1,1100 @@
+
+================================================================================
+DATASET: resonance_training_v2.jsonl
+DOCUMENTS: 199
+================================================================================
+
+                        TEXT QUALITY                        
+------------------------------------------------------------
+  FATAL - Missing/null text:     0
+  FATAL - Empty text:            0
+  WARN  - Too short (<100 chars): 0
+  WARN  - Below ideal (<200):    0
+  WARN  - Too long (>50000):     0
+  WARN  - Truncated ('...'):      2
+  INFO  - Contains LaTeX:         0
+  INFO  - Contains code:          30
+  WARN  - Contains HTML tags:     3
+  WARN  - Contains raw URLs:      15
+  WARN  - High non-ASCII ratio:   0
+  FATAL - Encoding artifacts:     1
+  FATAL - Exact duplicates:       0
+  WARN  - Near-duplicates:        0
+
+  Text Length Distribution:
+    Min: 522  P5: 687  P25: 1623  Median: 2891
+    P75: 4760  P95: 16373  Max: 46822  Stdev: 6554.5307
+  Word Count Distribution:
+    Min: 88  Median: 462  Mean: 756.8543  Max: 7061
+
+  >> USABLE TEXTS: 199/199 (100.0%)
+
+                       LABEL QUALITY                        
+------------------------------------------------------------
+  FATAL - Missing labels:         0
+  FATAL - Malformed labels:       0
+  FATAL - Invalid values:         0
+  FATAL - Negative values:        0
+  FATAL - All-zero labels:        0
+  WARN  - Sum violations:         0 (tolerance: +/-0.05)
+  WARN  - Uniform labels (~0.2):  199
+  WARN  - Extreme labels (>=0.95):0
+  WARN  - Cookie-cutter labels:   199 docs share top-10 signatures
+
+  Primary Band Distribution:
+    fundamental  :   199 (100.0%) ################################################## [IMBALANCED]
+    procedural   :     0 (  0.0%)                           [IMBALANCED]
+    analytical   :     0 (  0.0%)                           [IMBALANCED]
+    applicative  :     0 (  0.0%)                           [IMBALANCED]
+    creative     :     0 (  0.0%)                           [IMBALANCED]
+
+  Top 5 Most Repeated Label Signatures:
+    1. [fundamental=0.2, procedural=0.2, analytical=0.2, applicative=0.2, creative=0.2] x199
+
+  Per-Band Value Statistics:
+    fundamental  : mean=0.200  stdev=0.000  median=0.200  [min=0.2, max=0.2]
+    procedural   : mean=0.200  stdev=0.000  median=0.200  [min=0.2, max=0.2]
+    analytical   : mean=0.200  stdev=0.000  median=0.200  [min=0.2, max=0.2]
+    applicative  : mean=0.200  stdev=0.000  median=0.200  [min=0.2, max=0.2]
+    creative     : mean=0.200  stdev=0.000  median=0.200  [min=0.2, max=0.2]
+
+  Label Entropy (info content):  mean=2.322  stdev=0.000
+    >> CRITICAL: Very low entropy variance = labels are nearly identical across documents!
+
+                     DIFFICULTY QUALITY                     
+------------------------------------------------------------
+  FATAL - Missing difficulty:     199
+  FATAL - Invalid difficulty:     0
+  WARN  - Out of range [1,10]:    0
+
+                      METADATA QUALITY                      
+------------------------------------------------------------
+  WARN  - Missing IDs:            0
+  WARN  - Duplicate IDs:          0
+  WARN  - Missing source:         0
+
+  Source Distribution:
+    fineweb_edu                   :   199 (100.0%)
+
+                      OVERALL VERDICT                       
+================================================================================
+  Total documents:    199
+  Fatal issues:       200
+  Warnings:           403
+  Healthy documents:  -1 (-0.5%)
+  GRADE: F
+================================================================================
+
+================================================================================
+DATASET: partial_dataset_arxiv.json
+DOCUMENTS: 1992
+================================================================================
+
+                        TEXT QUALITY                        
+------------------------------------------------------------
+  FATAL - Missing/null text:     0
+  FATAL - Empty text:            0
+  WARN  - Too short (<100 chars): 0
+  WARN  - Below ideal (<200):    2
+  WARN  - Too long (>50000):     0
+  WARN  - Truncated ('...'):      0
+  INFO  - Contains LaTeX:         0
+  INFO  - Contains code:          259
+  WARN  - Contains HTML tags:     0
+  WARN  - Contains raw URLs:      0
+  WARN  - High non-ASCII ratio:   0
+  FATAL - Encoding artifacts:     0
+  FATAL - Exact duplicates:       233
+  WARN  - Near-duplicates:        233
+
+  Text Length Distribution:
+    Min: 144  P5: 622  P25: 1056  Median: 1316.5
+    P75: 1540  P95: 1915  Max: 2389  Stdev: 372.1389
+  Word Count Distribution:
+    Min: 21  Median: 175.0  Mean: 173.8544  Max: 347
+
+  >> USABLE TEXTS: 1992/1992 (100.0%)
+
+                       LABEL QUALITY                        
+------------------------------------------------------------
+  FATAL - Missing labels:         0
+  FATAL - Malformed labels:       0
+  FATAL - Invalid values:         0
+  FATAL - Negative values:        0
+  FATAL - All-zero labels:        0
+  WARN  - Sum violations:         0 (tolerance: +/-0.05)
+  WARN  - Uniform labels (~0.2):  0
+  WARN  - Extreme labels (>=0.95):0
+  WARN  - Cookie-cutter labels:   1969 docs share top-10 signatures
+
+  Primary Band Distribution:
+    fundamental  :     0 (  0.0%)                           [IMBALANCED]
+    procedural   :     0 (  0.0%)                           [IMBALANCED]
+    analytical   :  1992 (100.0%) ################################################## [IMBALANCED]
+    applicative  :     0 (  0.0%)                           [IMBALANCED]
+    creative     :     0 (  0.0%)                           [IMBALANCED]
+
+  Top 5 Most Repeated Label Signatures:
+    1. [fundamental=0.05, procedural=0.05, analytical=0.6, applicative=0.0, creative=0.3] x550
+    2. [fundamental=0.05, procedural=0.14, analytical=0.55, applicative=0.0, creative=0.27] x231
+    3. [fundamental=0.05, procedural=0.05, analytical=0.55, applicative=0.0, creative=0.36] x222
+    4. [fundamental=0.05, procedural=0.05, analytical=0.64, applicative=0.0, creative=0.27] x193
+    5. [fundamental=0.04, procedural=0.13, analytical=0.5, applicative=0.0, creative=0.33] x164
+
+  Per-Band Value Statistics:
+    fundamental  : mean=0.048  stdev=0.015  median=0.045  [min=0.0357, max=0.1364]
+    procedural   : mean=0.074  stdev=0.038  median=0.050  [min=0.0357, max=0.1364]
+    analytical   : mean=0.563  stdev=0.044  median=0.545  [min=0.4286, max=0.6364]
+    applicative  : mean=0.015  stdev=0.032  median=0.000  [min=0.0, max=0.0909]
+    creative     : mean=0.299  stdev=0.034  median=0.300  [min=0.2308, max=0.3636]
+
+  Label Entropy (info content):  mean=1.510  stdev=0.150
+
+                     DIFFICULTY QUALITY                     
+------------------------------------------------------------
+  FATAL - Missing difficulty:     0
+  FATAL - Invalid difficulty:     0
+  WARN  - Out of range [1,10]:    0
+
+  Difficulty Distribution:
+    Min: 3.8617  Median: 6.1094  Mean: 6.0748  Max: 7.8314  Stdev: 0.5939
+
+  Difficulty Histogram:
+     1:     0 (  0.0%) 
+     2:     0 (  0.0%) 
+     3:     0 (  0.0%) 
+     4:    26 (  1.3%) #
+     5:   280 ( 14.1%) ##############
+     6:  1192 ( 59.8%) ###########################################################
+     7:   490 ( 24.6%) ########################
+     8:     4 (  0.2%) 
+     9:     0 (  0.0%) 
+    10:     0 (  0.0%) 
+    >> CRITICAL: Difficulty stdev=0.59 — values are tightly clustered!
+
+                      METADATA QUALITY                      
+------------------------------------------------------------
+  WARN  - Missing IDs:            0
+  WARN  - Duplicate IDs:          233
+  WARN  - Missing source:         0
+
+  Source Distribution:
+    arxiv                         :  1992 (100.0%)
+
+                      OVERALL VERDICT                       
+================================================================================
+  Total documents:    1992
+  Fatal issues:       233
+  Warnings:           2204
+  Healthy documents:  1759 (88.3%)
+  GRADE: B
+================================================================================
+
+================================================================================
+DATASET: partial_dataset_gutenberg.json
+DOCUMENTS: 2000
+================================================================================
+
+                        TEXT QUALITY                        
+------------------------------------------------------------
+  FATAL - Missing/null text:     0
+  FATAL - Empty text:            0
+  WARN  - Too short (<100 chars): 0
+  WARN  - Below ideal (<200):    1
+  WARN  - Too long (>50000):     0
+  WARN  - Truncated ('...'):      3
+  INFO  - Contains LaTeX:         0
+  INFO  - Contains code:          215
+  WARN  - Contains HTML tags:     0
+  WARN  - Contains raw URLs:      0
+  WARN  - High non-ASCII ratio:   20
+  FATAL - Encoding artifacts:     0
+  FATAL - Exact duplicates:       225
+  WARN  - Near-duplicates:        228
+
+  Text Length Distribution:
+    Min: 105  P5: 5217  P25: 5498  Median: 5682.5
+    P75: 5887  P95: 6217  Max: 8418  Stdev: 506.5704
+  Word Count Distribution:
+    Min: 7  Median: 1000.0  Mean: 995.3125  Max: 1008
+
+  >> USABLE TEXTS: 2000/2000 (100.0%)
+
+                       LABEL QUALITY                        
+------------------------------------------------------------
+  FATAL - Missing labels:         0
+  FATAL - Malformed labels:       0
+  FATAL - Invalid values:         0
+  FATAL - Negative values:        0
+  FATAL - All-zero labels:        0
+  WARN  - Sum violations:         0 (tolerance: +/-0.05)
+  WARN  - Uniform labels (~0.2):  33
+  WARN  - Extreme labels (>=0.95):0
+  WARN  - Cookie-cutter labels:   1830 docs share top-10 signatures
+
+  Primary Band Distribution:
+    fundamental  :  1149 ( 57.5%) ############################ [IMBALANCED]
+    procedural   :   175 (  8.8%) ####                      [IMBALANCED]
+    analytical   :   676 ( 33.8%) ################          [SKEWED]
+    applicative  :     0 (  0.0%)                           [IMBALANCED]
+    creative     :     0 (  0.0%)                           [IMBALANCED]
+
+  Top 5 Most Repeated Label Signatures:
+    1. [fundamental=0.3, procedural=0.2, analytical=0.3, applicative=0.1, creative=0.1] x456
+    2. [fundamental=0.27, procedural=0.18, analytical=0.36, applicative=0.09, creative=0.09] x267
+    3. [fundamental=0.25, procedural=0.17, analytical=0.33, applicative=0.17, creative=0.08] x126
+    4. [fundamental=0.33, procedural=0.17, analytical=0.33, applicative=0.08, creative=0.08] x118
+    5. [fundamental=0.27, procedural=0.27, analytical=0.27, applicative=0.09, creative=0.09] x97
+
+  Per-Band Value Statistics:
+    fundamental  : mean=0.284  stdev=0.033  median=0.273  [min=0.2143, max=0.3636]
+    procedural   : mean=0.197  stdev=0.032  median=0.182  [min=0.1429, max=0.2727]
+    analytical   : mean=0.305  stdev=0.035  median=0.300  [min=0.2143, max=0.3636]
+    applicative  : mean=0.111  stdev=0.033  median=0.100  [min=0.0714, max=0.1818]
+    creative     : mean=0.102  stdev=0.029  median=0.091  [min=0.0714, max=0.1818]
+
+  Label Entropy (info content):  mean=2.168  stdev=0.047
+    >> CRITICAL: Very low entropy variance = labels are nearly identical across documents!
+
+                     DIFFICULTY QUALITY                     
+------------------------------------------------------------
+  FATAL - Missing difficulty:     0
+  FATAL - Invalid difficulty:     0
+  WARN  - Out of range [1,10]:    0
+
+  Difficulty Distribution:
+    Min: 2.4667  Median: 3.9505  Mean: 3.9382  Max: 5.8616  Stdev: 0.787
+
+  Difficulty Histogram:
+     1:     0 (  0.0%) 
+     2:     9 (  0.4%) 
+     3:   626 ( 31.3%) ###############################
+     4:   837 ( 41.9%) #########################################
+     5:   506 ( 25.3%) #########################
+     6:    22 (  1.1%) #
+     7:     0 (  0.0%) 
+     8:     0 (  0.0%) 
+     9:     0 (  0.0%) 
+    10:     0 (  0.0%) 
+    >> CRITICAL: Difficulty stdev=0.79 — values are tightly clustered!
+
+                      METADATA QUALITY                      
+------------------------------------------------------------
+  WARN  - Missing IDs:            0
+  WARN  - Duplicate IDs:          225
+  WARN  - Missing source:         0
+
+  Source Distribution:
+    gutenberg                     :  2000 (100.0%)
+
+                      OVERALL VERDICT                       
+================================================================================
+  Total documents:    2000
+  Fatal issues:       225
+  Warnings:           2095
+  Healthy documents:  1775 (88.8%)
+  GRADE: B
+================================================================================
+
+================================================================================
+DATASET: partial_dataset_simple_wikipedia.json
+DOCUMENTS: 500
+================================================================================
+
+                        TEXT QUALITY                        
+------------------------------------------------------------
+  FATAL - Missing/null text:     0
+  FATAL - Empty text:            0
+  WARN  - Too short (<100 chars): 0
+  WARN  - Below ideal (<200):    62
+  WARN  - Too long (>50000):     0
+  WARN  - Truncated ('...'):      0
+  INFO  - Contains LaTeX:         1
+  INFO  - Contains code:          19
+  WARN  - Contains HTML tags:     0
+  WARN  - Contains raw URLs:      0
+  WARN  - High non-ASCII ratio:   0
+  FATAL - Encoding artifacts:     0
+  FATAL - Exact duplicates:       0
+  WARN  - Near-duplicates:        0
+
+  Text Length Distribution:
+    Min: 101  P5: 137  P25: 305  Median: 530.5
+    P75: 928  P95: 2070  Max: 4382  Stdev: 610.9951
+  Word Count Distribution:
+    Min: 15  Median: 87.5  Mean: 117.516  Max: 701
+
+  >> USABLE TEXTS: 500/500 (100.0%)
+
+                       LABEL QUALITY                        
+------------------------------------------------------------
+  FATAL - Missing labels:         0
+  FATAL - Malformed labels:       0
+  FATAL - Invalid values:         0
+  FATAL - Negative values:        0
+  FATAL - All-zero labels:        0
+  WARN  - Sum violations:         0 (tolerance: +/-0.05)
+  WARN  - Uniform labels (~0.2):  0
+  WARN  - Extreme labels (>=0.95):0
+  WARN  - Cookie-cutter labels:   473 docs share top-10 signatures
+
+  Primary Band Distribution:
+    fundamental  :   500 (100.0%) ################################################## [IMBALANCED]
+    procedural   :     0 (  0.0%)                           [IMBALANCED]
+    analytical   :     0 (  0.0%)                           [IMBALANCED]
+    applicative  :     0 (  0.0%)                           [IMBALANCED]
+    creative     :     0 (  0.0%)                           [IMBALANCED]
+
+  Top 5 Most Repeated Label Signatures:
+    1. [fundamental=0.7, procedural=0.2, analytical=0.05, applicative=0.05, creative=0.0] x309
+    2. [fundamental=0.64, procedural=0.18, analytical=0.05, applicative=0.14, creative=0.0] x96
+    3. [fundamental=0.73, procedural=0.18, analytical=0.05, applicative=0.05, creative=0.0] x19
+    4. [fundamental=0.64, procedural=0.27, analytical=0.05, applicative=0.05, creative=0.0] x16
+    5. [fundamental=0.64, procedural=0.18, analytical=0.05, applicative=0.05, creative=0.09] x10
+
+  Per-Band Value Statistics:
+    fundamental  : mean=0.677  stdev=0.038  median=0.700  [min=0.5385, max=0.7273]
+    procedural   : mean=0.197  stdev=0.019  median=0.200  [min=0.1429, max=0.2727]
+    analytical   : mean=0.052  stdev=0.017  median=0.050  [min=0.0385, max=0.1364]
+    applicative  : mean=0.070  stdev=0.037  median=0.050  [min=0.0385, max=0.1364]
+    creative     : mean=0.004  stdev=0.018  median=0.000  [min=0.0, max=0.0909]
+
+  Label Entropy (info content):  mean=1.331  stdev=0.128
+
+                     DIFFICULTY QUALITY                     
+------------------------------------------------------------
+  FATAL - Missing difficulty:     0
+  FATAL - Invalid difficulty:     0
+  WARN  - Out of range [1,10]:    0
+
+  Difficulty Distribution:
+    Min: 2.37  Median: 3.0251  Mean: 3.0719  Max: 4.893  Stdev: 0.353
+
+  Difficulty Histogram:
+     1:     0 (  0.0%) 
+     2:     6 (  1.2%) #
+     3:   436 ( 87.2%) #######################################################################################
+     4:    57 ( 11.4%) ###########
+     5:     1 (  0.2%) 
+     6:     0 (  0.0%) 
+     7:     0 (  0.0%) 
+     8:     0 (  0.0%) 
+     9:     0 (  0.0%) 
+    10:     0 (  0.0%) 
+    >> CRITICAL: Difficulty stdev=0.35 — values are tightly clustered!
+
+                      METADATA QUALITY                      
+------------------------------------------------------------
+  WARN  - Missing IDs:            0
+  WARN  - Duplicate IDs:          0
+  WARN  - Missing source:         0
+
+  Source Distribution:
+    simple_wikipedia              :   500 (100.0%)
+
+                      OVERALL VERDICT                       
+================================================================================
+  Total documents:    500
+  Fatal issues:       0
+  Warnings:           535
+  Healthy documents:  500 (100.0%)
+  GRADE: A
+================================================================================
+
+================================================================================
+DATASET: partial_dataset_stackexchange.json
+DOCUMENTS: 400
+================================================================================
+
+                        TEXT QUALITY                        
+------------------------------------------------------------
+  FATAL - Missing/null text:     0
+  FATAL - Empty text:            0
+  WARN  - Too short (<100 chars): 6
+  WARN  - Below ideal (<200):    33
+  WARN  - Too long (>50000):     0
+  WARN  - Truncated ('...'):      0
+  INFO  - Contains LaTeX:         0
+  INFO  - Contains code:          45
+  WARN  - Contains HTML tags:     0
+  WARN  - Contains raw URLs:      8
+  WARN  - High non-ASCII ratio:   0
+  FATAL - Encoding artifacts:     0
+  FATAL - Exact duplicates:       0
+  WARN  - Near-duplicates:        0
+
+  Text Length Distribution:
+    Min: 54  P5: 152  P25: 357  Median: 637.0
+    P75: 1145  P95: 2289  Max: 13782  Stdev: 1076.6119
+  Word Count Distribution:
+    Min: 11  Median: 106.0  Mean: 150.4425  Max: 2318
+
+  >> USABLE TEXTS: 400/400 (100.0%)
+
+                       LABEL QUALITY                        
+------------------------------------------------------------
+  FATAL - Missing labels:         0
+  FATAL - Malformed labels:       0
+  FATAL - Invalid values:         0
+  FATAL - Negative values:        0
+  FATAL - All-zero labels:        0
+  WARN  - Sum violations:         392 (tolerance: +/-0.05)
+  WARN  - Uniform labels (~0.2):  0
+  WARN  - Extreme labels (>=0.95):0
+  WARN  - Cookie-cutter labels:   336 docs share top-10 signatures
+
+  Primary Band Distribution:
+    fundamental  :     0 (  0.0%)                           [IMBALANCED]
+    procedural   :     0 (  0.0%)                           [IMBALANCED]
+    analytical   :    38 (  9.5%) ####                      [IMBALANCED]
+    applicative  :     0 (  0.0%)                           [IMBALANCED]
+    creative     :   362 ( 90.5%) ############################################# [IMBALANCED]
+
+  Top 5 Most Repeated Label Signatures:
+    1. [fundamental=0.1, procedural=0.3, analytical=0.3, applicative=0.1, creative=0.4] x99
+    2. [fundamental=0.18, procedural=0.27, analytical=0.28, applicative=0.09, creative=0.37] x46
+    3. [fundamental=0.09, procedural=0.27, analytical=0.28, applicative=0.09, creative=0.4] x43
+    4. [fundamental=0.09, procedural=0.36, analytical=0.28, applicative=0.09, creative=0.37] x28
+    5. [fundamental=0.09, procedural=0.27, analytical=0.28, applicative=0.18, creative=0.37] x25
+
+  Per-Band Value Statistics:
+    fundamental  : mean=0.113  stdev=0.036  median=0.100  [min=0.0714, max=0.1818]
+    procedural   : mean=0.290  stdev=0.031  median=0.286  [min=0.2143, max=0.3636]
+    analytical   : mean=0.286  stdev=0.037  median=0.282  [min=0.1538, max=0.3727]
+    applicative  : mean=0.109  stdev=0.032  median=0.091  [min=0.0714, max=0.1818]
+    creative     : mean=0.383  stdev=0.021  median=0.400  [min=0.3308, max=0.4]
+
+  Label Entropy (info content):  mean=2.248  stdev=0.063
+    >> CRITICAL: Very low entropy variance = labels are nearly identical across documents!
+
+                     DIFFICULTY QUALITY                     
+------------------------------------------------------------
+  FATAL - Missing difficulty:     0
+  FATAL - Invalid difficulty:     0
+  WARN  - Out of range [1,10]:    0
+
+  Difficulty Distribution:
+    Min: 3.5867  Median: 5.5376  Mean: 5.5411  Max: 7.9441  Stdev: 0.7621
+
+  Difficulty Histogram:
+     1:     0 (  0.0%) 
+     2:     0 (  0.0%) 
+     3:     0 (  0.0%) 
+     4:    31 (  7.8%) #######
+     5:   160 ( 40.0%) ########################################
+     6:   162 ( 40.5%) ########################################
+     7:    44 ( 11.0%) ###########
+     8:     3 (  0.8%) 
+     9:     0 (  0.0%) 
+    10:     0 (  0.0%) 
+    >> CRITICAL: Difficulty stdev=0.76 — values are tightly clustered!
+
+                      METADATA QUALITY                      
+------------------------------------------------------------
+  WARN  - Missing IDs:            0
+  WARN  - Duplicate IDs:          0
+  WARN  - Missing source:         0
+
+  Source Distribution:
+    stackexchange                 :   400 (100.0%)
+
+                      OVERALL VERDICT                       
+================================================================================
+  Total documents:    400
+  Fatal issues:       0
+  Warnings:           767
+  Healthy documents:  400 (100.0%)
+  GRADE: A
+================================================================================
+
+================================================================================
+DATASET: partial_dataset_synthetic.json
+DOCUMENTS: 1000
+================================================================================
+
+                        TEXT QUALITY                        
+------------------------------------------------------------
+  FATAL - Missing/null text:     0
+  FATAL - Empty text:            0
+  WARN  - Too short (<100 chars): 0
+  WARN  - Below ideal (<200):    0
+  WARN  - Too long (>50000):     0
+  WARN  - Truncated ('...'):      0
+  INFO  - Contains LaTeX:         0
+  INFO  - Contains code:          0
+  WARN  - Contains HTML tags:     0
+  WARN  - Contains raw URLs:      0
+  WARN  - High non-ASCII ratio:   0
+  FATAL - Encoding artifacts:     0
+  FATAL - Exact duplicates:       0
+  WARN  - Near-duplicates:        999
+
+  Text Length Distribution:
+    Min: 365  P5: 378  P25: 379  Median: 379.0
+    P75: 379  P95: 379  Max: 379  Stdev: 0.5545
+  Word Count Distribution:
+    Min: 60  Median: 62.0  Mean: 61.998  Max: 62
+
+  >> USABLE TEXTS: 1000/1000 (100.0%)
+
+                       LABEL QUALITY                        
+------------------------------------------------------------
+  FATAL - Missing labels:         0
+  FATAL - Malformed labels:       0
+  FATAL - Invalid values:         0
+  FATAL - Negative values:        0
+  FATAL - All-zero labels:        0
+  WARN  - Sum violations:         0 (tolerance: +/-0.05)
+  WARN  - Uniform labels (~0.2):  0
+  WARN  - Extreme labels (>=0.95):0
+  WARN  - Cookie-cutter labels:   1000 docs share top-10 signatures
+
+  Primary Band Distribution:
+    fundamental  :  1000 (100.0%) ################################################## [IMBALANCED]
+    procedural   :     0 (  0.0%)                           [IMBALANCED]
+    analytical   :     0 (  0.0%)                           [IMBALANCED]
+    applicative  :     0 (  0.0%)                           [IMBALANCED]
+    creative     :     0 (  0.0%)                           [IMBALANCED]
+
+  Top 5 Most Repeated Label Signatures:
+    1. [fundamental=0.9, procedural=0.05, analytical=0.03, applicative=0.02, creative=0.0] x1000
+
+  Per-Band Value Statistics:
+    fundamental  : mean=0.900  stdev=0.000  median=0.900  [min=0.9, max=0.9]
+    procedural   : mean=0.050  stdev=0.000  median=0.050  [min=0.05, max=0.05]
+    analytical   : mean=0.030  stdev=0.000  median=0.030  [min=0.03, max=0.03]
+    applicative  : mean=0.020  stdev=0.000  median=0.020  [min=0.02, max=0.02]
+    creative     : mean=0.000  stdev=0.000  median=0.000  [min=0.0, max=0.0]
+
+  Label Entropy (info content):  mean=0.618  stdev=0.000
+    >> CRITICAL: Very low entropy variance = labels are nearly identical across documents!
+
+                     DIFFICULTY QUALITY                     
+------------------------------------------------------------
+  FATAL - Missing difficulty:     0
+  FATAL - Invalid difficulty:     0
+  WARN  - Out of range [1,10]:    0
+
+  Difficulty Distribution:
+    Min: 2.5  Median: 2.5  Mean: 2.5  Max: 2.5  Stdev: 0.0
+
+  Difficulty Histogram:
+     1:     0 (  0.0%) 
+     2:  1000 (100.0%) ####################################################################################################
+     3:     0 (  0.0%) 
+     4:     0 (  0.0%) 
+     5:     0 (  0.0%) 
+     6:     0 (  0.0%) 
+     7:     0 (  0.0%) 
+     8:     0 (  0.0%) 
+     9:     0 (  0.0%) 
+    10:     0 (  0.0%) 
+    >> CRITICAL: Difficulty stdev=0.00 — values are tightly clustered!
+    >> FATAL: ALL difficulties are identical (2.5)!
+
+                      METADATA QUALITY                      
+------------------------------------------------------------
+  WARN  - Missing IDs:            0
+  WARN  - Duplicate IDs:          38
+  WARN  - Missing source:         0
+
+  Source Distribution:
+    synthetic                     :  1000 (100.0%)
+
+                      OVERALL VERDICT                       
+================================================================================
+  Total documents:    1000
+  Fatal issues:       0
+  Warnings:           1999
+  Healthy documents:  1000 (100.0%)
+  GRADE: A
+================================================================================
+
+================================================================================
+DATASET: partial_dataset_wikibooks.json
+DOCUMENTS: 1000
+================================================================================
+
+                        TEXT QUALITY                        
+------------------------------------------------------------
+  FATAL - Missing/null text:     0
+  FATAL - Empty text:            0
+  WARN  - Too short (<100 chars): 0
+  WARN  - Below ideal (<200):    26
+  WARN  - Too long (>50000):     0
+  WARN  - Truncated ('...'):      671
+  INFO  - Contains LaTeX:         0
+  INFO  - Contains code:          81
+  WARN  - Contains HTML tags:     0
+  WARN  - Contains raw URLs:      0
+  WARN  - High non-ASCII ratio:   5
+  FATAL - Encoding artifacts:     0
+  FATAL - Exact duplicates:       6
+  WARN  - Near-duplicates:        10
+
+  Text Length Distribution:
+    Min: 100  P5: 279  P25: 751  Median: 1198.0
+    P75: 1205  P95: 1211  Max: 1253  Stdev: 345.9734
+  Word Count Distribution:
+    Min: 15  Median: 179.0  Mean: 154.375  Max: 244
+
+  >> USABLE TEXTS: 1000/1000 (100.0%)
+
+                       LABEL QUALITY                        
+------------------------------------------------------------
+  FATAL - Missing labels:         0
+  FATAL - Malformed labels:       0
+  FATAL - Invalid values:         0
+  FATAL - Negative values:        0
+  FATAL - All-zero labels:        0
+  WARN  - Sum violations:         0 (tolerance: +/-0.05)
+  WARN  - Uniform labels (~0.2):  0
+  WARN  - Extreme labels (>=0.95):0
+  WARN  - Cookie-cutter labels:   972 docs share top-10 signatures
+
+  Primary Band Distribution:
+    fundamental  :   918 ( 91.8%) ############################################# [IMBALANCED]
+    procedural   :    82 (  8.2%) ####                      [IMBALANCED]
+    analytical   :     0 (  0.0%)                           [IMBALANCED]
+    applicative  :     0 (  0.0%)                           [IMBALANCED]
+    creative     :     0 (  0.0%)                           [IMBALANCED]
+
+  Top 5 Most Repeated Label Signatures:
+    1. [fundamental=0.4, procedural=0.4, analytical=0.1, applicative=0.1, creative=0.0] x489
+    2. [fundamental=0.36, procedural=0.36, analytical=0.09, applicative=0.18, creative=0.0] x78
+    3. [fundamental=0.45, procedural=0.36, analytical=0.09, applicative=0.09, creative=0.0] x72
+    4. [fundamental=0.36, procedural=0.36, analytical=0.09, applicative=0.09, creative=0.09] x62
+    5. [fundamental=0.36, procedural=0.36, analytical=0.18, applicative=0.09, creative=0.0] x58
+
+  Per-Band Value Statistics:
+    fundamental  : mean=0.388  stdev=0.031  median=0.400  [min=0.2857, max=0.4545]
+    procedural   : mean=0.383  stdev=0.029  median=0.400  [min=0.3077, max=0.4545]
+    analytical   : mean=0.105  stdev=0.027  median=0.100  [min=0.0714, max=0.1818]
+    applicative  : mean=0.109  stdev=0.030  median=0.100  [min=0.0714, max=0.1818]
+    creative     : mean=0.014  stdev=0.032  median=0.000  [min=0.0, max=0.0909]
+
+  Label Entropy (info content):  mean=1.788  stdev=0.117
+
+                     DIFFICULTY QUALITY                     
+------------------------------------------------------------
+  FATAL - Missing difficulty:     0
+  FATAL - Invalid difficulty:     0
+  WARN  - Out of range [1,10]:    0
+
+  Difficulty Distribution:
+    Min: 2.0182  Median: 3.8505  Mean: 3.9761  Max: 7.4791  Stdev: 0.8544
+
+  Difficulty Histogram:
+     1:     0 (  0.0%) 
+     2:    19 (  1.9%) #
+     3:   308 ( 30.8%) ##############################
+     4:   410 ( 41.0%) #########################################
+     5:   220 ( 22.0%) ######################
+     6:    35 (  3.5%) ###
+     7:     8 (  0.8%) 
+     8:     0 (  0.0%) 
+     9:     0 (  0.0%) 
+    10:     0 (  0.0%) 
+    >> CRITICAL: Difficulty stdev=0.85 — values are tightly clustered!
+
+                      METADATA QUALITY                      
+------------------------------------------------------------
+  WARN  - Missing IDs:            0
+  WARN  - Duplicate IDs:          2
+  WARN  - Missing source:         0
+
+  Source Distribution:
+    wikibooks                     :  1000 (100.0%)
+
+                      OVERALL VERDICT                       
+================================================================================
+  Total documents:    1000
+  Fatal issues:       6
+  Warnings:           1679
+  Healthy documents:  994 (99.4%)
+  GRADE: A
+================================================================================
+
+================================================================================
+DATASET: partial_dataset_wikipedia.json
+DOCUMENTS: 717
+================================================================================
+
+                        TEXT QUALITY                        
+------------------------------------------------------------
+  FATAL - Missing/null text:     0
+  FATAL - Empty text:            0
+  WARN  - Too short (<100 chars): 0
+  WARN  - Below ideal (<200):    50
+  WARN  - Too long (>50000):     0
+  WARN  - Truncated ('...'):      0
+  INFO  - Contains LaTeX:         0
+  INFO  - Contains code:          45
+  WARN  - Contains HTML tags:     0
+  WARN  - Contains raw URLs:      0
+  WARN  - High non-ASCII ratio:   0
+  FATAL - Encoding artifacts:     0
+  FATAL - Exact duplicates:       1
+  WARN  - Near-duplicates:        1
+
+  Text Length Distribution:
+    Min: 106  P5: 171  P25: 429  Median: 741
+    P75: 1327  P95: 2592  Max: 11175  Stdev: 858.0785
+  Word Count Distribution:
+    Min: 15  Median: 111  Mean: 146.675  Max: 1633
+
+  >> USABLE TEXTS: 717/717 (100.0%)
+
+                       LABEL QUALITY                        
+------------------------------------------------------------
+  FATAL - Missing labels:         0
+  FATAL - Malformed labels:       0
+  FATAL - Invalid values:         0
+  FATAL - Negative values:        0
+  FATAL - All-zero labels:        0
+  WARN  - Sum violations:         0 (tolerance: +/-0.05)
+  WARN  - Uniform labels (~0.2):  0
+  WARN  - Extreme labels (>=0.95):0
+  WARN  - Cookie-cutter labels:   682 docs share top-10 signatures
+
+  Primary Band Distribution:
+    fundamental  :   717 (100.0%) ################################################## [IMBALANCED]
+    procedural   :     0 (  0.0%)                           [IMBALANCED]
+    analytical   :     0 (  0.0%)                           [IMBALANCED]
+    applicative  :     0 (  0.0%)                           [IMBALANCED]
+    creative     :     0 (  0.0%)                           [IMBALANCED]
+
+  Top 5 Most Repeated Label Signatures:
+    1. [fundamental=0.7, procedural=0.2, analytical=0.05, applicative=0.05, creative=0.0] x419
+    2. [fundamental=0.64, procedural=0.18, analytical=0.05, applicative=0.14, creative=0.0] x68
+    3. [fundamental=0.64, procedural=0.18, analytical=0.05, applicative=0.05, creative=0.09] x42
+    4. [fundamental=0.64, procedural=0.18, analytical=0.14, applicative=0.05, creative=0.0] x39
+    5. [fundamental=0.73, procedural=0.18, analytical=0.05, applicative=0.05, creative=0.0] x27
+
+  Per-Band Value Statistics:
+    fundamental  : mean=0.670  stdev=0.045  median=0.700  [min=0.5, max=0.7273]
+    procedural   : mean=0.197  stdev=0.022  median=0.200  [min=0.1538, max=0.2727]
+    analytical   : mean=0.058  stdev=0.026  median=0.050  [min=0.0357, max=0.1364]
+    applicative  : mean=0.064  stdev=0.032  median=0.050  [min=0.0385, max=0.1364]
+    creative     : mean=0.011  stdev=0.029  median=0.000  [min=0.0, max=0.0909]
+
+  Label Entropy (info content):  mean=1.358  stdev=0.160
+
+                     DIFFICULTY QUALITY                     
+------------------------------------------------------------
+  FATAL - Missing difficulty:     0
+  FATAL - Invalid difficulty:     0
+  WARN  - Out of range [1,10]:    0
+
+  Difficulty Distribution:
+    Min: 3.4978  Median: 4.5705  Mean: 4.5836  Max: 5.7212  Stdev: 0.3603
+
+  Difficulty Histogram:
+     1:     0 (  0.0%) 
+     2:     0 (  0.0%) 
+     3:     1 (  0.1%) 
+     4:   293 ( 40.9%) ########################################
+     5:   417 ( 58.2%) ##########################################################
+     6:     6 (  0.8%) 
+     7:     0 (  0.0%) 
+     8:     0 (  0.0%) 
+     9:     0 (  0.0%) 
+    10:     0 (  0.0%) 
+    >> CRITICAL: Difficulty stdev=0.36 — values are tightly clustered!
+
+                      METADATA QUALITY                      
+------------------------------------------------------------
+  WARN  - Missing IDs:            0
+  WARN  - Duplicate IDs:          0
+  WARN  - Missing source:         0
+
+  Source Distribution:
+    wikipedia                     :   717 (100.0%)
+
+                      OVERALL VERDICT                       
+================================================================================
+  Total documents:    717
+  Fatal issues:       1
+  Warnings:           733
+  Healthy documents:  716 (99.9%)
+  GRADE: A
+================================================================================
+
+================================================================================
+DATASET: public_dataset.json
+DOCUMENTS: 7609
+================================================================================
+
+                        TEXT QUALITY                        
+------------------------------------------------------------
+  FATAL - Missing/null text:     0
+  FATAL - Empty text:            0
+  WARN  - Too short (<100 chars): 10
+  WARN  - Below ideal (<200):    173
+  WARN  - Too long (>50000):     0
+  WARN  - Truncated ('...'):      674
+  INFO  - Contains LaTeX:         1
+  INFO  - Contains code:          664
+  WARN  - Contains HTML tags:     0
+  WARN  - Contains raw URLs:      8
+  WARN  - High non-ASCII ratio:   25
+  FATAL - Encoding artifacts:     0
+  FATAL - Exact duplicates:       465
+  WARN  - Near-duplicates:        1471
+
+  Text Length Distribution:
+    Min: 14  P5: 302  P25: 530  Median: 1205
+    P75: 5217  P95: 5944  Max: 13782  Stdev: 2169.418
+  Word Count Distribution:
+    Min: 7  Median: 179  Mean: 365.0173  Max: 2318
+
+  >> USABLE TEXTS: 7609/7609 (100.0%)
+
+                       LABEL QUALITY                        
+------------------------------------------------------------
+  FATAL - Missing labels:         0
+  FATAL - Malformed labels:       0
+  FATAL - Invalid values:         0
+  FATAL - Negative values:        0
+  FATAL - All-zero labels:        0
+  WARN  - Sum violations:         392 (tolerance: +/-0.05)
+  WARN  - Uniform labels (~0.2):  33
+  WARN  - Extreme labels (>=0.95):0
+  WARN  - Cookie-cutter labels:   5361 docs share top-10 signatures
+
+  Primary Band Distribution:
+    fundamental  :  4284 ( 56.3%) ############################ [IMBALANCED]
+    procedural   :   257 (  3.4%) #                         [IMBALANCED]
+    analytical   :  2706 ( 35.6%) #################         [SKEWED]
+    applicative  :     0 (  0.0%)                           [IMBALANCED]
+    creative     :   362 (  4.8%) ##                        [IMBALANCED]
+
+  Top 5 Most Repeated Label Signatures:
+    1. [fundamental=0.9, procedural=0.05, analytical=0.03, applicative=0.02, creative=0.0] x1000
+    2. [fundamental=0.7, procedural=0.2, analytical=0.05, applicative=0.05, creative=0.0] x728
+    3. [fundamental=0.05, procedural=0.05, analytical=0.6, applicative=0.0, creative=0.3] x550
+    4. [fundamental=0.4, procedural=0.4, analytical=0.1, applicative=0.1, creative=0.0] x489
+    5. [fundamental=0.3, procedural=0.2, analytical=0.3, applicative=0.1, creative=0.1] x456
+
+  Per-Band Value Statistics:
+    fundamental  : mean=0.370  stdev=0.292  median=0.300  [min=0.0357, max=0.9]
+    procedural   : mean=0.175  stdev=0.110  median=0.182  [min=0.0357, max=0.4545]
+    analytical   : mean=0.269  stdev=0.206  median=0.273  [min=0.03, max=0.6364]
+    applicative  : mean=0.067  stdev=0.052  median=0.077  [min=0.0, max=0.1818]
+    creative     : mean=0.129  stdev=0.135  median=0.091  [min=0.0, max=0.4]
+
+  Label Entropy (info content):  mean=1.615  stdev=0.512
+
+                     DIFFICULTY QUALITY                     
+------------------------------------------------------------
+  FATAL - Missing difficulty:     0
+  FATAL - Invalid difficulty:     0
+  WARN  - Out of range [1,10]:    0
+
+  Difficulty Distribution:
+    Min: 2.8908  Median: 5.4674  Mean: 5.5  Max: 9.3778  Stdev: 1.5001
+
+  Difficulty Histogram:
+     1:     0 (  0.0%) 
+     2:     0 (  0.0%) 
+     3:  1065 ( 14.0%) #############
+     4:  1323 ( 17.4%) #################
+     5:  1470 ( 19.3%) ###################
+     6:  1550 ( 20.4%) ####################
+     7:  1277 ( 16.8%) ################
+     8:   868 ( 11.4%) ###########
+     9:    56 (  0.7%) 
+    10:     0 (  0.0%) 
+
+                      METADATA QUALITY                      
+------------------------------------------------------------
+  WARN  - Missing IDs:            0
+  WARN  - Duplicate IDs:          498
+  WARN  - Missing source:         0
+
+  Source Distribution:
+    gutenberg                     :  2000 ( 26.3%)
+    arxiv                         :  1992 ( 26.2%)
+    synthetic                     :  1000 ( 13.1%)
+    wikibooks                     :  1000 ( 13.1%)
+    wikipedia                     :   717 (  9.4%)
+    simple_wikipedia              :   500 (  6.6%)
+    stackexchange                 :   400 (  5.3%)
+
+                      OVERALL VERDICT                       
+================================================================================
+  Total documents:    7609
+  Fatal issues:       465
+  Warnings:           8114
+  Healthy documents:  7144 (93.9%)
+  GRADE: B
+================================================================================
+
+================================================================================
+DATASET: public_dataset_cleaned.json
+================================================================================
+  >> LOAD FAILED: JSON PARSE ERROR: Extra data: line 2 column 1 (char 5905)
+================================================================================
+
+================================================================================
+DATASET: public_dataset.json
+DOCUMENTS: 34
+================================================================================
+
+                        TEXT QUALITY                        
+------------------------------------------------------------
+  FATAL - Missing/null text:     0
+  FATAL - Empty text:            0
+  WARN  - Too short (<100 chars): 0
+  WARN  - Below ideal (<200):    2
+  WARN  - Too long (>50000):     0
+  WARN  - Truncated ('...'):      0
+  INFO  - Contains LaTeX:         0
+  INFO  - Contains code:          4
+  WARN  - Contains HTML tags:     0
+  WARN  - Contains raw URLs:      0
+  WARN  - High non-ASCII ratio:   0
+  FATAL - Encoding artifacts:     0
+  FATAL - Exact duplicates:       0
+  WARN  - Near-duplicates:        0
+
+  Text Length Distribution:
+    Min: 158  P5: 182  P25: 766  Median: 914.5
+    P75: 1199  P95: 1813  Max: 1950  Stdev: 447.332
+  Word Count Distribution:
+    Min: 28  Median: 137.0  Mean: 138.2353  Max: 298
+
+  >> USABLE TEXTS: 34/34 (100.0%)
+
+                       LABEL QUALITY                        
+------------------------------------------------------------
+  FATAL - Missing labels:         0
+  FATAL - Malformed labels:       0
+  FATAL - Invalid values:         0
+  FATAL - Negative values:        0
+  FATAL - All-zero labels:        0
+  WARN  - Sum violations:         0 (tolerance: +/-0.05)
+  WARN  - Uniform labels (~0.2):  0
+  WARN  - Extreme labels (>=0.95):0
+  WARN  - Cookie-cutter labels:   29 docs share top-10 signatures
+
+  Primary Band Distribution:
+    fundamental  :     1 (  2.9%) #                         [IMBALANCED]
+    procedural   :     1 (  2.9%) #                         [IMBALANCED]
+    analytical   :    30 ( 88.2%) ############################################ [IMBALANCED]
+    applicative  :     1 (  2.9%) #                         [IMBALANCED]
+    creative     :     1 (  2.9%) #                         [IMBALANCED]
+
+  Top 5 Most Repeated Label Signatures:
+    1. [fundamental=0.05, procedural=0.05, analytical=0.6, applicative=0.0, creative=0.3] x29
+    2. [fundamental=0.0, procedural=0.1, analytical=0.8, applicative=0.0, creative=0.1] x1
+    3. [fundamental=0.0, procedural=0.1, analytical=0.2, applicative=0.1, creative=0.6] x1
+    4. [fundamental=0.9, procedural=0.1, analytical=0.0, applicative=0.0, creative=0.0] x1
+    5. [fundamental=0.1, procedural=0.1, analytical=0.0, applicative=0.7, creative=0.1] x1
+
+  Per-Band Value Statistics:
+    fundamental  : mean=0.075  stdev=0.147  median=0.050  [min=0.0, max=0.9]
+    procedural   : mean=0.078  stdev=0.129  median=0.050  [min=0.05, max=0.8]
+    analytical   : mean=0.544  stdev=0.179  median=0.600  [min=0.0, max=0.8]
+    applicative  : mean=0.024  stdev=0.121  median=0.000  [min=0.0, max=0.7]
+    creative     : mean=0.279  stdev=0.101  median=0.300  [min=0.0, max=0.6]
+
+  Label Entropy (info content):  mean=1.344  stdev=0.195
+
+                     DIFFICULTY QUALITY                     
+------------------------------------------------------------
+  FATAL - Missing difficulty:     0
+  FATAL - Invalid difficulty:     0
+  WARN  - Out of range [1,10]:    0
+
+  Difficulty Distribution:
+    Min: 2.0  Median: 8.5  Mean: 8.1324  Max: 9.0  Stdev: 1.3103
+
+  Difficulty Histogram:
+     1:     0 (  0.0%) 
+     2:     1 (  2.9%) ##
+     3:     0 (  0.0%) 
+     4:     0 (  0.0%) 
+     5:     1 (  2.9%) ##
+     6:     1 (  2.9%) ##
+     7:     0 (  0.0%) 
+     8:    30 ( 88.2%) ########################################################################################
+     9:     1 (  2.9%) ##
+    10:     0 (  0.0%) 
+
+                      METADATA QUALITY                      
+------------------------------------------------------------
+  WARN  - Missing IDs:            0
+  WARN  - Duplicate IDs:          0
+  WARN  - Missing source:         0
+
+  Source Distribution:
+    arxiv_cs.AI                   :     6 ( 17.6%)
+    arxiv_cs.LG                   :     6 ( 17.6%)
+    arxiv_physics.class-ph        :     6 ( 17.6%)
+    arxiv_stat.ML                 :     6 ( 17.6%)
+    arxiv_math.CO                 :     5 ( 14.7%)
+    synthetic                     :     5 ( 14.7%)
+
+  Level Distribution:
+    graduate            :    29
+    intermediate        :     2
+    advanced            :     1
+    expert              :     1
+    beginner            :     1
+
+                      OVERALL VERDICT                       
+================================================================================
+  Total documents:    34
+  Fatal issues:       0
+  Warnings:           31
+  Healthy documents:  34 (100.0%)
+  GRADE: A
+================================================================================
+
+
+################################################################################
+                    CROSS-DATASET ANALYSIS (ALL DATA MERGED)                    
+################################################################################
+
+Total documents across ALL files: 15451
+
+  CROSS-FILE EXACT DUPLICATES: 7982
+    >> CRITICAL: 7982 documents appear in multiple dataset files!
+
+  GLOBAL PRIMARY BAND DISTRIBUTION (15451 labeled docs):
+    fundamental  :  8768 ( 56.7%) deviation=36.7pp [SEVERE] ############################
+    procedural   :   515 (  3.3%) deviation=16.7pp [SEVERE] #
+    analytical   :  5442 ( 35.2%) deviation=15.2pp [SEVERE] #################
+    applicative  :     1 (  0.0%) deviation=20.0pp [SEVERE] 
+    creative     :   725 (  4.7%) deviation=15.3pp [SEVERE] ##
+    Total Imbalance Score: 103.9pp (0=perfect, >50=critical)
+
+  GLOBAL DIFFICULTY DISTRIBUTION:
+    Mean: 4.9579  Median: 4.8539  Stdev: 1.5448
+    Min: 2.0  Max: 9.3778
+    >> WARNING: Difficulty levels with ZERO samples: [1, 10]
+
+  GLOBAL SOURCE DIVERSITY (13 unique sources):
+    gutenberg                          :  4000 ( 25.9%)
+    arxiv                              :  3984 ( 25.8%)
+    synthetic                          :  2005 ( 13.0%)
+    wikibooks                          :  2000 ( 12.9%)
+    wikipedia                          :  1434 (  9.3%)
+    simple_wikipedia                   :  1000 (  6.5%)
+    stackexchange                      :   800 (  5.2%)
+    fineweb_edu                        :   199 (  1.3%)
+    arxiv_cs.AI                        :     6 (  0.0%)
+    arxiv_cs.LG                        :     6 (  0.0%)
+    arxiv_physics.class-ph             :     6 (  0.0%)
+    arxiv_stat.ML                      :     6 (  0.0%)
+    arxiv_math.CO                      :     5 (  0.0%)
+
+                          TRAINING FITNESS ASSESSMENT                           
+================================================================================
+
+  Most common label signature: {'fundamental': 0.9, 'procedural': 0.05, 'analytical': 0.03, 'applicative': 0.02, 'creative': 0.0} x2000 (12.9%)
+  >> FATAL: 7982 cross-file duplicates will cause data leakage
+  >> FATAL: Band imbalance score 104pp — model will be biased toward dominant bands
+  >> WARN: Top label signature covers 12.9% of data — moderate label diversity concern
+================================================================================

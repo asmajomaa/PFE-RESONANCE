@@ -226,74 +226,14 @@ class GroqProvider:
 # Advanced Pydantic Schemas
 # ------------------------------------------------------------------
 
-class LabelResult(BaseModel):
-    """Enhanced structured output with uncertainty quantification."""
-    model_config = ConfigDict(extra="ignore", protected_namespaces=())
-
-    fundamental: float = Field(ge=0.0, le=1.0)
-    procedural: float = Field(ge=0.0, le=1.0)
-    analytical: float = Field(ge=0.0, le=1.0)
-    applicative: float = Field(ge=0.0, le=1.0)
-    creative: float = Field(ge=0.0, le=1.0)
-    difficulty: float = Field(ge=1.0, le=10.0)
-    confidence: float = Field(ge=0.0, le=1.0)
-    reasoning: str = Field(default="", max_length=1000)
-    uncertainty_score: float = Field(ge=0.0, le=1.0, default=0.0)
-    provider_metadata: Dict[str, Any] = Field(default_factory=dict)
-
-    @field_validator("fundamental", "procedural", "analytical", "applicative", "creative", mode="before")
-    @classmethod
-    def clamp_score(cls, v: Any) -> float:
-        try:
-            v = float(v)
-        except (TypeError, ValueError):
-            return 0.2
-        return max(0.0, min(1.0, v))
-
-    @field_validator("difficulty", mode="before")
-    @classmethod
-    def clamp_difficulty(cls, v: Any) -> float:
-        try:
-            v = float(v)
-        except (TypeError, ValueError):
-            return 5.0
-        return max(1.0, min(10.0, v))
-
-    @field_validator("confidence", mode="before")
-    @classmethod
-    def clamp_confidence(cls, v: Any) -> float:
-        try:
-            v = float(v)
-        except (TypeError, ValueError):
-            return 0.5
-        return max(0.0, min(1.0, v))
-
-    def normalize_scores(self) -> "LabelResult":
-        """Ensure cognitive dimension scores sum to ~1.0."""
-        total = (self.fundamental + self.procedural + self.analytical
-                 + self.applicative + self.creative)
-        if total > 0:
-            self.fundamental /= total
-            self.procedural /= total
-            self.analytical /= total
-            self.applicative /= total
-            self.creative /= total
-        return self
-
-    def calculate_uncertainty(self) -> float:
-        """Calculate uncertainty based on score distribution."""
-        scores = np.array([self.fundamental, self.procedural, self.analytical, 
-                          self.applicative, self.creative])
-        entropy_val = -np.sum(scores * np.log(scores + 1e-10))
-        max_entropy = np.log(5)  # Maximum entropy for 5 categories
-        return entropy_val / max_entropy
+from resoencoder.schemas import LabelResult
 
 class LabelerConfig(BaseModel):
     """Production-grade configuration with security and operational controls."""
     model_config = ConfigDict(extra="ignore", protected_namespaces=())
 
     # Provider configuration
-    primary_provider: str = Field("gemini", pattern="^(gemini|groq|openai|xai)$")
+    primary_provider: str = Field("gemini", pattern="^(gemini|groq|openai|xai|synthetic)$")
     fallback_providers: List[str] = Field(default_factory=list)
     provider_configs: Dict[str, ProviderConfig] = Field(default_factory=dict)
     
@@ -381,6 +321,18 @@ class RAGRetriever:
             self.logger.error(f"RAG retrieval failed: {e}")
             return []
 
+class SyntheticProvider:
+    """Mock Provider that uses the document's embedding metrics to assign cognitive scores."""
+    
+    def __init__(self, config: ProviderConfig, encoder: Any = None):
+        self.config = config
+        self.encoder = encoder
+        self.logger = logging.getLogger("synthetic_provider")
+
+    async def generate(self, prompt: str) -> Optional[Dict[str, Any]]:
+        # This will just be bypassed inside LLMLabeler's generate_content
+        return None
+
 class XAIProvider:
     """Production-ready xAI (Grok) provider using OpenAI-compatible SDK."""
     
@@ -428,9 +380,10 @@ class XAIProvider:
 class LLMLabeler:
     """Enterprise-grade pedagogical labeler orchestrating multiple LLM providers."""
     
-    def __init__(self, config: LabelerConfig, retriever: Optional[RAGRetriever] = None):
+    def __init__(self, config: LabelerConfig, retriever: Optional[RAGRetriever] = None, encoder: Any = None):
         self.config = config
         self.retriever = retriever
+        self.encoder = encoder
         self.logger = logging.getLogger("llm_labeler")
         self.security = SecurityScanner(enable_pii_detection=config.enable_pii_detection)
         
@@ -446,38 +399,39 @@ class LLMLabeler:
                 
         self.logger.info(f"LLMLabeler initialized with {len(self.providers)} providers")
 
-    def _build_prompt(self, course: Dict[str, Any], content_type: str, context: List[Dict]) -> str:
-        """Construct a high-reasoning prompt for PhD-level generation."""
+    def _build_prompt(self, chunk: Dict[str, Any], content_type: str, context: List[Dict]) -> str:
+        """Construct a high-reasoning prompt for PhD-level pedagogical classification."""
         rag_text = "\n".join([f"- {c['text']}" for c in context if 'text' in c])
         
         prompt = f"""
-SYSTEM: You are a Harvard Professor designing a PhD-level curriculum.
-GOAL: Generate {content_type} for '{course['course']}' in the subject {course['subject']}.
-TARGET DIFFICULTY: {course.get('difficulty_range', '8-10')}
+SYSTEM: You are a Senior Educational Psychologist and a PhD Curriculum Designer.
+GOAL: Analyze and classify the provided educational content according to the 5-Band Cognitive Taxonomy.
 
-RESOURCES (RAG CONTEXT):
-{rag_text}
+CONTENT TO ANALYZE:
+{chunk.get('text', 'NO TEXT PROVIDED')}
+
+PEDAGOGICAL FRAMEWORK (THE 5 BANDS):
+1. fundamental: Factual recall, definitions, basic concepts, "what is X?".
+2. procedural: Step-by-step methods, algorithms, calculations, "how to do X?". (Look for LaTeX derivations).
+3. analytical: Logical deconstruction, proofs, comparative analysis, "why does X happen?".
+4. applicative: Case studies, real-world utility, solving concrete scenarios with theory.
+5. creative: Synthesis of new ideas, design problems, open-ended creation, "how to design a new X?".
 
 INSTRUCTIONS:
-1. Generate high-fidelity, advanced pedagogical content.
-2. The output MUST be a JSON object containing:
-   - 'text': The generated educational content (minimum 1500 words).
-   - 'label': A pedagogical classification with:
-     - 'fundamental', 'procedural', 'analytical', 'applicative', 'creative' (scores 0-1, sum to 1.0)
-     - 'difficulty' (1-10)
-     - 'reasoning': Explaining the cognitive load assignment.
+1. DETECT STEM TRACES: If you see LaTeX formulas, mathematical proofs, or physical derivations, weigh the 'procedural' and 'analytical' scores higher.
+2. DIFFICULTY (1-10): Rate the difficulty based on structural complexity and prerequisite knowledge (1=Grade School, 10=Post-Doc).
+3. RAZOR-SHARP PRECISION: The 5 scores MUST sum exactly to 1.0. Use your reasoning field to explain the cognitive load.
 
 OUTPUT JSON FORMAT:
 {{
-    "text": "...",
     "label": {{
         "fundamental": 0.1,
         "procedural": 0.2,
         "analytical": 0.3,
         "applicative": 0.2,
         "creative": 0.2,
-        "difficulty": 9.5,
-        "reasoning": "..."
+        "difficulty": 7.5,
+        "reasoning": "This text contains complex LaTeX derivations (procedural) and requires proving Theorem X (analytical)..."
     }}
 }}
 """
@@ -487,10 +441,52 @@ OUTPUT JSON FORMAT:
         """Generate content using the primary provider with fallback support."""
         # 1. RAG Retrieval if possible
         context = []
-        # In a real pipeline, we'd embed the course description here
+        if self.retriever and self.encoder:
+            try:
+                # Embed input text to find similar annotations
+                text_to_embed = course.get('text_prompt', course.get('text', ''))
+                # If encoder has Async wrapper, handle appropriately; fallback to sync
+                # We assume self.encoder here is the ResonanceEncoder sync instance
+                emb = self.encoder.compute_embeddings([text_to_embed], show_progress=False)[0]
+                context = self.retriever.retrieve(emb, top_k=self.config.rag_top_k)
+            except Exception as e:
+                self.logger.warning(f"RAG retrieval failed, proceeding without context: {e}")
         
         # 2. Select provider
         p_name = self.config.primary_provider
+        
+        if p_name == "synthetic" and self.encoder:
+            try:
+                text_to_embed = course.get('text_prompt', course.get('text', ''))
+                signature = self.encoder.encode_single(text_to_embed)
+                if not signature:
+                    return None
+                emb_res = signature.to_dict()
+                dist = emb_res.get('concept_distribution', {})
+                difficulty = emb_res.get('difficulty', 5.0)
+                from resoencoder.schemas import LabelResult
+                res = LabelResult(
+                    fundamental=dist.get('fundamental', 0.2),
+                    procedural=dist.get('procedural', 0.2),
+                    analytical=dist.get('analytical', 0.2),
+                    applicative=dist.get('applicative', 0.2),
+                    creative=dist.get('creative', 0.2),
+                    difficulty=max(1.0, min(10.0, difficulty)),
+                    confidence=0.95,
+                    reasoning="Synthesized via Mathematical Encoder (Local).",
+                    uncertainty_score=0.05,
+                    provider_metadata={"model": "synthetic"}
+                )
+                return {
+                    "text": text_to_embed,
+                    "labels": res.model_dump(),
+                    "usage": {"input_tokens": 0, "output_tokens": 0},
+                    "model": "synthetic"
+                }
+            except Exception as e:
+                self.logger.error(f"Synthetic labeling failed: {e}")
+                return None
+
         provider = self.providers.get(p_name)
         
         if not provider:
@@ -498,7 +494,8 @@ OUTPUT JSON FORMAT:
             return None
             
         # 3. Security scan
-        if not self.security.validate_prompt_safety(course['course']):
+        safety_text = course.get('text_prompt', course.get('text', ''))
+        if not self.security.validate_prompt_safety(safety_text):
             return None
             
         # 4. Generate

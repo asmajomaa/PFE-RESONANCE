@@ -172,6 +172,26 @@ class LanceDBBackend:
     async def count(self) -> int:
         return await asyncio.to_thread(self.table.count_rows)
         
+    async def create_rag_index(self, table_name: str, records: List[Dict[str, Any]]) -> int:
+        """Create a dedicated RAG table with pedagogical schema."""
+        schema = pa.schema([
+            pa.field("id", pa.string()),
+            pa.field("vector", pa.list_(pa.float32(), self.dim)),
+            pa.field("text", pa.string()),
+            pa.field("fundamental", pa.float32()),
+            pa.field("procedural", pa.float32()),
+            pa.field("analytical", pa.float32()),
+            pa.field("applicative", pa.float32()),
+            pa.field("creative", pa.float32()),
+            pa.field("difficulty", pa.float32()),
+            pa.field("source", pa.string())
+        ])
+        
+        # Create or overwrite table
+        table = self.db.create_table(table_name, schema=schema, mode="overwrite")
+        await asyncio.to_thread(table.add, records)
+        return len(records)
+        
     async def stats(self) -> Dict[str, Any]:
         return {
             "backend": "lancedb",
@@ -403,6 +423,13 @@ class VectorDBManager:
             base.update(self._metrics)
             return base
             
+    async def create_rag_index(self, table_name: str, records: List[Dict[str, Any]]) -> int:
+        """High-level method to initialize a pedagogical RAG reference index."""
+        if hasattr(self._backend, 'create_rag_index'):
+            async with self._lock:
+                return await self._backend.create_rag_index(table_name, records)
+        return 0
+        
     async def health_check(self) -> Dict[str, Any]:
         """Non-mutating health check."""
         try:

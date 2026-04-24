@@ -123,9 +123,48 @@ class PIIScrubber:
         
     def scrub(self, text: str) -> str:
         if not text: return text
+        
+        # 0. Protect LaTeX Formulas
+        latex_matches = re.findall(r"(\$.*?\$|\$\$.*?\$\$)", text, flags=re.DOTALL)
+        for i, match in enumerate(latex_matches):
+            text = text.replace(match, f"___LATEX_PROTECTED_{i}___")
+            
+        # 1. Scrub PII
         for entity, pattern in self.patterns.items():
             text = re.sub(pattern, f"[{entity}]", text)
+            
+        # 2. Restore LaTeX
+        for i, match in enumerate(latex_matches):
+            text = text.replace(f"___LATEX_PROTECTED_{i}___", match)
+            
         return text
+
+
+# =============================================================================
+# PEDAGOGICAL FILTER
+# =============================================================================
+
+class PedagogicalFilter:
+    """Scrub non-academic noise (social media talk, administrative fragments)."""
+    
+    def __init__(self):
+        self.noise_patterns = [
+            r"thanks for (watching|reading|the video)",
+            r"click the link below",
+            r"subscribe for more",
+            r"follow us on (twitter|facebook|instagram)",
+            r"check out my (channel|blog)",
+            r"administrative (note|notice):",
+            r"this video is sponsored by",
+            r"copyright \d{4}",
+            
+        ]
+        
+    def clean(self, text: str) -> str:
+        if not text: return text
+        for pattern in self.noise_patterns:
+            text = re.sub(pattern, "", text, flags=re.IGNORECASE)
+        return text.strip()
 
 
 # =============================================================================
@@ -141,6 +180,7 @@ class ShardedIngestor:
         self.config = self._load_config(settings.config_path)
         self.qa = QualityGate(self.config.get("quality_gates", {}))
         self.scrubber = PIIScrubber()
+        self.ped_filter = PedagogicalFilter()
         self.records: List[Dict[str, Any]] = []
         self.quality_buffer: List[Dict[str, Any]] = [] # Soft rejection pool
         self.stats = {"total": 0, "qa_rejected": 0, "passed": 0}
@@ -178,8 +218,13 @@ class ShardedIngestor:
                 self.stats["qa_rejected"] += 1
                 self.quality_buffer.append(rec.to_dict())  # Soft rejection
                 return
+            
+            # Apply Pedagogical and PII filtering
+            rec.text_prompt = self.ped_filter.clean(rec.text_prompt)
             rec.text_prompt = self.scrubber.scrub(rec.text_prompt)
+            
             if rec.text_response: 
+                rec.text_response = self.ped_filter.clean(rec.text_response)
                 rec.text_response = self.scrubber.scrub(rec.text_response)
         elif not rec.image_data:
             # Reject if neither image nor text is present
@@ -206,11 +251,13 @@ class ShardedIngestor:
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--config", type=Path, default="config/production_50k.yaml")
+    parser.add_argument("--limit", type=int, default=None, help="Stop after this many records total")
     args = parser.parse_args()
     
     settings = PipelineSettings(config_path=args.config)
     ingestor = ShardedIngestor(settings)
     hf_token = os.getenv("HF_TOKEN")
+    total_processed = 0
     
     from datasets import load_dataset
     
@@ -224,11 +271,29 @@ def main():
         # Outer retry loop for network errors
         for attempt in range(100):
             try:
-                ds = load_dataset(src_cfg["source_id"], split=src_cfg.get("split", "train"), streaming=True, token=hf_token)
+                ds = load_dataset(
+                    src_cfg["source_id"], 
+                    name=src_cfg.get("config"), 
+                    split=src_cfg.get("split", "train"), 
+                    streaming=True, 
+                    token=hf_token
+                )
                 for i, item in enumerate(ds):
                     if i <= max_idx: continue
                     if i >= src_cfg.get("target_records", 50000): break
+                    if args.limit and total_processed >= args.limit: break
                     
+                    mapping = src_cfg.get("field_mapping", {})
+                    
+                    # Resolve Text Content
+                    text_field = mapping.get("text", "text")
+                    text_content = item.get(text_field) or item.get("prompt") or item.get("question")
+                    
+                    # Resolve Response/Solution Content
+                    resp_field = mapping.get("response", "response")
+                    resp_content = item.get(resp_field) or item.get("label") or item.get("solution") or item.get("explanation")
+                    
+                    # Resolve Image Data (Support ScienceQA/BloomVQA formats)
                     image_data = item.get("image") or item.get("image_data")
                     if isinstance(image_data, Image.Image):
                         buf = io.BytesIO()
@@ -240,12 +305,18 @@ def main():
                         id=f"{source_key}-{i}",
                         modality=modality,
                         image_data=image_data,
-                        text_prompt=item.get("prompt") or item.get("text"),
-                        text_response=item.get("response") or item.get("label"),
-                        metadata={"source": source_key, "index": i}
+                        text_prompt=text_content,
+                        text_response=str(resp_content) if resp_content is not None else None,
+                        metadata={
+                            "source": source_key, 
+                            "index": i,
+                            "original_fields": list(item.keys())
+                        }
                     )
                     ingestor.process_record(rec)
                     max_idx = i # Update local max index
+                    total_processed += 1
+                if args.limit and total_processed >= args.limit: break
                 break # Finished source
             except Exception as e:
                 logger.error(f"Error on attempt {attempt}: {e}")

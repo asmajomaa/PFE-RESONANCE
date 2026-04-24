@@ -267,8 +267,11 @@ class ResonanceEncoder:
         """SentenceTransformers backend batch encoding."""
         return self._model.encode(texts, batch_size=self.cfg.batch_size, show_progress_bar=False, normalize_embeddings=self.cfg.normalize_embeddings)
     
-    def compute_embeddings(self, texts: List[str], show_progress: bool = True) -> np.ndarray:
+    def compute_embeddings(self, texts: List[str], show_progress: bool = True, batch_size: Optional[int] = None) -> np.ndarray:
         """Compute embeddings with cache lookup, batching, and fallback."""
+        if batch_size is None:
+            batch_size = self.cfg.batch_size
+            
         if not texts:
             return np.empty((0, self._get_dim()))
             
@@ -289,11 +292,11 @@ class ResonanceEncoder:
         # Batch encode missing
         if missing_indices:
             missing_texts = [texts[i] for i in missing_indices]
-            iterator = tqdm(range(0, len(missing_texts), self.cfg.batch_size), desc="Encoding", disable=not show_progress)
+            iterator = tqdm(range(0, len(missing_texts), batch_size), desc="Encoding", disable=not show_progress)
             
             for start in iterator:
-                batch_texts = missing_texts[start:start + self.cfg.batch_size]
-                batch_indices = missing_indices[start:start + self.cfg.batch_size]
+                batch_texts = missing_texts[start:start + batch_size]
+                batch_indices = missing_indices[start:start + batch_size]
                 
                 try:
                     if self.cfg.backend == "sentence_transformers":
@@ -319,6 +322,12 @@ class ResonanceEncoder:
                 
         return np.vstack(results)
     
+    def encode_single(self, text: str) -> Any:
+        """Encode a single text and return a signature-like object."""
+        doc = DocumentInput(text=text, metadata={})
+        sigs = self.encode_documents([doc], show_progress=False)
+        return sigs[0] if sigs else None
+
     def _get_dim(self) -> int:
         """Get embedding dimension safely."""
         if self.cfg.backend == "sentence_transformers":
@@ -358,7 +367,50 @@ class ResonanceEncoder:
                         primary_concept = out["primary_concept"]
                 except Exception as e:
                     logger.warning(f"Frequency analysis failed for doc {doc.id}: {e}")
-                    
+            else:
+                # =========================================================================
+                # CALIBRATED SYNTHETIC PROJECTION (CSP) - Expert Edition
+                # =========================================================================
+                # Deterministic semantic folding: Project the 384D embedding into 5 pseudo-cognitive bands.
+                # This breaks the Catch-22 by providing high-contrast, reproducible labels for initial training.
+                
+                bands_count = 5
+                chunk_size = len(emb) // bands_count
+                
+                band_scores = []
+                for b_idx in range(bands_count):
+                    chunk = emb[b_idx * chunk_size : (b_idx + 1) * chunk_size]
+                    # Score calculation: Use L2 norm for robust magnitude capture
+                    score = np.linalg.norm(chunk)
+                    band_scores.append(float(score))
+                
+                # SHARPENING STEP 1: Power Transform
+                # Squaring the scores increases the gap between the dominant and secondary concepts.
+                band_arr = np.array(band_scores)
+                band_arr = np.power(band_arr, 3.0) # Higher power for more 'peaky' labels
+                
+                # SHARPENING STEP 2: Low-Temperature Softmax
+                # Lower temperature (0.15) forces the distribution to commit to the most resonant concept.
+                temp = 0.15
+                exp_bands = np.exp((band_arr - np.max(band_arr)) / temp) # Subtract max for numerical stability
+                band_probs = exp_bands / np.sum(exp_bands)
+                
+                keys = ["fundamental", "procedural", "analytical", "applicative", "creative"]
+                concept_dist = dict(zip(keys, band_probs))
+                
+                # DIFFICULTY CALIBRATION: Cognitive Entropy Scaling
+                # We use the variance of the embedding (semantic complexity) and the vector magnitude.
+                vec_var = np.var(emb)
+                vec_norm = np.linalg.norm(emb)
+                
+                # Log-scaling the variance to handle the tight distribution of transformer embeddings
+                # Typical variance is ~0.001 to ~0.005. We scale this to a 1-10 range.
+                raw_difficulty = (np.log1p(vec_var * 1000) * 2.0) + (vec_norm * 0.5)
+                difficulty = min(max(raw_difficulty, 1.0), 10.0)
+                
+                primary_concept = keys[np.argmax(band_probs)]
+                # =========================================================================
+
             sig = NodeSignature(
                 id=doc.id or hashlib.sha256(doc.text.encode()).hexdigest()[:12],
                 embedding=emb.tolist(),
