@@ -384,15 +384,15 @@ class ResonanceEncoder:
                     score = np.linalg.norm(chunk)
                     band_scores.append(float(score))
                 
-                # SHARPENING STEP 1: Power Transform
+                # SHARPENING STEP 1: Extreme Power Transform
                 # Squaring the scores increases the gap between the dominant and secondary concepts.
                 band_arr = np.array(band_scores)
-                band_arr = np.power(band_arr, 3.0) # Higher power for more 'peaky' labels
+                band_arr = np.power(band_arr, 8.0) # Extreme sharpening for high-contrast labels
                 
-                # SHARPENING STEP 2: Low-Temperature Softmax
-                # Lower temperature (0.15) forces the distribution to commit to the most resonant concept.
-                temp = 0.15
-                exp_bands = np.exp((band_arr - np.max(band_arr)) / temp) # Subtract max for numerical stability
+                # SHARPENING STEP 2: Ultra-Low Temperature Softmax
+                # Lower temperature (0.05) forces the distribution to commit to the most resonant concept.
+                temp = 0.05
+                exp_bands = np.exp((band_arr - np.max(band_arr)) / temp) 
                 band_probs = exp_bands / np.sum(exp_bands)
                 
                 keys = ["fundamental", "procedural", "analytical", "applicative", "creative"]

@@ -1303,8 +1303,8 @@ class EducationalFrequencyTrainer:
         )
         
         # Create directories
-        experiment_dir = Path(self.config.output_dir) / self.experiment_metadata.experiment_id
-        experiment_dir.mkdir(parents=True, exist_ok=True)
+        self.experiment_dir = Path(self.config.output_dir) / self.experiment_metadata.experiment_id
+        self.experiment_dir.mkdir(parents=True, exist_ok=True)
         
         checkpoint_dir = Path(self.config.checkpoint_dir) / self.experiment_metadata.experiment_id
         log_dir = Path(self.config.log_dir) / self.experiment_metadata.experiment_id
@@ -1340,7 +1340,7 @@ class EducationalFrequencyTrainer:
         )
         
         logger.info(f"Experiment ID: {self.experiment_metadata.experiment_id}")
-        logger.info(f"Experiment directory: {experiment_dir}")
+        logger.info(f"Experiment directory: {self.experiment_dir}")
     
     def setup_data(self):
         """Setup datasets and data loaders."""
@@ -1749,7 +1749,7 @@ class EducationalFrequencyTrainer:
                 )
             
             # Periodic metadata save for real-time tracking
-            self.experiment_metadata.save(experiment_dir / "metadata.json")
+            self.experiment_metadata.save(self.experiment_dir / "metadata.json")
             
             # Log epoch summary
             epoch_time = time.time() - epoch_start_time
