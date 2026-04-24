@@ -548,6 +548,8 @@ class LabelPropagator:
         lf = self.apply_sampling(lf, shard_config)
         
         # Process in batches
+        df = lf.collect()
+        
         total_processed = 0
         total_labeled = 0
         total_noise = 0
@@ -558,7 +560,7 @@ class LabelPropagator:
         
         # Batch processing loop
         for batch in tqdm(
-            lf.iter_slices(n_rows=self.config.batch_size),
+            df.iter_slices(n_rows=self.config.batch_size),
             desc="Propagating labels",
             unit="batch"
         ):
