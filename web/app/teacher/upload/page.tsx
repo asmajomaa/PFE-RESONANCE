@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import ProtectedRoute from '../../components/Auth/ProtectedRoute';
 import { useAuth } from '../../context/AuthContext';
 import Link from 'next/link';
+import UserDropdown from '../../components/UserDropdown';
 
 export default function TeacherUpload() {
   const { token } = useAuth();
@@ -70,6 +71,10 @@ export default function TeacherUpload() {
           <span className="material-symbols-outlined group-hover:-translate-x-1 transition-transform">arrow_back</span>
           <span className="text-sm font-black uppercase tracking-widest">Command Center</span>
         </Link>
+
+        <div className="absolute top-10 right-10 z-20">
+          <UserDropdown />
+        </div>
 
         <div className="w-full max-w-xl glass-panel rounded-[2.5rem] p-12 border-white/10 relative z-10 shadow-2xl">
           <div className="text-center mb-12">

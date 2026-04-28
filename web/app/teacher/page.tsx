@@ -5,6 +5,7 @@ import ProtectedRoute from '../components/Auth/ProtectedRoute';
 import { useAuth } from '../context/AuthContext';
 import Link from 'next/link';
 import dynamic from 'next/dynamic';
+import UserDropdown from '../components/UserDropdown';
 
 const ForceGraph3D = dynamic(() => import('react-force-graph-3d'), { ssr: false });
 
@@ -13,6 +14,7 @@ export default function TeacherDashboard() {
   const [graphData, setGraphData] = useState({ nodes: [], links: [] });
   const [activeTab, setActiveTab] = useState('command');
   const [heatmapEnabled, setHeatmapEnabled] = useState(true);
+  const [activeMenu, setActiveMenu] = useState<string | null>(null);
 
   const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
 
@@ -32,7 +34,16 @@ export default function TeacherDashboard() {
       }
     };
     if (token) fetchGraph();
+
+    const handleClickOutside = () => setActiveMenu(null);
+    document.addEventListener('click', handleClickOutside);
+    return () => document.removeEventListener('click', handleClickOutside);
   }, [token, API_URL]);
+
+  const toggleMenu = (e: React.MouseEvent, id: string) => {
+    e.stopPropagation();
+    setActiveMenu(activeMenu === id ? null : id);
+  };
 
   return (
     <ProtectedRoute allowedRoles={['teacher']}>
@@ -61,6 +72,18 @@ export default function TeacherDashboard() {
                 <span className="material-symbols-outlined">upload_file</span>
                 <span className="text-sm font-semibold">Upload Materials</span>
               </Link>
+              <Link href="/teacher/new-resoclass" className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-slate-400 hover:bg-[#4cae54]/10 hover:text-[#4cae54] transition-all">
+                <span className="material-symbols-outlined">add_circle</span>
+                <span className="text-sm font-semibold">New Resoclass</span>
+              </Link>
+              <Link href="/teacher/statistics" className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-slate-400 hover:bg-[#4cae54]/10 hover:text-[#4cae54] transition-all">
+                <span className="material-symbols-outlined">monitoring</span>
+                <span className="text-sm font-semibold">Class Statistics</span>
+              </Link>
+              <Link href="/teacher/neural-map" className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-slate-400 hover:bg-[#4cae54]/10 hover:text-[#4cae54] transition-all">
+                <span className="material-symbols-outlined">hub</span>
+                <span className="text-sm font-semibold">Neural Maps</span>
+              </Link>
             </div>
 
             {/* AI Insights Panel */}
@@ -87,45 +110,71 @@ export default function TeacherDashboard() {
             <div>
               <h3 className="px-3 mb-3 text-[10px] font-black uppercase tracking-wider text-slate-500">Student Roster (2)</h3>
               <div className="space-y-2">
-                <div className="flex items-center justify-between p-2 rounded-lg hover:bg-[#4cae54]/5 transition-all border border-transparent hover:border-[#4cae54]/20 cursor-pointer">
-                  <div className="flex items-center gap-3">
-                    <div className="size-8 rounded-full bg-[#4cae54]/20 flex items-center justify-center">
-                      <span className="material-symbols-outlined text-xs text-[#4cae54]">person</span>
+                {[
+                  { id: '1', name: 'Alex Rivera', status: 'Active • Node 4A', color: 'green' },
+                  { id: '2', name: 'Sarah Chen', status: 'Asking Question', color: 'orange' }
+                ].map((student) => (
+                  <div key={student.id} className="relative group">
+                    <div className={`flex items-center justify-between p-2 rounded-lg hover:bg-[#4cae54]/5 transition-all border border-transparent hover:border-[#4cae54]/20 cursor-pointer`}>
+                      <div className="flex items-center gap-3">
+                        <div className={`size-8 rounded-full ${student.color === 'orange' ? 'bg-orange-500/20' : 'bg-[#4cae54]/20'} flex items-center justify-center`}>
+                          <span className={`material-symbols-outlined text-xs ${student.color === 'orange' ? 'text-orange-500' : 'text-[#4cae54]'}`}>person</span>
+                        </div>
+                        <div>
+                          <p className={`text-xs font-bold ${student.color === 'orange' ? 'text-orange-400' : ''}`}>{student.name}</p>
+                          <p className={`text-[10px] ${student.color === 'orange' ? 'text-orange-400/70' : 'text-slate-500'}`}>{student.status}</p>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        {student.color === 'orange' ? (
+                          <span className="material-symbols-outlined text-orange-500 text-sm">contact_support</span>
+                        ) : (
+                          <span className="size-2 rounded-full bg-green-500 shadow-[0_0_8px_rgba(34,197,94,0.6)]"></span>
+                        )}
+                        <button 
+                          onClick={(e) => toggleMenu(e, student.id)}
+                          className="opacity-0 group-hover:opacity-100 p-1 hover:bg-white/10 rounded transition-all"
+                        >
+                          <span className="material-symbols-outlined text-xs text-slate-400">more_vert</span>
+                        </button>
+                      </div>
                     </div>
-                    <div>
-                      <p className="text-xs font-bold">Alex Rivera</p>
-                      <p className="text-[10px] text-slate-500">Active • Node 4A</p>
-                    </div>
+
+                    {activeMenu === student.id && (
+                      <div className="absolute top-0 right-[-140px] w-32 glass-panel border border-[#4cae54]/20 rounded-xl overflow-hidden z-30 animate-in fade-in slide-in-from-left-2 duration-200">
+                        <div className="p-1.5 space-y-0.5">
+                          <button className="w-full flex items-center gap-2 px-3 py-1.5 rounded-lg hover:bg-[#4cae54]/10 text-slate-300 hover:text-white transition-all text-left">
+                            <span className="material-symbols-outlined text-xs">edit</span>
+                            <span className="text-[9px] font-black uppercase tracking-widest">Edit</span>
+                          </button>
+                          <button className="w-full flex items-center gap-2 px-3 py-1.5 rounded-lg hover:bg-[#4cae54]/10 text-slate-300 hover:text-white transition-all text-left">
+                            <span className="material-symbols-outlined text-xs">add</span>
+                            <span className="text-[9px] font-black uppercase tracking-widest">Add Node</span>
+                          </button>
+                          <div className="h-px bg-white/5 my-1 mx-1"></div>
+                          <button className="w-full flex items-center gap-2 px-3 py-1.5 rounded-lg hover:bg-red-500/20 text-red-400 transition-all text-left">
+                            <span className="material-symbols-outlined text-xs">delete</span>
+                            <span className="text-[9px] font-black uppercase tracking-widest">Delete</span>
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
-                  <span className="size-2 rounded-full bg-green-500 shadow-[0_0_8px_rgba(34,197,94,0.6)]"></span>
-                </div>
-                <div className="flex items-center justify-between p-2 rounded-lg bg-orange-500/10 border border-orange-500/30">
-                  <div className="flex items-center gap-3">
-                    <div className="size-8 rounded-full bg-orange-500/20 flex items-center justify-center">
-                      <span className="material-symbols-outlined text-xs text-orange-500">person</span>
-                    </div>
-                    <div>
-                      <p className="text-xs font-bold text-orange-400">Sarah Chen</p>
-                      <p className="text-[10px] text-orange-400/70 font-medium">Asking Question</p>
-                    </div>
-                  </div>
-                  <span className="material-symbols-outlined text-orange-500 text-sm">contact_support</span>
-                </div>
+                ))}
               </div>
             </div>
           </nav>
 
-          <div className="p-4 border-t border-[#4cae54]/20">
             <button onClick={logout} className="w-full py-2.5 bg-red-600/10 hover:bg-red-600/20 text-red-500 text-xs font-black rounded-xl transition-all flex items-center justify-center gap-2 uppercase tracking-widest">
               <span className="material-symbols-outlined text-sm">logout</span>
-              Logout Session
+              Logout
             </button>
           </div>
         </aside>
 
         {/* Main Content */}
         <main className="flex-1 flex flex-col relative overflow-hidden bg-black/20">
-          <header className="h-16 flex items-center justify-between px-8 bg-[#11211d]/60 backdrop-blur-md border-b border-[#4cae54]/20 z-10">
+          <header className="h-16 flex items-center justify-between px-8 bg-[#11211d]/60 backdrop-blur-md border-b border-[#4cae54]/20 z-10 shrink-0">
             <div className="flex items-center gap-6">
               <div className="flex items-center gap-2">
                 <span className="material-symbols-outlined text-[#4cae54]">sensors</span>
@@ -143,7 +192,7 @@ export default function TeacherDashboard() {
                 </div>
               </div>
             </div>
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-6">
               <div className="flex bg-black/40 rounded-xl p-1 border border-[#4cae54]/20">
                 <button 
                   onClick={() => setHeatmapEnabled(true)}
@@ -158,6 +207,7 @@ export default function TeacherDashboard() {
                   Nodes
                 </button>
               </div>
+              <UserDropdown />
             </div>
           </header>
 
