@@ -7,7 +7,7 @@ import UserDropdown from "../../components/UserDropdown";
 
 export default function NewResoclassPage() {
   const [className, setClassName] = useState("");
-  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const router = useRouter();
@@ -29,14 +29,19 @@ export default function NewResoclassPage() {
   };
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      setSelectedFile(file);
+    const files = e.target.files;
+    if (files) {
+      const newFiles = Array.from(files);
+      setSelectedFiles(prev => [...prev, ...newFiles]);
     }
   };
 
+  const removeFile = (index: number) => {
+    setSelectedFiles(prev => prev.filter((_, i) => i !== index));
+  };
+
   const handleSubmit = () => {
-    if (!className) return;
+    if (!className || selectedFiles.length === 0) return;
     
     setIsSubmitting(true);
     
@@ -45,7 +50,7 @@ export default function NewResoclassPage() {
       const newClass = {
         id: Date.now(),
         title: className,
-        img: "https://lh3.googleusercontent.com/aida-public/AB6AXuBDeRzAMRfTTSFSjYv4BCw1n1mtlbF8Er5MwZst6wPSx_CD16FDTA6FqFejCmS7HltuHecRgIj_e8Y-yz9YfkzvH0pTO7aUsRTAXqzVhUsvy-XiQC5d4fDwkYqPAmFGAVBvw1NqMxGT2Rr5tGqCzNU6Q9CkYha34kZPi3l5cGtumbgjEDDHwEzubJ13YWzjLd4qjX3ieT5rkw7DsyajmB2SBm0UMPQGVkQe2gi0Z7rzIHYM-bkqjJs-6LzAR7mUYT1bXw3_ioxmcYop"
+        img: "https://images.unsplash.com/photo-1635070041078-e363dbe005cb?auto=format&fit=crop&q=80&w=800"
       };
 
       const saved = localStorage.getItem('reso_classes');
@@ -53,8 +58,8 @@ export default function NewResoclassPage() {
       classes.push(newClass);
       localStorage.setItem('reso_classes', JSON.stringify(classes));
 
-      // Redirect back to teacher dashboard
-      router.push('/teacher');
+      // Redirect back to managed classes
+      router.push('/teacher/resoclasses');
     }, 1500);
   };
 
@@ -78,9 +83,13 @@ export default function NewResoclassPage() {
 
             {/* Navigation */}
             <nav className="flex-1 space-y-1 px-6 overflow-y-auto custom-scrollbar">
-              <Link className="flex items-center gap-3 px-4 py-3 text-primary bg-primary/10 rounded-xl transition-all duration-200 border border-primary/20" href="/teacher">
+              <Link className="flex items-center gap-3 px-4 py-3 text-on-surface/60 hover:text-white hover:bg-white/5 rounded-xl transition-all duration-200" href="/teacher">
                 <span className="material-symbols-outlined text-[20px]">dashboard</span>
                 <span className="text-xs font-bold uppercase tracking-widest">Command Center</span>
+              </Link>
+              <Link className="flex items-center gap-3 px-4 py-3 text-on-surface/60 hover:text-white hover:bg-white/5 rounded-xl transition-all duration-200" href="/teacher/resoclasses">
+                <span className="material-symbols-outlined text-[20px]">school</span>
+                <span className="text-xs font-bold uppercase tracking-widest">Managed Classes</span>
               </Link>
               <Link className="flex items-center gap-3 px-4 py-3 text-on-surface/60 hover:text-white hover:bg-white/5 rounded-xl transition-all duration-200" href="/teacher/upload">
                 <span className="material-symbols-outlined text-[20px]">upload_file</span>
@@ -88,16 +97,12 @@ export default function NewResoclassPage() {
               </Link>
               <Link className="flex items-center gap-3 px-4 py-3 text-on-surface/60 hover:text-white hover:bg-white/5 rounded-xl transition-all duration-200" href="/teacher/statistics">
                 <span className="material-symbols-outlined text-[20px]">monitoring</span>
-                <span className="text-xs font-bold uppercase tracking-widest">Class Statistics</span>
+                <span className="text-xs font-bold uppercase tracking-widest">Analytics</span>
               </Link>
               <Link className="flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-200 text-on-surface/60 hover:text-white hover:bg-white/5" href="/teacher/neural-map">
                 <span className="material-symbols-outlined text-[20px]">hub</span>
                 <span className="text-xs font-bold uppercase tracking-widest">Neural Maps</span>
               </Link>
-              <a className="flex items-center gap-3 px-4 py-3 text-on-surface/60 hover:text-white hover:bg-white/5 rounded-xl transition-all duration-200" href="#">
-                <span className="material-symbols-outlined text-[20px]">public</span>
-                <span className="text-xs font-bold uppercase tracking-widest">Global Database</span>
-              </a>
             </nav>
 
             {/* Sidebar Profile */}
@@ -108,7 +113,7 @@ export default function NewResoclassPage() {
                 </div>
                 <div className="flex flex-col min-w-0">
                   <span className="text-[11px] font-black text-white uppercase tracking-wider truncate">Dr. Aris Thorne</span>
-                  <span className="text-[9px] text-primary font-bold uppercase tracking-widest opacity-70">Lead Researcher</span>
+                  <span className="text-[9px] text-primary font-bold uppercase tracking-widest opacity-70">Faculty Moderator</span>
                 </div>
                 <span className="material-symbols-outlined text-white/20 text-sm ml-auto group-hover:text-primary transition-colors">settings</span>
               </div>
@@ -131,27 +136,34 @@ export default function NewResoclassPage() {
           {/* Dashboard Content */}
           <div className="flex-1 px-8 md:px-12 pt-16 pb-32">
             <div className="max-w-[1200px] mx-auto">
+               {/* Back Link */}
+               <Link href="/teacher/resoclasses" className="inline-flex items-center gap-2 text-white/40 hover:text-primary transition-colors uppercase tracking-[0.2em] text-[10px] font-black mb-12 group">
+                <span className="material-symbols-outlined text-sm group-hover:-translate-x-1 transition-transform">arrow_back</span>
+                Back to Managed Classes
+              </Link>
+
               {/* Page Title Area */}
-              <div className="mb-12 text-center">
-                <h1 className="text-5xl font-headline font-extralight tracking-tighter text-white mb-3">
+              <div className="mb-12">
+                <h1 className="text-6xl font-headline font-extralight tracking-tighter text-white mb-3">
                   Initialize New <span className="text-primary font-bold">Resoclass</span>
                 </h1>
                 <p className="text-on-surface-variant text-lg font-light tracking-wide opacity-80">Feed raw data into the Resonance Engine to synthesize a new intelligence cluster.</p>
               </div>
 
               {/* High Fidelity Ingestion Box */}
-              <div className="glass-panel rounded-[2.5rem] border-white/10 p-10 md:p-16 max-w-4xl mx-auto shadow-2xl relative overflow-hidden">
+              <div className="glass-panel rounded-[2.5rem] border-white/10 p-10 md:p-16 max-w-4xl mx-auto shadow-2xl relative overflow-hidden bg-black/40">
                 {/* Glow Decor */}
                 <div className="absolute -top-24 -right-24 w-64 h-64 bg-primary/10 blur-[100px] rounded-full"></div>
                 <div className="absolute -bottom-24 -left-24 w-64 h-64 bg-primary/5 blur-[80px] rounded-full"></div>
+                
                 <div className="relative z-10 space-y-12">
                   {/* Input Field */}
                   <div className="space-y-4">
-                    <label className="block text-[10px] font-black text-white/40 uppercase tracking-[0.4em] ml-2">Resoclass Identifier</label>
-                    <div className="relative">
-                      <span className="material-symbols-outlined absolute left-6 top-1/2 -translate-y-1/2 text-primary/60 text-xl">label</span>
+                    <label className="block text-[10px] font-black text-primary uppercase tracking-[0.4em] ml-2">Resoclass Identifier</label>
+                    <div className="relative group">
+                      <span className="material-symbols-outlined absolute left-6 top-1/2 -translate-y-1/2 text-white/20 group-focus-within:text-primary transition-colors">label</span>
                       <input 
-                        className="w-full bg-white/[0.03] rounded-2xl px-16 py-6 border border-white/10 focus:border-primary/40 focus:ring-1 focus:ring-primary/20 transition-all text-xl text-white placeholder:text-white/10 font-light" 
+                        className="w-full bg-white/[0.03] rounded-2xl px-16 py-6 border border-white/10 focus:border-primary/40 focus:ring-0 transition-all text-xl text-white placeholder:text-white/10 font-light outline-none" 
                         placeholder="e.g. Neural Synapse Mapping V2" 
                         type="text" 
                         value={className}
@@ -162,35 +174,64 @@ export default function NewResoclassPage() {
 
                   {/* Neural Ingestion Zone */}
                   <div className="space-y-4">
-                    <label className="block text-[10px] font-black text-white/40 uppercase tracking-[0.4em] ml-2">Neural Ingestion Zone</label>
+                    <label className="block text-[10px] font-black text-primary uppercase tracking-[0.4em] ml-2">Neural Ingestion Zone</label>
                     <input 
                       type="file" 
                       className="hidden" 
                       ref={fileInputRef}
                       onChange={handleFileChange}
+                      multiple
+                      accept=".json,.ndata,.csv"
                     />
                     <div 
                       onClick={handleZoneClick}
-                      className="group relative flex flex-col items-center justify-center border-2 border-dashed border-white/10 hover:border-primary/40 rounded-[2rem] bg-white/[0.02] hover:bg-primary/[0.03] transition-all duration-500 py-20 px-8 cursor-pointer overflow-hidden"
+                      className="ingestion-zone rounded-[2rem] p-16 flex flex-col items-center justify-center text-center cursor-pointer transition-all duration-500 group overflow-hidden relative min-h-[300px]"
                     >
-                      <div className="relative z-10 flex flex-col items-center text-center">
+                      <div className="relative z-10 flex flex-col items-center">
                         <div className={`w-20 h-20 rounded-2xl bg-primary/10 flex items-center justify-center mb-8 border border-primary/20 group-hover:scale-110 transition-transform duration-500 shadow-[0_0_30px_rgba(76,174,84,0.1)] ${isSubmitting ? 'animate-spin' : ''}`}>
                           <span className="material-symbols-outlined text-4xl text-primary animate-pulse">
-                            {isSubmitting ? 'sync' : (selectedFile ? 'check_circle' : 'upload_file')}
+                            {isSubmitting ? 'sync' : (selectedFiles.length > 0 ? 'check_circle' : 'cloud_upload')}
                           </span>
                         </div>
-                        <h3 className="text-xl font-headline font-bold text-white mb-2 tracking-tight">
-                          {isSubmitting ? 'Synthesizing...' : (selectedFile ? selectedFile.name : "Drop data streams here")}
-                        </h3>
-                        <p className="text-on-surface-variant text-sm font-light max-w-xs leading-relaxed">
-                          {selectedFile ? `File size: ${(selectedFile.size / 1024).toFixed(2)} KB` : "Drag and drop your research files, datasets, or neural logs to begin the synthesis process."}
-                        </p>
-                        {!selectedFile && !isSubmitting && (
-                          <div className="mt-8 flex gap-4">
-                            <span className="px-4 py-2 rounded-lg bg-white/5 border border-white/10 text-[10px] font-bold text-white/40 uppercase tracking-widest">CSV</span>
-                            <span className="px-4 py-2 rounded-lg bg-white/5 border border-white/10 text-[10px] font-bold text-white/40 uppercase tracking-widest">JSON</span>
-                            <span className="px-4 py-2 rounded-lg bg-white/5 border border-white/10 text-[10px] font-bold text-white/40 uppercase tracking-widest">LOG</span>
-                          </div>
+                        
+                        {selectedFiles.length > 0 ? (
+                           <div className="w-full max-w-md">
+                              <h3 className="text-xl font-headline font-bold text-white mb-6 group-hover:text-primary transition-colors">
+                                {isSubmitting ? 'Synthesizing...' : `${selectedFiles.length} Sources Ready`}
+                              </h3>
+                              <div className="space-y-3 max-h-[200px] overflow-y-auto custom-scrollbar pr-2">
+                                {selectedFiles.map((file, idx) => (
+                                  <div key={idx} className="flex items-center justify-between bg-white/5 p-4 rounded-xl border border-white/5 hover:border-primary/20 transition-all group/file">
+                                    <div className="flex items-center gap-3 min-w-0">
+                                      <span className="material-symbols-outlined text-primary text-lg">description</span>
+                                      <span className="text-xs text-white/70 truncate font-medium">{file.name}</span>
+                                    </div>
+                                    <button 
+                                      onClick={(e) => { e.stopPropagation(); removeFile(idx); }}
+                                      className="text-white/20 hover:text-red-400 transition-colors"
+                                    >
+                                      <span className="material-symbols-outlined text-sm">close</span>
+                                    </button>
+                                  </div>
+                                ))}
+                              </div>
+                           </div>
+                        ) : (
+                          <>
+                            <h3 className="text-2xl font-headline font-bold text-white mb-4 transition-colors group-hover:text-primary">
+                              {isSubmitting ? 'Synthesizing...' : "Stream Data Into Engine"}
+                            </h3>
+                            <p className="text-on-surface-variant max-w-sm mx-auto font-light leading-relaxed">
+                              Drag and drop neural data files, knowledge graphs, or research datasets here to begin synthesis.
+                            </p>
+                            {!isSubmitting && (
+                              <div className="mt-8 flex gap-4">
+                                <span className="px-4 py-2 rounded-lg bg-white/5 border border-white/10 text-[10px] font-bold text-white/40 uppercase tracking-widest">CSV</span>
+                                <span className="px-4 py-2 rounded-lg bg-white/5 border border-white/10 text-[10px] font-bold text-white/40 uppercase tracking-widest">JSON</span>
+                                <span className="px-4 py-2 rounded-lg bg-white/5 border border-white/10 text-[10px] font-bold text-white/40 uppercase tracking-widest">NDATA</span>
+                              </div>
+                            )}
+                          </>
                         )}
                       </div>
                       {/* Scanning Animation Overlay */}
@@ -198,19 +239,32 @@ export default function NewResoclassPage() {
                         <div className="absolute top-0 left-0 w-full h-[2px] bg-gradient-to-r from-transparent via-primary/50 to-transparent animate-[scan_3s_linear_infinite]"></div>
                       </div>
                     </div>
+
+                    {/* Add Source Button */}
+                    {selectedFiles.length > 0 && !isSubmitting && (
+                      <div className="flex justify-center pt-4">
+                        <button 
+                          onClick={handleZoneClick}
+                          className="glass-panel py-3 px-8 flex items-center gap-3 text-primary border border-primary/20 bg-primary/5 rounded-xl hover:bg-primary/10 hover:border-primary/40 transition-all duration-300 text-[10px] font-black uppercase tracking-[0.2em]"
+                        >
+                          <span className="material-symbols-outlined text-lg">add</span>
+                          <span>Add Source</span>
+                        </button>
+                      </div>
+                    )}
                   </div>
 
                   {/* Action Button */}
-                  <div className="pt-4 flex justify-center">
+                  <div className="pt-4">
                     <button 
                       onClick={handleSubmit}
-                      disabled={!className || isSubmitting}
-                      className="group relative overflow-hidden bg-primary px-16 py-5 rounded-2xl transition-all duration-300 hover:shadow-[0_0_50px_rgba(76,174,84,0.5)] active:scale-95 disabled:opacity-50"
+                      disabled={!className || isSubmitting || selectedFiles.length === 0}
+                      className="w-full group relative overflow-hidden bg-primary px-16 py-6 rounded-2xl transition-all duration-300 hover:shadow-[0_0_50px_rgba(76,174,84,0.5)] active:scale-95 disabled:opacity-50"
                     >
                       <div className="absolute inset-0 bg-white/10 translate-y-full group-hover:translate-y-0 transition-transform duration-300"></div>
-                      <span className="relative flex items-center gap-3 text-on-primary font-black uppercase tracking-[0.2em] text-xs">
-                        <span className="material-symbols-outlined text-lg">{isSubmitting ? 'hourglass_empty' : 'bolt'}</span>
-                        {isSubmitting ? 'Processing...' : 'Create New Resoclass'}
+                      <span className="relative flex items-center justify-center gap-3 text-on-primary font-black uppercase tracking-[0.4em] text-sm">
+                        <span className="material-symbols-outlined text-xl">{isSubmitting ? 'hourglass_empty' : 'rocket_launch'}</span>
+                        {isSubmitting ? 'ESTABLISHING NODES...' : 'Synthesize Resoclass'}
                       </span>
                     </button>
                   </div>

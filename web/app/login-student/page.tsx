@@ -26,26 +26,13 @@ export default function StudentLoginPage() {
       <header className="w-full p-6 md:px-12 flex justify-between items-center z-50 shrink-0 bg-transparent border-b border-white/5">
         <div className="flex items-center gap-2.5">
           <Link href="/" className="flex items-center gap-4 cursor-pointer">
-            <img 
-              alt="Resonance Logo" 
-              className="h-12 w-auto object-contain" 
-              src="https://lh3.googleusercontent.com/aida/ADBb0ujPO1xV8U8fNtkLCpldjB6htjAn_tM2mVqsSxZdMWzkwI_P4wE-14VP7l6E0JPaAzYWcNjFIgbkMwqvk9fQBxQzHIrpmRNJM6uPQwO4v1_Ls-E0LQ_Od1NRkRHZBx3sASjVh5MMXigci0QkHWTMMM9HJ1K0mrPVTyk_1uP78WdEl7UehFR5F0azbFhHCz_aIMR5Xoo78uRQEEJB766HiXMRrfurVjlNpM-FjEir_wTzFikUokCpjBMnpSCaOtXZWjPemryrtJXkOQ" 
-            />
+
             <span className="font-headline font-extrabold text-lg tracking-tight text-white">
               Resonance <span className="text-primary text-glow-primary">Engine</span>
             </span>
           </Link>
         </div>
-        <div className="hidden md:flex gap-10 items-center">
-          <nav className="flex gap-8 items-center">
-            <a className="text-[10px] uppercase tracking-[0.25em] font-bold text-on-surface/60 hover:text-primary transition-all duration-300" href="#">Documentation</a>
-            <a className="text-[10px] uppercase tracking-[0.25em] font-bold text-on-surface/60 hover:text-primary transition-all duration-300" href="#">Network Support</a>
-            <div className="h-4 w-[1px] bg-white/10 mx-2"></div>
-            <button className="px-4 py-2 rounded-lg bg-white/5 border border-white/10 text-[10px] font-bold uppercase tracking-widest text-white hover:bg-white/10 transition-all">
-              System Status
-            </button>
-          </nav>
-        </div>
+    
       </header>
 
       <main className="flex-1 w-full flex flex-col items-center justify-center p-6 min-h-0 z-10">
@@ -53,7 +40,7 @@ export default function StudentLoginPage() {
         <div className="glass-panel w-full max-w-lg p-10 md:p-12 rounded-3xl relative overflow-hidden flex flex-col" style={{ backdropFilter: 'blur(40px)', WebkitBackdropFilter: 'blur(40px)' }}>
           {/* Subtle Glow */}
           <div className="absolute -top-24 -right-24 w-64 h-64 bg-primary/10 blur-[100px] rounded-full pointer-events-none"></div>
-          
+
           <div className="relative z-10 flex flex-col h-full">
             <header className="mb-8 text-center">
               <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-white/5 border border-white/10 text-primary text-[10px] font-bold uppercase tracking-[0.2em] mb-4">
@@ -75,10 +62,10 @@ export default function StudentLoginPage() {
                 </label>
                 <div className="relative flex items-center border-b border-white/10 group-focus-within:border-primary transition-all duration-500">
                   <span className="material-symbols-outlined text-on-surface/30 group-focus-within:text-primary transition-colors pr-3">alternate_email</span>
-                  <input 
-                    className="w-full bg-transparent border-none py-2.5 px-0 text-on-surface font-body placeholder:text-on-surface/20 focus:ring-0 transition-all text-sm outline-none" 
-                    placeholder="scholar@resonance.edu" 
-                    type="email" 
+                  <input
+                    className="w-full bg-transparent border-none py-2.5 px-0 text-on-surface font-body placeholder:text-on-surface/20 focus:ring-0 transition-all text-sm outline-none"
+                    placeholder="scholar@resonance.edu"
+                    type="email"
                   />
                 </div>
               </div>
@@ -93,10 +80,10 @@ export default function StudentLoginPage() {
                 </div>
                 <div className="relative flex items-center border-b border-white/10 group-focus-within:border-primary transition-all duration-500">
                   <span className="material-symbols-outlined text-on-surface/30 group-focus-within:text-primary transition-colors pr-3">lock_open</span>
-                  <input 
-                    className="w-full bg-transparent border-none py-2.5 px-0 text-on-surface font-body placeholder:text-on-surface/20 focus:ring-0 transition-all text-sm outline-none" 
-                    placeholder="••••••••••••" 
-                    type="password" 
+                  <input
+                    className="w-full bg-transparent border-none py-2.5 px-0 text-on-surface font-body placeholder:text-on-surface/20 focus:ring-0 transition-all text-sm outline-none"
+                    placeholder="••••••••••••"
+                    type="password"
                   />
                 </div>
               </div>

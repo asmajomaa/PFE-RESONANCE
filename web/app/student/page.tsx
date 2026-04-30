@@ -11,63 +11,97 @@ interface Resoroom {
 }
 
 const INITIAL_ROOMS: Resoroom[] = [
-  { id: 1, title: "Neural Network Synapse Mapping", img: "https://lh3.googleusercontent.com/aida-public/AB6AXuBDeRzAMRfTTSFSjYv4BCw1n1mtlbF8Er5MwZst6wPSx_CD16FDTA6FqFejCmS7HltuHecRgIj_e8Y-yz9YfkzvH0pTO7aUsRTAXqzVhUsvy-XiQC5d4fDwkYqPAmFGAVBvw1NqMxGT2Rr5tGqCzNU6Q9CkYha34kZPi3l5cGtumbgjEDDHwEzubJ13YWzjLd4qjX3ieT5rkw7DsyajmB2SBm0UMPQGVkQe2gi0Z7rzIHYM-bkqjJs-6LzAR7mUYT1bXw3_ioxmcYop" },
-  { id: 2, title: "Quantum Entanglement Study", img: "https://lh3.googleusercontent.com/aida-public/AB6AXuBDeRzAMRfTTSFSjYv4BCw1n1mtlbF8Er5MwZst6wPSx_CD16FDTA6FqFejCmS7HltuHecRgIj_e8Y-yz9YfkzvH0pTO7aUsRTAXqzVhUsvy-XiQC5d4fDwkYqPAmFGAVBvw1NqMxGT2Rr5tGqCzNU6Q9CkYha34kZPi3l5cGtumbgjEDDHwEzubJ13YWzjLd4qjX3ieT5rkw7DsyajmB2SBm0UMPQGVkQe2gi0Z7rzIHYM-bkqjJs-6LzAR7mUYT1bXw3_ioxmcYop" },
-  { id: 3, title: "Biomedical Resonance Analytics", img: "https://lh3.googleusercontent.com/aida-public/AB6AXuBDeRzAMRfTTSFSjYv4BCw1n1mtlbF8Er5MwZst6wPSx_CD16FDTA6FqFejCmS7HltuHecRgIj_e8Y-yz9YfkzvH0pTO7aUsRTAXqzVhUsvy-XiQC5d4fDwkYqPAmFGAVBvw1NqMxGT2Rr5tGqCzNU6Q9CkYha34kZPi3l5cGtumbgjEDDHwEzubJ13YWzjLd4qjX3ieT5rkw7DsyajmB2SBm0UMPQGVkQe2gi0Z7rzIHYM-bkqjJs-6LzAR7mUYT1bXw3_ioxmcYop" }
+  { 
+    id: 1, 
+    title: "Neural Network Synapse Mapping", 
+    img: "https://lh3.googleusercontent.com/aida-public/AB6AXuDqIaOeAdkoyXd-MDn_Dv1sXs4g0Cn4wXkFR3d2fkkFPn4r08qY09xJ4cu9iaKcVxrmDXDmi74MGFyg3J2KO5Jv4SsgumffiWzH4bSWh-8fveoFzzhL0YEfoJ2Tkjm5Wm-KJTjyP6afoEBoiUvNH1zxvJ83003YWw7vrpIrI3-gGqAAVWkOahVah2i5Le40C36vBhl2_VTSKR58mGt9Of7CMQ1AKZ87y15En-BVAQ7ZwtF7pzCUNK6ldXQchAs6Iou8FAN0PoitHVYw" 
+  },
+  { 
+    id: 2, 
+    title: "Quantum Entanglement Study", 
+    img: "https://lh3.googleusercontent.com/aida-public/AB6AXuAIN3uWbWkNPsYutCuT_QqeqVxkOZqeiLPEA99XKMDits09RFLF9dCVpn0FppTN5yNvSRcnwv1CKPWwTnSlBDmMmn8_ZUPv_nYWgA4zdyuJnR6orzajjwu7tYmTJb7Pn0lWYOmamp4z7Lvq8ZwyNauX4MPIeCE9okP-eRZOMrtRJXGd0E1UoYMut2fhBHKOakUKVc3MUYr0Nnwb2lQxiAhc4aD7AHt-XWaTf967Fe3GqWWQjTLZB4PTri0VlSkxphvVcfdWBX8CM014" 
+  },
+  { 
+    id: 3, 
+    title: "Biomedical Resonance", 
+    img: "https://lh3.googleusercontent.com/aida-public/AB6AXuAxP9vUOfpw-cL_YLjwsWdUdvda15tzIilAg0IGu-oozHoT8JrDasLUAB3tA8nL4UvsuLq8NvXUrYOa_7gJMIP-gbmmjJRnRczO7QD7TkU-dOEaoc7yyUUB9HrE_llDhhAULWIOPLQZPFh7wil7_mZDsaVKL1HTlkTcZWgBKNcCPlyVbYVHRT5fpc751GfrgQ3F3su4jS8S6i1wTDnqB4c4nQdA-aK0GtBxrF2qeKLzakgkySMs46uh8oCtzBwQnbFlVAxwDgUwLJWG" 
+  }
 ];
 
 export default function StudentDashboard() {
   const [activeMenu, setActiveMenu] = useState<string | number | null>(null);
   const [resorooms, setResorooms] = useState<Resoroom[]>(INITIAL_ROOMS);
+  const [editingId, setEditingId] = useState<string | number | null>(null);
+  const [editTitle, setEditTitle] = useState("");
 
-  // Parallax effect and loading from localStorage
   useEffect(() => {
-    // Load custom rooms
+    // Load rooms from localStorage
     const saved = localStorage.getItem('reso_rooms');
     if (saved) {
-      try {
-        const customRooms = JSON.parse(saved);
-        setResorooms([...INITIAL_ROOMS, ...customRooms]);
-      } catch (e) {
-        console.error("Failed to parse saved rooms");
-      }
+      setResorooms(JSON.parse(saved));
+    } else {
+      // If no saved data, use initial rooms and save them
+      setResorooms(INITIAL_ROOMS);
+      localStorage.setItem('reso_rooms', JSON.stringify(INITIAL_ROOMS));
     }
 
-    const bg = document.querySelector('.bg-fixed-image') as HTMLElement;
+    const handleClickOutside = (e: MouseEvent) => {
+      const target = e.target as HTMLElement;
+      if (!target.closest('.context-menu-container')) {
+        setActiveMenu(null);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    
     const handleMouseMove = (e: MouseEvent) => {
       const moveX = (e.clientX - window.innerWidth / 2) * 0.003;
       const moveY = (e.clientY - window.innerHeight / 2) * 0.003;
+      const bg = document.querySelector('.bg-fixed-image') as HTMLElement;
       if (bg) bg.style.transform = `translate(${moveX}px, ${moveY}px)`;
     };
     document.addEventListener('mousemove', handleMouseMove);
 
-    // Close menu when clicking outside
-    const handleClickOutside = () => setActiveMenu(null);
-    document.addEventListener('click', handleClickOutside);
-
     return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
       document.removeEventListener('mousemove', handleMouseMove);
-      document.removeEventListener('click', handleClickOutside);
     };
   }, []);
 
   const toggleMenu = (e: React.MouseEvent, id: string | number) => {
+    e.preventDefault();
     e.stopPropagation();
     setActiveMenu(activeMenu === id ? null : id);
   };
 
   const handleDelete = (id: string | number) => {
+    if (!window.confirm("Are you sure you want to delete this ResoRoom? This action cannot be undone.")) return;
     const updated = resorooms.filter(r => r.id !== id);
     setResorooms(updated);
-    // Also update localStorage if it was a custom one
-    const saved = localStorage.getItem('reso_rooms');
-    if (saved) {
-      try {
-        const customRooms = JSON.parse(saved);
-        const filteredCustom = customRooms.filter((r: any) => r.id !== id);
-        localStorage.setItem('reso_rooms', JSON.stringify(filteredCustom));
-      } catch (e) {}
+    localStorage.setItem('reso_rooms', JSON.stringify(updated));
+    setActiveMenu(null);
+  };
+
+  const startRename = (id: string | number, currentTitle: string) => {
+    setEditingId(id);
+    setEditTitle(currentTitle);
+    setActiveMenu(null);
+  };
+
+  const saveRename = () => {
+    if (editingId && editTitle.trim()) {
+      const updated = resorooms.map(r => 
+        r.id === editingId ? { ...r, title: editTitle.trim() } : r
+      );
+      setResorooms(updated);
+      localStorage.setItem('reso_rooms', JSON.stringify(updated));
     }
+    setEditingId(null);
+    setEditTitle("");
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === 'Enter') saveRename();
+    if (e.key === 'Escape') setEditingId(null);
   };
 
   return (
@@ -81,12 +115,12 @@ export default function StudentDashboard() {
         <aside className="hidden md:flex flex-col w-72 bg-black/20 border-r border-white/5 relative z-20 backdrop-blur-xl sticky top-0 h-screen">
           <div className="flex flex-col h-full py-8">
             {/* Logo Branding */}
-            <Link href="/" className="flex items-center gap-4 px-8 mb-10 cursor-pointer group">
-              <div className="w-10 h-10 rounded-xl bg-primary/10 flex items-center justify-center border border-primary/20 shadow-[0_0_15px_rgba(76,174,84,0.2)] group-hover:border-primary/40 transition-all">
+            <div className="flex items-center gap-4 px-8 mb-10">
+              <div className="w-10 h-10 rounded-xl bg-primary/10 flex items-center justify-center border border-primary/20 shadow-[0_0_15px_rgba(76,174,84,0.2)]">
                 <span className="material-symbols-outlined text-primary text-2xl animate-float">blur_on</span>
               </div>
               <span className="text-[10px] font-black tracking-[0.4em] text-white font-headline drop-shadow-[0_0_8px_rgba(76,174,84,0.4)] leading-tight">RESONANCE ENGINE</span>
-            </Link>
+            </div>
 
             {/* Navigation */}
             <nav className="flex-1 space-y-1 px-6 overflow-y-auto custom-scrollbar">
@@ -151,7 +185,7 @@ export default function StudentDashboard() {
               {/* Page Title Area */}
               <div className="mb-12">
                 <h1 className="text-5xl font-headline font-extralight tracking-tighter text-white mb-3">
-                  Reso<span className="text-primary font-bold">Room</span>
+                  Reso<span className="text-[#4cae54] font-bold">Room</span>
                 </h1>
                 <p className="text-on-surface-variant text-lg font-light tracking-wide opacity-80">Explore and manage your synthesized intelligence clusters in the observatory.</p>
               </div>
@@ -161,7 +195,7 @@ export default function StudentDashboard() {
                 <div className="flex-1 w-full relative">
                   <span className="material-symbols-outlined absolute left-6 top-1/2 -translate-y-1/2 text-primary text-xl">search</span>
                   <input 
-                    className="w-full bg-white/5 rounded-2xl px-16 py-5 border border-white/10 focus:border-primary/40 focus:ring-0 transition-all text-sm text-white placeholder:text-white/20 backdrop-blur-xl" 
+                    className="w-full bg-white/5 rounded-2xl px-16 py-5 border border-white/10 focus:border-primary/40 focus:ring-0 transition-all text-sm text-white placeholder:text-white/20 backdrop-blur-xl outline-none" 
                     placeholder="Search across your intelligence network..." 
                     type="text" 
                   />
@@ -197,38 +231,52 @@ export default function StudentDashboard() {
                 </Link>
 
                 {resorooms.map((card) => (
-                  <div key={card.id} className="glass-panel glass-panel-hover rounded-[2.5rem] group cursor-pointer flex flex-col overflow-hidden aspect-square relative">
-                    <div className="absolute inset-0 z-0">
-                      <img 
-                        alt={card.title}
-                        className="w-full h-full object-cover grayscale opacity-40 transition-all duration-700 group-hover:scale-110 group-hover:grayscale-0 group-hover:opacity-60" 
-                        src={card.img}
-                      />
-                      <div className="absolute inset-0 bg-gradient-to-t from-[#08090a] via-[#08090a]/40 to-transparent"></div>
-                    </div>
-                    <div className="relative z-10 flex flex-col h-full p-12">
-                      <div className="flex justify-end items-start mb-auto relative">
+                  <div 
+                    key={card.id} 
+                    className="glass-panel glass-panel-hover rounded-[2.5rem] group cursor-pointer flex flex-col overflow-hidden aspect-square relative"
+                  >
+                    {/* Background Link - Covers the card but lower z-index */}
+                    <Link href={`/student/resoroom/${card.id}`} className="absolute inset-0 z-0">
+                      <div className="absolute inset-0">
+                        <img 
+                          alt={card.title}
+                          className="w-full h-full object-cover grayscale opacity-40 transition-all duration-700 group-hover:scale-110 group-hover:grayscale-0 group-hover:opacity-60" 
+                          src={card.img}
+                        />
+                        <div className="absolute inset-0 bg-gradient-to-t from-[#08090a] via-[#08090a]/40 to-transparent"></div>
+                      </div>
+                    </Link>
+
+                    {/* Content Overlay - High z-index to stay above Link */}
+                    <div className="relative z-10 flex flex-col h-full p-12 pointer-events-none context-menu-container">
+                      <div className="flex justify-end items-start mb-auto relative pointer-events-auto">
                         <button 
                           onClick={(e) => toggleMenu(e, card.id)}
-                          className="w-10 h-10 rounded-full flex items-center justify-center bg-white/5 hover:bg-white/20 transition-colors border border-white/10"
+                          className={`w-10 h-10 rounded-full flex items-center justify-center transition-all border border-white/10 relative z-50 ${activeMenu === card.id ? 'bg-primary text-white border-primary shadow-[0_0_15px_rgba(76,174,84,0.4)]' : 'bg-white/5 text-white/50 hover:bg-white/20'}`}
                         >
-                          <span className="material-symbols-outlined text-xl text-white/50">more_horiz</span>
+                          <span className="material-symbols-outlined text-xl">more_horiz</span>
                         </button>
                         
                         {activeMenu === card.id && (
-                          <div className="absolute top-12 right-0 w-48 glass-panel border-white/10 rounded-2xl overflow-hidden z-20 animate-in fade-in slide-in-from-top-2 duration-200">
+                          <div className="absolute top-12 right-0 w-48 glass-panel border-white/10 rounded-2xl overflow-hidden z-[100] animate-in fade-in slide-in-from-top-2 duration-200 shadow-2xl shadow-black/50 pointer-events-auto">
                             <div className="p-2 space-y-1">
-                              <button className="w-full flex items-center gap-3 px-4 py-2.5 rounded-xl hover:bg-white/10 text-white/70 hover:text-white transition-all text-left">
+                              <button 
+                                onClick={(e) => { e.stopPropagation(); startRename(card.id, card.title); }}
+                                className="w-full flex items-center gap-3 px-4 py-2.5 rounded-xl hover:bg-white/10 text-white/70 hover:text-white transition-all text-left"
+                              >
                                 <span className="material-symbols-outlined text-sm">edit</span>
-                                <span className="text-[10px] font-black uppercase tracking-widest">Edit</span>
+                                <span className="text-[10px] font-black uppercase tracking-widest">Rename</span>
                               </button>
-                              <button className="w-full flex items-center gap-3 px-4 py-2.5 rounded-xl hover:bg-white/10 text-white/70 hover:text-white transition-all text-left">
+                              <button 
+                                onClick={(e) => e.stopPropagation()}
+                                className="w-full flex items-center gap-3 px-4 py-2.5 rounded-xl hover:bg-white/10 text-white/70 hover:text-white transition-all text-left"
+                              >
                                 <span className="material-symbols-outlined text-sm">add</span>
                                 <span className="text-[10px] font-black uppercase tracking-widest">Add Node</span>
                               </button>
                               <div className="h-px bg-white/10 my-1 mx-2"></div>
                               <button 
-                                onClick={() => handleDelete(card.id)}
+                                onClick={(e) => { e.stopPropagation(); handleDelete(card.id); }}
                                 className="w-full flex items-center gap-3 px-4 py-2.5 rounded-xl hover:bg-red-500/20 text-red-400 transition-all text-left"
                               >
                                 <span className="material-symbols-outlined text-sm">delete</span>
@@ -238,8 +286,21 @@ export default function StudentDashboard() {
                           </div>
                         )}
                       </div>
-                      <div className="mt-auto">
-                        <h3 className="font-headline font-bold text-white leading-tight group-hover:text-primary transition-colors tracking-tight text-xl">{card.title}</h3>
+                      
+                      <div className="mt-auto pointer-events-auto">
+                        {editingId === card.id ? (
+                          <input
+                            autoFocus
+                            className="w-full bg-white/10 border border-primary/40 rounded-lg px-4 py-2 text-white text-xl font-headline font-bold outline-none focus:ring-2 focus:ring-primary/20 relative z-50"
+                            value={editTitle}
+                            onChange={(e) => setEditTitle(e.target.value)}
+                            onBlur={saveRename}
+                            onKeyDown={handleKeyDown}
+                            onClick={(e) => e.stopPropagation()}
+                          />
+                        ) : (
+                          <h3 className="font-headline font-bold text-white leading-tight group-hover:text-primary transition-colors tracking-tight text-xl">{card.title}</h3>
+                        )}
                       </div>
                     </div>
                   </div>

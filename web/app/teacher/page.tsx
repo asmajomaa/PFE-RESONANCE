@@ -1,249 +1,253 @@
-'use client';
+"use client";
 
-import React, { useState, useEffect } from 'react';
-import ProtectedRoute from '../components/Auth/ProtectedRoute';
-import { useAuth } from '../context/AuthContext';
-import Link from 'next/link';
-import dynamic from 'next/dynamic';
-import UserDropdown from '../components/UserDropdown';
+import React, { useState, useEffect } from "react";
+import Link from "next/link";
+import dynamic from "next/dynamic";
+import UserDropdown from "../components/UserDropdown";
 
-const ForceGraph3D = dynamic(() => import('react-force-graph-3d'), { ssr: false });
+// Using dynamic import for the 3D graph as it's heavy and requires client-side only
+const ForceGraph3D = dynamic(() => import("react-force-graph-3d"), { ssr: false });
 
 export default function TeacherDashboard() {
-  const { user, logout, token } = useAuth();
-  const [graphData, setGraphData] = useState({ nodes: [], links: [] });
-  const [activeTab, setActiveTab] = useState('command');
+  const [resoclasses, setResoclasses] = useState<any[]>([]);
+  const [activeMenu, setActiveMenu] = useState<number | null>(null);
   const [heatmapEnabled, setHeatmapEnabled] = useState(true);
-  const [activeMenu, setActiveMenu] = useState<string | null>(null);
-
-  const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
+  const [graphData, setGraphData] = useState({ 
+    nodes: [
+      { id: '1', label: 'Quantum Physics', val: 20, group: 1 },
+      { id: '2', label: 'Neural Networks', val: 15, group: 2 },
+      { id: '3', label: 'Thermodynamics', val: 12, group: 1 },
+      { id: '4', label: 'Calculus', val: 18, group: 3 }
+    ], 
+    links: [
+      { source: '1', target: '2' },
+      { source: '2', target: '3' },
+      { source: '3', target: '4' },
+      { source: '4', target: '1' }
+    ] 
+  });
 
   useEffect(() => {
-    const fetchGraph = async () => {
-      try {
-        const response = await fetch(`${API_URL}/graph`, {
-          headers: { 'Authorization': `Bearer ${token}` }
-        });
-        if (response.ok) {
-          const data = await response.json();
-          // Backend returns {nodes, links}
-          setGraphData(data);
-        }
-      } catch (err) {
-        console.error('Failed to fetch graph:', err);
-      }
+    // Load classes from localStorage
+    const saved = localStorage.getItem('reso_classes');
+    if (saved) {
+      setResoclasses(JSON.parse(saved));
+    } else {
+      const initialClasses = [
+        { id: 1, title: "Advanced Quantum Mechanics", img: "https://images.unsplash.com/photo-1635070041078-e363dbe005cb?auto=format&fit=crop&q=80&w=800" },
+        { id: 2, title: "Neural Network Synthesis", img: "https://images.unsplash.com/photo-1677442136019-21780ecad995?auto=format&fit=crop&q=80&w=800" }
+      ];
+      setResoclasses(initialClasses);
+      localStorage.setItem('reso_classes', JSON.stringify(initialClasses));
+    }
+
+    // Parallax effect for immersive background
+    const bg = document.querySelector('.bg-fixed-image') as HTMLElement;
+    const handleMouseMove = (e: MouseEvent) => {
+      const moveX = (e.clientX - window.innerWidth / 2) * 0.003;
+      const moveY = (e.clientY - window.innerHeight / 2) * 0.003;
+      if (bg) bg.style.transform = `translate(${moveX}px, ${moveY}px)`;
     };
-    if (token) fetchGraph();
+    document.addEventListener('mousemove', handleMouseMove);
+    return () => document.removeEventListener('mousemove', handleMouseMove);
+  }, []);
 
-    const handleClickOutside = () => setActiveMenu(null);
-    document.addEventListener('click', handleClickOutside);
-    return () => document.removeEventListener('click', handleClickOutside);
-  }, [token, API_URL]);
-
-  const toggleMenu = (e: React.MouseEvent, id: string) => {
+  const toggleMenu = (e: React.MouseEvent, id: number) => {
     e.stopPropagation();
     setActiveMenu(activeMenu === id ? null : id);
   };
 
-  return (
-    <ProtectedRoute allowedRoles={['teacher']}>
-      <div className="font-display bg-[#0a0c10] text-slate-100 h-screen overflow-hidden flex">
-        {/* Sidebar */}
-        <aside className="w-72 flex flex-col border-r border-[#4cae54]/20 bg-[#11211d]/40 backdrop-blur-xl h-full z-20">
-          <div className="p-6 border-b border-[#4cae54]/20">
-            <div className="flex items-center gap-3">
-              <div className="size-10 bg-[#4cae54] rounded-lg flex items-center justify-center text-white shadow-lg shadow-[#4cae54]/20">
-                <span className="material-symbols-outlined">waves</span>
-              </div>
-              <div>
-                <h1 className="text-lg font-bold leading-none">Resonance</h1>
-                <p className="text-[#4cae54] text-[10px] font-black uppercase tracking-widest mt-1">Moderator v1.0</p>
-              </div>
-            </div>
-          </div>
+  const deleteClass = (id: number) => {
+    const updated = resoclasses.filter(c => c.id !== id);
+    setResoclasses(updated);
+    localStorage.setItem('reso_classes', JSON.stringify(updated));
+    setActiveMenu(null);
+  };
 
-          <nav className="flex-1 overflow-y-auto p-4 space-y-6">
-            <div className="space-y-1">
-              <button className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg bg-[#4cae54] text-white shadow-lg shadow-[#4cae54]/10">
-                <span className="material-symbols-outlined">dashboard</span>
-                <span className="text-sm font-semibold">Command Center</span>
-              </button>
-              <Link href="/teacher/upload" className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-slate-400 hover:bg-[#4cae54]/10 hover:text-[#4cae54] transition-all">
-                <span className="material-symbols-outlined">upload_file</span>
-                <span className="text-sm font-semibold">Upload Materials</span>
+  return (
+    <div className="bg-surface text-on-surface selection:bg-primary/30 selection:text-primary min-h-screen">
+      {/* Background Layers */}
+      <div className="fixed inset-0 bg-fixed-image -z-20"></div>
+      <div className="fixed inset-0 bg-[radial-gradient(circle_at_50%_50%,rgba(76,174,84,0.1),transparent_70%)] pointer-events-none -z-10 animate-pulse-slow"></div>
+
+      <div className="flex min-h-screen">
+        {/* SideNavBar */}
+        <aside className="hidden md:flex flex-col w-72 bg-black/20 border-r border-white/5 relative z-20 backdrop-blur-xl sticky top-0 h-screen">
+          <div className="flex flex-col h-full py-8">
+            {/* Logo Branding */}
+            <Link href="/" className="flex items-center gap-4 px-8 mb-10 cursor-pointer group">
+              <div className="w-10 h-10 rounded-xl bg-primary/10 flex items-center justify-center border border-primary/20 shadow-[0_0_15px_rgba(76,174,84,0.2)] group-hover:border-primary/40 transition-all">
+                <span className="material-symbols-outlined text-primary text-2xl animate-float">blur_on</span>
+              </div>
+              <span className="text-[10px] font-black tracking-[0.4em] text-white font-headline drop-shadow-[0_0_8px_rgba(76,174,84,0.4)] leading-tight">RESONANCE ENGINE</span>
+            </Link>
+
+            {/* Navigation */}
+            <nav className="flex-1 space-y-1 px-6 overflow-y-auto custom-scrollbar">
+              <Link className="flex items-center gap-3 px-4 py-3 text-primary bg-primary/10 rounded-xl transition-all duration-200 border border-primary/20" href="/teacher">
+                <span className="material-symbols-outlined text-[20px]">dashboard</span>
+                <span className="text-xs font-bold uppercase tracking-widest">Command Center</span>
               </Link>
-              <Link href="/teacher/new-resoclass" className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-slate-400 hover:bg-[#4cae54]/10 hover:text-[#4cae54] transition-all">
-                <span className="material-symbols-outlined">add_circle</span>
-                <span className="text-sm font-semibold">New Resoclass</span>
+              <Link className="flex items-center gap-3 px-4 py-3 text-on-surface/60 hover:text-white hover:bg-white/5 rounded-xl transition-all duration-200" href="/teacher/resoclasses">
+                <span className="material-symbols-outlined text-[20px]">school</span>
+                <span className="text-xs font-bold uppercase tracking-widest">Managed Classes</span>
               </Link>
-              <Link href="/teacher/statistics" className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-slate-400 hover:bg-[#4cae54]/10 hover:text-[#4cae54] transition-all">
-                <span className="material-symbols-outlined">monitoring</span>
-                <span className="text-sm font-semibold">Class Statistics</span>
+              <Link className="flex items-center gap-3 px-4 py-3 text-on-surface/60 hover:text-white hover:bg-white/5 rounded-xl transition-all duration-200" href="/teacher/upload">
+                <span className="material-symbols-outlined text-[20px]">upload_file</span>
+                <span className="text-xs font-bold uppercase tracking-widest">Upload Materials</span>
               </Link>
-              <Link href="/teacher/neural-map" className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-slate-400 hover:bg-[#4cae54]/10 hover:text-[#4cae54] transition-all">
-                <span className="material-symbols-outlined">hub</span>
-                <span className="text-sm font-semibold">Neural Maps</span>
+              <Link className="flex items-center gap-3 px-4 py-3 text-on-surface/60 hover:text-white hover:bg-white/5 rounded-xl transition-all duration-200" href="/teacher/statistics">
+                <span className="material-symbols-outlined text-[20px]">monitoring</span>
+                <span className="text-xs font-bold uppercase tracking-widest">Analytics</span>
               </Link>
-            </div>
+              <Link className="flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-200 text-on-surface/60 hover:text-white hover:bg-white/5" href="/teacher/neural-map">
+                <span className="material-symbols-outlined text-[20px]">hub</span>
+                <span className="text-xs font-bold uppercase tracking-widest">Neural Maps</span>
+              </Link>
+            </nav>
 
             {/* AI Insights Panel */}
-            <div className="bg-[#4cae54]/5 rounded-xl p-4 border border-[#4cae54]/20">
-              <div className="flex items-center justify-between mb-3">
-                <h3 className="text-[10px] font-black uppercase tracking-wider text-[#4cae54]">AI Insights</h3>
+            <div className="mx-6 mb-8 bg-primary/5 rounded-2xl p-5 border border-primary/10">
+              <div className="flex items-center justify-between mb-4">
+                <h3 className="text-[10px] font-black uppercase tracking-widest text-primary">Neural Insights</h3>
                 <span className="flex h-2 w-2 rounded-full bg-orange-500 animate-pulse"></span>
               </div>
               <div className="space-y-3">
-                <div className="p-2 bg-black/40 rounded border border-orange-500/30">
-                  <p className="text-[11px] leading-tight text-slate-300">
-                    <span className="text-orange-400 font-bold">Low Resonance:</span> Student &quot;Aris T.&quot; stuck on Quantum Node.
-                  </p>
-                </div>
-                <div className="p-2 bg-black/40 rounded border border-[#4cae54]/30">
-                  <p className="text-[11px] leading-tight text-slate-300">
-                    <span className="text-[#4cae54] font-bold">Pattern:</span> 80% class moving toward &quot;Dark Matter&quot;.
+                <div className="p-2 bg-black/20 rounded-lg border border-orange-500/20">
+                  <p className="text-[10px] leading-tight text-white/60">
+                    <span className="text-orange-400 font-bold">Low Resonance:</span> 4 students stuck on Node 4A.
                   </p>
                 </div>
               </div>
             </div>
 
-            {/* Student Roster */}
-            <div>
-              <h3 className="px-3 mb-3 text-[10px] font-black uppercase tracking-wider text-slate-500">Student Roster (2)</h3>
-              <div className="space-y-2">
-                {[
-                  { id: '1', name: 'Alex Rivera', status: 'Active • Node 4A', color: 'green' },
-                  { id: '2', name: 'Sarah Chen', status: 'Asking Question', color: 'orange' }
-                ].map((student) => (
-                  <div key={student.id} className="relative group">
-                    <div className={`flex items-center justify-between p-2 rounded-lg hover:bg-[#4cae54]/5 transition-all border border-transparent hover:border-[#4cae54]/20 cursor-pointer`}>
-                      <div className="flex items-center gap-3">
-                        <div className={`size-8 rounded-full ${student.color === 'orange' ? 'bg-orange-500/20' : 'bg-[#4cae54]/20'} flex items-center justify-center`}>
-                          <span className={`material-symbols-outlined text-xs ${student.color === 'orange' ? 'text-orange-500' : 'text-[#4cae54]'}`}>person</span>
-                        </div>
-                        <div>
-                          <p className={`text-xs font-bold ${student.color === 'orange' ? 'text-orange-400' : ''}`}>{student.name}</p>
-                          <p className={`text-[10px] ${student.color === 'orange' ? 'text-orange-400/70' : 'text-slate-500'}`}>{student.status}</p>
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        {student.color === 'orange' ? (
-                          <span className="material-symbols-outlined text-orange-500 text-sm">contact_support</span>
-                        ) : (
-                          <span className="size-2 rounded-full bg-green-500 shadow-[0_0_8px_rgba(34,197,94,0.6)]"></span>
-                        )}
-                        <button 
-                          onClick={(e) => toggleMenu(e, student.id)}
-                          className="opacity-0 group-hover:opacity-100 p-1 hover:bg-white/10 rounded transition-all"
-                        >
-                          <span className="material-symbols-outlined text-xs text-slate-400">more_vert</span>
-                        </button>
-                      </div>
-                    </div>
-
-                    {activeMenu === student.id && (
-                      <div className="absolute top-0 right-[-140px] w-32 glass-panel border border-[#4cae54]/20 rounded-xl overflow-hidden z-30 animate-in fade-in slide-in-from-left-2 duration-200">
-                        <div className="p-1.5 space-y-0.5">
-                          <button className="w-full flex items-center gap-2 px-3 py-1.5 rounded-lg hover:bg-[#4cae54]/10 text-slate-300 hover:text-white transition-all text-left">
-                            <span className="material-symbols-outlined text-xs">edit</span>
-                            <span className="text-[9px] font-black uppercase tracking-widest">Edit</span>
-                          </button>
-                          <button className="w-full flex items-center gap-2 px-3 py-1.5 rounded-lg hover:bg-[#4cae54]/10 text-slate-300 hover:text-white transition-all text-left">
-                            <span className="material-symbols-outlined text-xs">add</span>
-                            <span className="text-[9px] font-black uppercase tracking-widest">Add Node</span>
-                          </button>
-                          <div className="h-px bg-white/5 my-1 mx-1"></div>
-                          <button className="w-full flex items-center gap-2 px-3 py-1.5 rounded-lg hover:bg-red-500/20 text-red-400 transition-all text-left">
-                            <span className="material-symbols-outlined text-xs">delete</span>
-                            <span className="text-[9px] font-black uppercase tracking-widest">Delete</span>
-                          </button>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                ))}
+            {/* Sidebar Profile */}
+            <div className="px-6 pb-8">
+              <div className="glass-panel p-4 rounded-xl border-white/10 flex items-center gap-4 hover:bg-white/5 transition-all duration-300 cursor-pointer group">
+                <div className="w-10 h-10 rounded-full bg-primary/10 flex items-center justify-center border border-primary/20">
+                  <span className="material-symbols-outlined text-primary text-xl">account_circle</span>
+                </div>
+                <div className="flex flex-col min-w-0">
+                  <span className="text-[11px] font-black text-white uppercase tracking-wider truncate">Dr. Aris Thorne</span>
+                  <span className="text-[9px] text-primary font-bold uppercase tracking-widest opacity-70">Faculty Moderator</span>
+                </div>
+                <span className="material-symbols-outlined text-white/20 text-sm ml-auto group-hover:text-primary transition-colors">settings</span>
               </div>
             </div>
-          </nav>
-
-            <button onClick={logout} className="w-full py-2.5 bg-red-600/10 hover:bg-red-600/20 text-red-500 text-xs font-black rounded-xl transition-all flex items-center justify-center gap-2 uppercase tracking-widest">
-              <span className="material-symbols-outlined text-sm">logout</span>
-              Logout
-            </button>
           </div>
         </aside>
 
-        {/* Main Content */}
-        <main className="flex-1 flex flex-col relative overflow-hidden bg-black/20">
-          <header className="h-16 flex items-center justify-between px-8 bg-[#11211d]/60 backdrop-blur-md border-b border-[#4cae54]/20 z-10 shrink-0">
-            <div className="flex items-center gap-6">
-              <div className="flex items-center gap-2">
-                <span className="material-symbols-outlined text-[#4cae54]">sensors</span>
-                <h2 className="text-xs font-black tracking-[0.2em] text-white">CLASS PULSE: ACTIVE</h2>
-              </div>
-              <div className="h-4 w-px bg-[#4cae54]/20"></div>
-              <div className="flex gap-4">
-                <div className="flex flex-col">
-                  <span className="text-[9px] text-slate-500 font-black uppercase">Avg Resonance</span>
-                  <span className="text-sm font-bold text-[#4cae54]">84.2%</span>
+        {/* Main Workspace */}
+        <main className="flex-1 flex flex-col min-w-0 min-h-screen relative">
+          {/* TopAppBar */}
+          <header className="sticky top-0 w-full z-50 header-glass">
+            <div className="flex items-center px-8 md:px-16 py-6 max-w-[1920px] mx-auto w-full justify-between">
+              <div className="flex items-center gap-6">
+                <div className="flex items-center gap-2">
+                  <span className="material-symbols-outlined text-primary text-lg animate-pulse">sensors</span>
+                  <span className="text-[10px] font-black tracking-[0.3em] text-white uppercase">Class Pulse: Active</span>
                 </div>
-                <div className="flex flex-col">
-                  <span className="text-[9px] text-slate-500 font-black uppercase">Focus Depth</span>
-                  <span className="text-sm font-bold text-[#4cae54]">Grade A-</span>
+                <div className="h-4 w-px bg-white/10"></div>
+                <div className="flex items-center gap-4">
+                   <div className="flex flex-col">
+                      <span className="text-[9px] font-black text-white/40 uppercase tracking-widest">Resonance</span>
+                      <span className="text-xs font-bold text-primary">84.2%</span>
+                   </div>
                 </div>
               </div>
-            </div>
-            <div className="flex items-center gap-6">
-              <div className="flex bg-black/40 rounded-xl p-1 border border-[#4cae54]/20">
-                <button 
-                  onClick={() => setHeatmapEnabled(true)}
-                  className={`px-4 py-1.5 text-[10px] font-black uppercase rounded-lg transition-all ${heatmapEnabled ? 'bg-[#4cae54] text-white' : 'text-slate-500 hover:text-white'}`}
-                >
-                  Heatmap
-                </button>
-                <button 
-                  onClick={() => setHeatmapEnabled(false)}
-                  className={`px-4 py-1.5 text-[10px] font-black uppercase rounded-lg transition-all ${!heatmapEnabled ? 'bg-[#4cae54] text-white' : 'text-slate-500 hover:text-white'}`}
-                >
-                  Nodes
-                </button>
+              <div className="flex items-center gap-6">
+                <div className="flex bg-black/40 rounded-xl p-1 border border-white/5">
+                  <button 
+                    onClick={() => setHeatmapEnabled(true)}
+                    className={`px-4 py-1.5 text-[9px] font-black uppercase tracking-widest rounded-lg transition-all ${heatmapEnabled ? 'bg-primary text-on-primary' : 'text-white/40 hover:text-white'}`}
+                  >
+                    Heatmap
+                  </button>
+                  <button 
+                    onClick={() => setHeatmapEnabled(false)}
+                    className={`px-4 py-1.5 text-[9px] font-black uppercase tracking-widest rounded-lg transition-all ${!heatmapEnabled ? 'bg-primary text-on-primary' : 'text-white/40 hover:text-white'}`}
+                  >
+                    Nodes
+                  </button>
+                </div>
+                <UserDropdown />
               </div>
-              <UserDropdown />
             </div>
           </header>
 
-          <div className="flex-1 relative bg-[#090e0c]">
-             <ForceGraph3D
-                graphData={graphData}
-                nodeLabel="label"
-                nodeAutoColorBy="group"
-                backgroundColor="rgba(0,0,0,0)"
-                linkColor={() => 'rgba(76, 174, 84, 0.2)'}
-                nodeVal={(node: any) => node.val}
-              />
-              
-              {/* Overlay Search */}
-              <div className="absolute top-8 left-8 flex gap-3 w-full max-w-2xl px-4 z-10">
-                <div className="flex-1 flex items-center gap-3 bg-black/80 backdrop-blur-xl border border-[#4cae54]/30 rounded-2xl px-4 h-12 shadow-2xl">
-                  <span className="material-symbols-outlined text-[#4cae54]">search</span>
-                  <input className="bg-transparent border-none focus:ring-0 text-sm w-full placeholder:text-slate-600 outline-none text-white" placeholder="Search concept or student..." type="text"/>
-                </div>
-              </div>
+          {/* 3D Visualizer Context */}
+          <div className="flex-1 relative bg-black/20">
+             <div className="absolute inset-0 z-0">
+               <ForceGraph3D
+                  graphData={graphData}
+                  nodeLabel="label"
+                  nodeAutoColorBy="group"
+                  backgroundColor="rgba(0,0,0,0)"
+                  linkColor={() => 'rgba(76, 174, 84, 0.2)'}
+                  nodeVal={(node: any) => node.val}
+                />
+             </div>
 
-              {/* Action Bar */}
-              <div className="absolute bottom-8 left-1/2 -translate-x-1/2 flex items-center gap-2 p-2 bg-black/80 backdrop-blur-3xl border border-[#4cae54]/30 rounded-[2rem] shadow-2xl z-20">
-                <button className="flex items-center gap-2 px-6 py-3.5 bg-[#4cae54] hover:bg-[#4cae54]/80 text-white rounded-2xl transition-all group shadow-lg shadow-[#4cae54]/20">
-                  <span className="material-symbols-outlined group-hover:scale-110 transition-transform">campaign</span>
-                  <span className="text-sm font-black uppercase tracking-widest">Broadcast</span>
-                </button>
-                <div className="h-8 w-px bg-[#4cae54]/20 mx-1"></div>
-                <button className="flex items-center gap-2 px-6 py-3.5 bg-white/5 hover:bg-white/10 border border-[#4cae54]/30 text-white rounded-2xl transition-all group">
-                  <span className="material-symbols-outlined text-[#4cae54] group-hover:rotate-12 transition-transform">center_focus_strong</span>
-                  <span className="text-sm font-black uppercase tracking-widest">Sync Class</span>
-                </button>
-              </div>
+             {/* HUD Overlays */}
+             <div className="relative z-10 p-12 h-full flex flex-col pointer-events-none">
+                <div className="max-w-[400px] pointer-events-auto">
+                   <h1 className="text-6xl font-headline font-extralight tracking-tighter text-white mb-6">
+                      Command <span className="text-primary font-bold">Center</span>
+                   </h1>
+                   <p className="text-on-surface-variant text-lg font-light tracking-wide opacity-80 mb-12">
+                      Monitoring real-time neural resonance across all active intelligence clusters.
+                   </p>
+
+                   <div className="flex gap-3 mb-12">
+                      <div className="flex-1 flex items-center gap-3 bg-black/60 backdrop-blur-xl border border-white/10 rounded-2xl px-6 h-14 shadow-2xl">
+                        <span className="material-symbols-outlined text-primary">search</span>
+                        <input className="bg-transparent border-none focus:ring-0 text-xs w-full placeholder:text-white/20 outline-none text-white font-bold uppercase tracking-widest" placeholder="LOCATE NODE OR STUDENT..." type="text"/>
+                      </div>
+                   </div>
+                </div>
+
+                <div className="mt-auto flex justify-between items-end">
+                   <div className="glass-panel p-6 rounded-3xl border-white/10 bg-black/40 backdrop-blur-2xl pointer-events-auto max-w-sm">
+                      <h3 className="text-[10px] font-black uppercase tracking-[0.3em] text-primary mb-4">Class Performance</h3>
+                      <div className="space-y-4">
+                         <div className="flex justify-between items-end">
+                            <span className="text-xs font-bold text-white/60">Focus Depth</span>
+                            <span className="text-2xl font-black text-white tracking-tighter">A-</span>
+                         </div>
+                         <div className="w-full h-1 bg-white/5 rounded-full overflow-hidden">
+                            <div className="h-full bg-primary w-[85%]"></div>
+                         </div>
+                      </div>
+                   </div>
+
+                   <div className="flex gap-3 pointer-events-auto">
+                      <button className="flex items-center gap-3 px-8 py-4 bg-primary hover:bg-primary-dim text-on-primary rounded-2xl font-black uppercase tracking-[0.2em] text-[10px] shadow-2xl transition-all hover:-translate-y-1">
+                        <span className="material-symbols-outlined text-lg">campaign</span>
+                        Broadcast Concept
+                      </button>
+                      <button className="flex items-center gap-3 px-8 py-4 bg-white/5 border border-white/10 text-white rounded-2xl font-black uppercase tracking-[0.2em] text-[10px] backdrop-blur-xl transition-all hover:bg-white/10">
+                        <span className="material-symbols-outlined text-lg text-primary">center_focus_strong</span>
+                        Sync Class
+                      </button>
+                   </div>
+                </div>
+             </div>
           </div>
         </main>
       </div>
-    </ProtectedRoute>
+
+      {/* Global Status Bar */}
+      <div className="fixed bottom-8 left-1/2 -translate-x-1/2 glass-panel border-white/10 px-10 py-3.5 rounded-2xl flex items-center gap-8 z-40 bg-black/40">
+        <div className="flex items-center gap-3">
+          <div className="w-2.5 h-2.5 rounded-full bg-primary shadow-[0_0_10px_#4CAE54] animate-pulse"></div>
+          <span className="text-[11px] uppercase tracking-[0.25em] font-black text-primary">Engine Online</span>
+        </div>
+        <div className="h-5 w-px bg-white/10"></div>
+        <div className="flex items-center gap-6">
+          <span className="text-[10px] uppercase tracking-[0.15em] text-white/50 font-bold">Active Connections: 142</span>
+          <span className="text-[10px] uppercase tracking-[0.15em] text-white/50 font-bold">Latency: 0.1ms</span>
+        </div>
+      </div>
+    </div>
   );
 }

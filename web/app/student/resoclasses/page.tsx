@@ -22,15 +22,13 @@ export default function ResoclassesPage() {
 
   // Parallax effect and loading from localStorage
   useEffect(() => {
-    // Load custom classes
+    // Load classes from localStorage
     const saved = localStorage.getItem('reso_classes');
     if (saved) {
-      try {
-        const customClasses = JSON.parse(saved);
-        setResoclasses([...INITIAL_CLASSES, ...customClasses]);
-      } catch (e) {
-        console.error("Failed to parse saved classes");
-      }
+      setResoclasses(JSON.parse(saved));
+    } else {
+      setResoclasses(INITIAL_CLASSES);
+      localStorage.setItem('reso_classes', JSON.stringify(INITIAL_CLASSES));
     }
 
     const bg = document.querySelector('.bg-fixed-image') as HTMLElement;
@@ -41,33 +39,32 @@ export default function ResoclassesPage() {
     };
     document.addEventListener('mousemove', handleMouseMove);
 
-    // Close menu when clicking outside
-    const handleClickOutside = () => setActiveMenu(null);
-    document.addEventListener('click', handleClickOutside);
+    const handleClickOutside = (e: MouseEvent) => {
+      const target = e.target as HTMLElement;
+      if (!target.closest('.context-menu-container')) {
+        setActiveMenu(null);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
 
     return () => {
       document.removeEventListener('mousemove', handleMouseMove);
-      document.removeEventListener('click', handleClickOutside);
+      document.removeEventListener('mousedown', handleClickOutside);
     };
   }, []);
 
   const toggleMenu = (e: React.MouseEvent, id: string | number) => {
+    e.preventDefault();
     e.stopPropagation();
     setActiveMenu(activeMenu === id ? null : id);
   };
 
-  const handleDelete = (id: string | number) => {
+  const handleUnjoin = (id: string | number) => {
+    if (!window.confirm("Are you sure you want to unjoin this ResoClass? You will lose access to its intelligence clusters.")) return;
     const updated = resoclasses.filter(c => c.id !== id);
     setResoclasses(updated);
-    // Also update localStorage if it was a custom one
-    const saved = localStorage.getItem('reso_classes');
-    if (saved) {
-      try {
-        const customClasses = JSON.parse(saved);
-        const filteredCustom = customClasses.filter((c: any) => c.id !== id);
-        localStorage.setItem('reso_classes', JSON.stringify(filteredCustom));
-      } catch (e) {}
-    }
+    localStorage.setItem('reso_classes', JSON.stringify(updated));
+    setActiveMenu(null);
   };
 
   return (
@@ -161,7 +158,7 @@ export default function ResoclassesPage() {
                 <div className="flex-1 w-full relative">
                   <span className="material-symbols-outlined absolute left-6 top-1/2 -translate-y-1/2 text-primary text-xl">search</span>
                   <input 
-                    className="w-full bg-white/5 rounded-2xl px-16 py-5 border border-white/10 focus:border-primary/40 focus:ring-0 transition-all text-sm text-white placeholder:text-white/20 backdrop-blur-xl" 
+                    className="w-full bg-white/5 rounded-2xl px-16 py-5 border border-white/10 focus:border-primary/40 focus:ring-0 transition-all text-sm text-white placeholder:text-white/20 backdrop-blur-xl outline-none" 
                     placeholder="Search across your intelligence network..." 
                     type="text" 
                   />
@@ -187,42 +184,38 @@ export default function ResoclassesPage() {
               {/* Workspace Grid - Enlarged Cards */}
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-2 xl:grid-cols-3 gap-10">
                 {resoclasses.map((card) => (
-                  <div key={card.id} className="glass-panel glass-panel-hover rounded-[2.5rem] group cursor-pointer flex flex-col overflow-hidden aspect-square relative">
-                    <div className="absolute inset-0 z-0">
-                      <img 
-                        alt={card.title}
-                        className="w-full h-full object-cover grayscale opacity-40 transition-all duration-700 group-hover:scale-110 group-hover:grayscale-0 group-hover:opacity-60" 
-                        src={card.img}
-                      />
-                      <div className="absolute inset-0 bg-gradient-to-t from-[#08090a] via-[#08090a]/40 to-transparent"></div>
-                    </div>
-                    <div className="relative z-10 flex flex-col h-full p-12">
-                      <div className="flex justify-end items-start mb-auto relative">
+                  <div 
+                    key={card.id} 
+                    className="glass-panel glass-panel-hover rounded-[2.5rem] group cursor-pointer flex flex-col overflow-hidden aspect-square relative"
+                  >
+                    <Link href={`/student/resoclasses/${card.id}`} className="absolute inset-0 z-0">
+                      <div className="absolute inset-0">
+                        <img 
+                          alt={card.title}
+                          className="w-full h-full object-cover grayscale opacity-40 transition-all duration-700 group-hover:scale-110 group-hover:grayscale-0 group-hover:opacity-60" 
+                          src={card.img}
+                        />
+                        <div className="absolute inset-0 bg-gradient-to-t from-[#08090a] via-[#08090a]/40 to-transparent"></div>
+                      </div>
+                    </Link>
+                    <div className="relative z-10 flex flex-col h-full p-12 pointer-events-none context-menu-container">
+                      <div className="flex justify-end items-start mb-auto relative pointer-events-auto">
                         <button 
                           onClick={(e) => toggleMenu(e, card.id)}
-                          className="w-10 h-10 rounded-full flex items-center justify-center bg-white/5 hover:bg-white/20 transition-colors border border-white/10"
+                          className={`w-10 h-10 rounded-full flex items-center justify-center transition-all border border-white/10 relative z-50 ${activeMenu === card.id ? 'bg-primary text-white border-primary shadow-[0_0_15px_rgba(76,174,84,0.4)]' : 'bg-white/5 text-white/50 hover:bg-white/20'}`}
                         >
-                          <span className="material-symbols-outlined text-xl text-white/50">more_horiz</span>
+                          <span className="material-symbols-outlined text-xl">more_horiz</span>
                         </button>
                         
                         {activeMenu === card.id && (
-                          <div className="absolute top-12 right-0 w-48 glass-panel border-white/10 rounded-2xl overflow-hidden z-20 animate-in fade-in slide-in-from-top-2 duration-200">
+                          <div className="absolute top-12 right-0 w-48 glass-panel border-white/10 rounded-2xl overflow-hidden z-[100] animate-in fade-in slide-in-from-top-2 duration-200 shadow-2xl shadow-black/50 pointer-events-auto">
                             <div className="p-2 space-y-1">
-                              <button className="w-full flex items-center gap-3 px-4 py-2.5 rounded-xl hover:bg-white/10 text-white/70 hover:text-white transition-all text-left">
-                                <span className="material-symbols-outlined text-sm">edit</span>
-                                <span className="text-[10px] font-black uppercase tracking-widest">Edit</span>
-                              </button>
-                              <button className="w-full flex items-center gap-3 px-4 py-2.5 rounded-xl hover:bg-white/10 text-white/70 hover:text-white transition-all text-left">
-                                <span className="material-symbols-outlined text-sm">add</span>
-                                <span className="text-[10px] font-black uppercase tracking-widest">Add Node</span>
-                              </button>
-                              <div className="h-px bg-white/10 my-1 mx-2"></div>
                               <button 
-                                onClick={() => handleDelete(card.id)}
-                                className="w-full flex items-center gap-3 px-4 py-2.5 rounded-xl hover:bg-red-500/20 text-red-500 transition-all text-left"
+                                onClick={(e) => { e.stopPropagation(); handleUnjoin(card.id); }}
+                                className="w-full flex items-center gap-3 px-4 py-2.5 rounded-xl hover:bg-red-500/20 text-red-400 transition-all text-left"
                               >
-                                <span className="material-symbols-outlined text-sm">delete</span>
-                                <span className="text-[10px] font-black uppercase tracking-widest">Delete</span>
+                                <span className="material-symbols-outlined text-sm">logout</span>
+                                <span className="text-[10px] font-black uppercase tracking-widest">Unjoin</span>
                               </button>
                             </div>
                           </div>

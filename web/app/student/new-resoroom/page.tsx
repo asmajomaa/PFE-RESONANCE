@@ -7,7 +7,7 @@ import UserDropdown from "../../components/UserDropdown";
 
 export default function NewResoroomPage() {
   const [resoroomName, setResoroomName] = useState("");
-  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const router = useRouter();
@@ -29,14 +29,19 @@ export default function NewResoroomPage() {
   };
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      setSelectedFile(file);
+    const files = e.target.files;
+    if (files) {
+      const newFiles = Array.from(files);
+      setSelectedFiles(prev => [...prev, ...newFiles]);
     }
   };
 
+  const removeFile = (index: number) => {
+    setSelectedFiles(prev => prev.filter((_, i) => i !== index));
+  };
+
   const handleSubmit = () => {
-    if (!resoroomName) return;
+    if (!resoroomName || selectedFiles.length === 0) return;
     
     setIsSubmitting(true);
     
@@ -169,29 +174,57 @@ export default function NewResoroomPage() {
                         onChange={handleFileChange} 
                         className="hidden" 
                         accept=".json,.ndata,.csv"
+                        multiple
                       />
                       <div 
                         onClick={handleZoneClick}
-                        className="ingestion-zone rounded-[2rem] p-16 flex flex-col items-center justify-center text-center cursor-pointer transition-all duration-500 group overflow-hidden relative"
+                        className="ingestion-zone rounded-[2rem] p-16 flex flex-col items-center justify-center text-center cursor-pointer transition-all duration-500 group overflow-hidden relative min-h-[300px]"
                       >
                         <div className="relative z-10 flex flex-col items-center">
                           <div className={`w-20 h-20 rounded-full bg-primary/10 flex items-center justify-center mb-8 border border-primary/20 group-hover:scale-110 transition-transform duration-500 shadow-[0_0_30px_rgba(76,174,84,0.1)] ${isSubmitting ? 'animate-spin' : ''}`}>
                             <span className="material-symbols-outlined text-4xl text-primary animate-pulse">
-                              {isSubmitting ? 'sync' : (selectedFile ? 'check_circle' : 'cloud_upload')}
+                              {isSubmitting ? 'sync' : (selectedFiles.length > 0 ? 'check_circle' : 'cloud_upload')}
                             </span>
                           </div>
-                          <h3 className="text-2xl font-headline font-medium text-white mb-4 transition-colors group-hover:text-primary">
-                            {isSubmitting ? 'Synthesizing Intelligence...' : (selectedFile ? selectedFile.name : "Stream Data Into Observatory")}
-                          </h3>
-                          <p className="text-on-surface-variant max-w-sm mx-auto font-light leading-relaxed">
-                            {selectedFile ? `File size: ${(selectedFile.size / 1024).toFixed(2)} KB` : "Drag and drop neural data files, knowledge graphs, or research datasets here to begin ingestion."}
-                          </p>
-                          {!selectedFile && !isSubmitting && (
-                            <div className="mt-8 flex items-center gap-2 text-[10px] font-black text-white/20 uppercase tracking-widest">
-                              <span className="w-12 h-px bg-white/10"></span>
-                              <span>Supported formats: .JSON, .NDATA, .CSV</span>
-                              <span className="w-12 h-px bg-white/10"></span>
+                          
+                          {selectedFiles.length > 0 ? (
+                            <div className="w-full max-w-md">
+                              <h3 className="text-xl font-headline font-medium text-white mb-6 group-hover:text-primary transition-colors">
+                                {isSubmitting ? 'Synthesizing Intelligence...' : `${selectedFiles.length} Sources Ready for Ingestion`}
+                              </h3>
+                              <div className="space-y-3 max-h-[200px] overflow-y-auto custom-scrollbar pr-2">
+                                {selectedFiles.map((file, idx) => (
+                                  <div key={idx} className="flex items-center justify-between bg-white/5 p-4 rounded-xl border border-white/5 hover:border-primary/20 transition-all group/file">
+                                    <div className="flex items-center gap-3 min-w-0">
+                                      <span className="material-symbols-outlined text-primary text-lg">description</span>
+                                      <span className="text-xs text-white/70 truncate font-medium">{file.name}</span>
+                                    </div>
+                                    <button 
+                                      onClick={(e) => { e.stopPropagation(); removeFile(idx); }}
+                                      className="text-white/20 hover:text-red-400 transition-colors"
+                                    >
+                                      <span className="material-symbols-outlined text-sm">close</span>
+                                    </button>
+                                  </div>
+                                ))}
+                              </div>
                             </div>
+                          ) : (
+                            <>
+                              <h3 className="text-2xl font-headline font-medium text-white mb-4 transition-colors group-hover:text-primary">
+                                {isSubmitting ? 'Synthesizing Intelligence...' : "Stream Data Into Observatory"}
+                              </h3>
+                              <p className="text-on-surface-variant max-w-sm mx-auto font-light leading-relaxed">
+                                Drag and drop neural data files, knowledge graphs, or research datasets here to begin ingestion.
+                              </p>
+                              {!isSubmitting && (
+                                <div className="mt-8 flex items-center gap-2 text-[10px] font-black text-white/20 uppercase tracking-widest">
+                                  <span className="w-12 h-px bg-white/10"></span>
+                                  <span>Supported formats: .JSON, .NDATA, .CSV</span>
+                                  <span className="w-12 h-px bg-white/10"></span>
+                                </div>
+                              )}
+                            </>
                           )}
                         </div>
                         {/* Scanning Animation Overlay */}
@@ -199,6 +232,19 @@ export default function NewResoroomPage() {
                           <div className="absolute top-0 left-0 w-full h-[2px] bg-gradient-to-r from-transparent via-primary/50 to-transparent animate-[scan_3s_linear_infinite]"></div>
                         </div>
                       </div>
+
+                      {/* Add Source Button */}
+                      {selectedFiles.length > 0 && !isSubmitting && (
+                        <div className="flex justify-center pt-4">
+                          <button 
+                            onClick={handleZoneClick}
+                            className="glass-panel py-3 px-8 flex items-center gap-3 text-primary border border-primary/20 bg-primary/5 rounded-xl hover:bg-primary/10 hover:border-primary/40 transition-all duration-300 text-[10px] font-black uppercase tracking-[0.2em]"
+                          >
+                            <span className="material-symbols-outlined text-lg">add</span>
+                            <span>Add Source</span>
+                          </button>
+                        </div>
+                      )}
                     </div>
                   </div>
 
@@ -206,7 +252,7 @@ export default function NewResoroomPage() {
                   <div className="pt-6">
                     <button 
                       onClick={handleSubmit}
-                      disabled={!resoroomName || isSubmitting}
+                      disabled={!resoroomName || isSubmitting || selectedFiles.length === 0}
                       className={`w-full py-6 bg-primary hover:bg-primary-dim text-on-primary rounded-2xl font-black uppercase tracking-[0.4em] text-sm shadow-[0_10px_40px_-10px_rgba(76,174,84,0.5)] transition-all duration-300 hover:-translate-y-1 flex items-center justify-center gap-3 disabled:opacity-50 disabled:hover:translate-y-0`}
                     >
                       <span className="material-symbols-outlined text-xl">{isSubmitting ? 'hourglass_empty' : 'rocket_launch'}</span>
