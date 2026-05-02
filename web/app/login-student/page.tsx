@@ -32,7 +32,7 @@ export default function StudentLoginPage() {
             </span>
           </Link>
         </div>
-    
+
       </header>
 
       <main className="flex-1 w-full flex flex-col items-center justify-center p-6 min-h-0 z-10">
