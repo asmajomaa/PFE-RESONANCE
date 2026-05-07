@@ -28,22 +28,55 @@ const INITIAL_ROOMS: Resoroom[] = [
   }
 ];
 
+import { useAuth } from "../app/context/AuthContext";
+import { supabase } from "@/lib/supabase";
+
 export default function StudentDashboard() {
+  const { user } = useAuth();
   const [activeMenu, setActiveMenu] = useState<string | number | null>(null);
-  const [resorooms, setResorooms] = useState<Resoroom[]>(INITIAL_ROOMS);
+  const [resorooms, setResorooms] = useState<Resoroom[]>([]);
   const [editingId, setEditingId] = useState<string | number | null>(null);
   const [editTitle, setEditTitle] = useState("");
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    // Load rooms from localStorage
-    const saved = localStorage.getItem('reso_rooms');
-    if (saved) {
-      setResorooms(JSON.parse(saved));
-    } else {
-      // If no saved data, use initial rooms and save them
-      setResorooms(INITIAL_ROOMS);
-      localStorage.setItem('reso_rooms', JSON.stringify(INITIAL_ROOMS));
+    async function fetchRooms() {
+      if (!user) return;
+
+      try {
+        const { data, error } = await supabase
+          .from('resorooms')
+          .select('*')
+          .eq('user_id', user.id);
+
+        if (error) throw error;
+
+        if (data && data.length > 0) {
+          setResorooms(data);
+        } else {
+          // If no saved data, use initial rooms and save them to Supabase
+          const roomsToSave = INITIAL_ROOMS.map(r => ({
+            user_id: user.id,
+            title: r.title,
+            img: r.img
+          }));
+          
+          const { data: savedData, error: saveError } = await supabase
+            .from('resorooms')
+            .insert(roomsToSave)
+            .select();
+          
+          if (saveError) throw saveError;
+          if (savedData) setResorooms(savedData);
+        }
+      } catch (err) {
+        console.error("Failed to load ResoRooms:", err);
+      } finally {
+        setLoading(false);
+      }
     }
+
+    fetchRooms();
 
     const handleClickOutside = (e: MouseEvent) => {
       const target = e.target as HTMLElement;
@@ -65,7 +98,7 @@ export default function StudentDashboard() {
       document.removeEventListener('mousedown', handleClickOutside);
       document.removeEventListener('mousemove', handleMouseMove);
     };
-  }, []);
+  }, [user]);
 
   const toggleMenu = (e: React.MouseEvent, id: string | number) => {
     e.preventDefault();
@@ -73,12 +106,23 @@ export default function StudentDashboard() {
     setActiveMenu(activeMenu === id ? null : id);
   };
 
-  const handleDelete = (id: string | number) => {
+  const handleDelete = async (id: string | number) => {
     if (!window.confirm("Are you sure you want to delete this ResoRoom? This action cannot be undone.")) return;
-    const updated = resorooms.filter(r => r.id !== id);
-    setResorooms(updated);
-    localStorage.setItem('reso_rooms', JSON.stringify(updated));
-    setActiveMenu(null);
+    
+    try {
+      const { error } = await supabase
+        .from('resorooms')
+        .delete()
+        .eq('id', id);
+      
+      if (error) throw error;
+      
+      setResorooms(resorooms.filter(r => r.id !== id));
+      setActiveMenu(null);
+    } catch (err) {
+      console.error("Failed to delete ResoRoom:", err);
+      alert("Failed to delete ResoRoom. Sync integrity compromised.");
+    }
   };
 
   const startRename = (id: string | number, currentTitle: string) => {
@@ -87,13 +131,23 @@ export default function StudentDashboard() {
     setActiveMenu(null);
   };
 
-  const saveRename = () => {
+  const saveRename = async () => {
     if (editingId && editTitle.trim()) {
-      const updated = resorooms.map(r => 
-        r.id === editingId ? { ...r, title: editTitle.trim() } : r
-      );
-      setResorooms(updated);
-      localStorage.setItem('reso_rooms', JSON.stringify(updated));
+      try {
+        const { error } = await supabase
+          .from('resorooms')
+          .update({ title: editTitle.trim() })
+          .eq('id', editingId);
+        
+        if (error) throw error;
+
+        setResorooms(resorooms.map(r => 
+          r.id === editingId ? { ...r, title: editTitle.trim() } : r
+        ));
+      } catch (err) {
+        console.error("Failed to rename ResoRoom:", err);
+        alert("Failed to establish rename sync.");
+      }
     }
     setEditingId(null);
     setEditTitle("");

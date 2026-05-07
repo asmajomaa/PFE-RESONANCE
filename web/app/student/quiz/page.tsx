@@ -5,47 +5,119 @@ import ProtectedRoute from '../../components/Auth/ProtectedRoute';
 import { useAuth } from '../../context/AuthContext';
 import Link from 'next/link';
 
+import { useSearchParams } from 'next/navigation';
+
 export default function StudentQuiz() {
   const { token } = useAuth();
+  const searchParams = useSearchParams();
+  const nodeId = searchParams.get('nodeId');
+  
   const [currentQuestion, setCurrentQuestion] = useState(0);
   const [selectedOption, setSelectedOption] = useState<number | null>(null);
   const [showResult, setShowResult] = useState(false);
   const [showHint, setShowHint] = useState(false);
   const [timeLeft, setTimeLeft] = useState(45);
-
-  // Mock quiz data - in a real app, this would be fetched from the backend (e.g. /quiz endpoint)
-  const quizData = [
-    {
-      id: 1,
-      question: "Which principle of harmonic resonance best explains the frequency alignment found in the source material?",
-      options: [
-        { title: "Constructive Interference", description: "Alignment of wave peaks resulting in amplified energy" },
-        { title: "Destructive Interference", description: "Cancellation of frequencies through phase inversion" },
-        { title: "Kinetic Damping", description: "Energy loss in vibration due to resistance" },
-        { title: "Acoustic Levitation", description: "Support via standing sound pressure waves" }
-      ],
-      correctAnswer: 0,
-      hint: "...when frequencies achieve a constructive interference pattern, the resulting amplitude is the sum of individual vibrations, creating what we define as the 'Resonance Peak' in acoustic levitation..."
-    }
-  ];
+  const [quizData, setQuizData] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (timeLeft > 0 && !showResult) {
+    async function fetchQuiz() {
+      if (!nodeId) {
+        setError("Missing Neural Node ID");
+        setLoading(false);
+        return;
+      }
+
+      try {
+        const response = await fetch(`http://localhost:8000/qcm/${nodeId}`, {
+          headers: {
+            'Authorization': `Bearer ${token}`
+          }
+        });
+        
+        if (!response.ok) throw new Error("Failed to synchronize with Neural Engine");
+        
+        const data = await response.json();
+        
+        // Transform backend QCM to frontend format
+        const transformed = data.qcm.map((q: any, idx: number) => ({
+          id: idx,
+          question: q.question,
+          options: q.options.map((opt: string) => ({
+            title: opt,
+            description: "" // Backend doesn't provide descriptions yet
+          })),
+          correctAnswer: q.options.indexOf(q.correct_answer),
+          hint: "Frequency patterns suggest this answer is embedded in the source material."
+        }));
+        
+        setQuizData(transformed);
+        setLoading(false);
+      } catch (err: any) {
+        setError(err.message);
+        setLoading(false);
+      }
+    }
+
+    if (token) {
+      fetchQuiz();
+    }
+  }, [nodeId, token]);
+
+  useEffect(() => {
+    if (timeLeft > 0 && !showResult && !loading && quizData.length > 0) {
       const timer = setTimeout(() => setTimeLeft(timeLeft - 1), 1000);
       return () => clearTimeout(timer);
     }
-  }, [timeLeft, showResult]);
+  }, [timeLeft, showResult, loading, quizData]);
 
   const handleSubmit = () => {
     if (selectedOption === quizData[currentQuestion].correctAnswer) {
       setShowResult(true);
-      setTimeout(() => setShowResult(false), 3000);
+      setTimeout(() => {
+        setShowResult(false);
+        if (currentQuestion < quizData.length - 1) {
+          setCurrentQuestion(currentQuestion + 1);
+          setSelectedOption(null);
+          setTimeLeft(45);
+        } else {
+          alert("Resonance alignment complete!");
+          // Maybe redirect back to dashboard
+        }
+      }, 3000);
     } else {
       alert("Frequency misalignment detected. Try again.");
     }
   };
 
   const current = quizData[currentQuestion];
+
+  if (loading) {
+    return (
+      <div className="bg-[#111117] min-h-screen flex items-center justify-center">
+        <div className="flex flex-col items-center gap-6">
+          <div className="size-20 rounded-full border-4 border-[#0df259]/20 border-t-[#0df259] animate-spin"></div>
+          <p className="text-[#0df259] font-black uppercase tracking-[0.4em] animate-pulse">Initializing Neural Sync...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (error || quizData.length === 0) {
+    return (
+      <div className="bg-[#111117] min-h-screen flex items-center justify-center">
+        <div className="glass-panel p-12 rounded-[2rem] border-red-500/30 text-center max-w-md">
+          <span className="material-symbols-outlined text-red-500 text-6xl mb-6">error</span>
+          <h2 className="text-2xl font-black text-white mb-4 uppercase tracking-tighter">Sync Failed</h2>
+          <p className="text-white/60 mb-8">{error || "No quiz data found for this node."}</p>
+          <Link href="/student" className="px-8 py-3 bg-white/5 border border-white/10 rounded-xl text-white font-bold uppercase tracking-widest hover:bg-white/10 transition-all">
+            Return to Library
+          </Link>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <ProtectedRoute allowedRoles={['student']}>

@@ -8,40 +8,66 @@ import UserDropdown from "../components/UserDropdown";
 // Using dynamic import for the 3D graph as it's heavy and requires client-side only
 const ForceGraph3D = dynamic(() => import("react-force-graph-3d"), { ssr: false });
 
+import { useAuth } from "../app/context/AuthContext";
+import { supabase } from "@/lib/supabase";
+
 export default function TeacherDashboard() {
+  const { user, token } = useAuth();
   const [resoclasses, setResoclasses] = useState<any[]>([]);
   const [activeMenu, setActiveMenu] = useState<number | null>(null);
   const [heatmapEnabled, setHeatmapEnabled] = useState(true);
-  const [graphData, setGraphData] = useState({ 
-    nodes: [
-      { id: '1', label: 'Quantum Physics', val: 20, group: 1 },
-      { id: '2', label: 'Neural Networks', val: 15, group: 2 },
-      { id: '3', label: 'Thermodynamics', val: 12, group: 1 },
-      { id: '4', label: 'Calculus', val: 18, group: 3 }
-    ], 
-    links: [
-      { source: '1', target: '2' },
-      { source: '2', target: '3' },
-      { source: '3', target: '4' },
-      { source: '4', target: '1' }
-    ] 
-  });
+  const [graphData, setGraphData] = useState({ nodes: [], links: [] });
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    // Load classes from localStorage
-    const saved = localStorage.getItem('reso_classes');
-    if (saved) {
-      setResoclasses(JSON.parse(saved));
-    } else {
-      const initialClasses = [
-        { id: 1, title: "Advanced Quantum Mechanics", img: "https://images.unsplash.com/photo-1635070041078-e363dbe005cb?auto=format&fit=crop&q=80&w=800" },
-        { id: 2, title: "Neural Network Synthesis", img: "https://images.unsplash.com/photo-1677442136019-21780ecad995?auto=format&fit=crop&q=80&w=800" }
-      ];
-      setResoclasses(initialClasses);
-      localStorage.setItem('reso_classes', JSON.stringify(initialClasses));
+    async function fetchData() {
+      if (!user) return;
+
+      try {
+        // 1. Fetch Classes from Supabase
+        const { data: classesData, error: classesError } = await supabase
+          .from('resoclasses')
+          .select('*')
+          .eq('teacher_id', user.id);
+
+        if (classesError) throw classesError;
+
+        if (classesData && classesData.length > 0) {
+          setResoclasses(classesData);
+        } else {
+          const initialClasses = [
+            { teacher_id: user.id, title: "Advanced Quantum Mechanics", img: "https://images.unsplash.com/photo-1635070041078-e363dbe005cb?auto=format&fit=crop&q=80&w=800" },
+            { teacher_id: user.id, title: "Neural Network Synthesis", img: "https://images.unsplash.com/photo-1677442136019-21780ecad995?auto=format&fit=crop&q=80&w=800" }
+          ];
+          const { data: savedClasses, error: saveError } = await supabase
+            .from('resoclasses')
+            .insert(initialClasses)
+            .select();
+          
+          if (saveError) throw saveError;
+          if (savedClasses) setResoclasses(savedClasses);
+        }
+
+        // 2. Fetch Graph Data from FastAPI
+        const graphResponse = await fetch('http://localhost:8000/graph', {
+          headers: {
+            'Authorization': `Bearer ${token}`
+          }
+        });
+        if (graphResponse.ok) {
+          const gData = await graphResponse.json();
+          setGraphData(gData);
+        }
+      } catch (err) {
+        console.error("Failed to load Teacher Dashboard data:", err);
+      } finally {
+        setLoading(false);
+      }
     }
 
-    // Parallax effect for immersive background
+    fetchData();
+
+    // Parallax effect
     const bg = document.querySelector('.bg-fixed-image') as HTMLElement;
     const handleMouseMove = (e: MouseEvent) => {
       const moveX = (e.clientX - window.innerWidth / 2) * 0.003;
@@ -50,18 +76,28 @@ export default function TeacherDashboard() {
     };
     document.addEventListener('mousemove', handleMouseMove);
     return () => document.removeEventListener('mousemove', handleMouseMove);
-  }, []);
+  }, [user, token]);
 
   const toggleMenu = (e: React.MouseEvent, id: number) => {
     e.stopPropagation();
     setActiveMenu(activeMenu === id ? null : id);
   };
 
-  const deleteClass = (id: number) => {
-    const updated = resoclasses.filter(c => c.id !== id);
-    setResoclasses(updated);
-    localStorage.setItem('reso_classes', JSON.stringify(updated));
-    setActiveMenu(null);
+  const deleteClass = async (id: number) => {
+    try {
+      const { error } = await supabase
+        .from('resoclasses')
+        .delete()
+        .eq('id', id);
+      
+      if (error) throw error;
+      
+      setResoclasses(resoclasses.filter(c => c.id !== id));
+      setActiveMenu(null);
+    } catch (err) {
+      console.error("Failed to delete ResoClass:", err);
+      alert("Failed to delete ResoClass.");
+    }
   };
 
   return (
