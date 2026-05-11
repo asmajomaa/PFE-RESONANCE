@@ -33,18 +33,15 @@ export default function LandingPage() {
           {/* Navigation Links - Center-Right with increased spacing from logo */}
           <div className="hidden lg:flex items-center gap-14 ml-auto mr-16">
             <nav className="flex items-center gap-12">
-              <a className="group relative text-xs font-bold uppercase tracking-[0.2em] text-on-surface/70 hover:text-white transition-all" href="#">
+              <span className="group relative text-xs font-bold uppercase tracking-[0.2em] text-on-surface/40 cursor-default">
                 Platform
-                <span className="absolute -bottom-2 left-1/2 -translate-x-1/2 w-1 h-1 bg-primary rounded-full opacity-0 group-hover:opacity-100 transition-all shadow-[0_0_8px_#4CAE54]"></span>
-              </a>
-              <a className="group relative text-xs font-bold uppercase tracking-[0.2em] text-on-surface/70 hover:text-white transition-all" href="#">
+              </span>
+              <span className="group relative text-xs font-bold uppercase tracking-[0.2em] text-on-surface/40 cursor-default">
                 Engine
-                <span className="absolute -bottom-2 left-1/2 -translate-x-1/2 w-1 h-1 bg-primary rounded-full opacity-0 group-hover:opacity-100 transition-all shadow-[0_0_8px_#4CAE54]"></span>
-              </a>
-              <a className="group relative text-xs font-bold uppercase tracking-[0.2em] text-on-surface/70 hover:text-white transition-all" href="#">
+              </span>
+              <span className="group relative text-xs font-bold uppercase tracking-[0.2em] text-on-surface/40 cursor-default">
                 Research
-                <span className="absolute -bottom-2 left-1/2 -translate-x-1/2 w-1 h-1 bg-primary rounded-full opacity-0 group-hover:opacity-100 transition-all shadow-[0_0_8px_#4CAE54]"></span>
-              </a>
+              </span>
             </nav>
           </div>
           {/* Get Access Button - Far Right */}
@@ -165,17 +162,17 @@ export default function LandingPage() {
               <div>
                 <h4 className="text-white font-bold mb-6 text-sm uppercase tracking-widest">Navigation</h4>
                 <ul className="space-y-4">
-                  <li><a className="text-on-surface-variant hover:text-primary transition-colors text-sm" href="#">Archives</a></li>
-                  <li><a className="text-on-surface-variant hover:text-primary transition-colors text-sm" href="#">Research</a></li>
-                  <li><a className="text-on-surface-variant hover:text-primary transition-colors text-sm" href="#">Engine Specs</a></li>
+                  <li><Link className="text-on-surface-variant hover:text-primary transition-colors text-sm" href="/access">Get Access</Link></li>
+                  <li><Link className="text-on-surface-variant hover:text-primary transition-colors text-sm" href="/login">Teacher Portal</Link></li>
+                  <li><Link className="text-on-surface-variant hover:text-primary transition-colors text-sm" href="/login-student">Student Portal</Link></li>
                 </ul>
               </div>
               <div>
                 <h4 className="text-white font-bold mb-6 text-sm uppercase tracking-widest">Connect</h4>
                 <ul className="space-y-4">
-                  <li><a className="text-on-surface-variant hover:text-primary transition-colors text-sm" href="#">Intelligence Hub</a></li>
-                  <li><a className="text-on-surface-variant hover:text-primary transition-colors text-sm" href="#">Privacy Protocol</a></li>
-                  <li><a className="text-on-surface-variant hover:text-primary transition-colors text-sm" href="#">Contact Unit</a></li>
+                  <li><span className="text-on-surface-variant/40 text-sm cursor-default">Intelligence Hub</span></li>
+                  <li><span className="text-on-surface-variant/40 text-sm cursor-default">Privacy Protocol</span></li>
+                  <li><span className="text-on-surface-variant/40 text-sm cursor-default">Contact Unit</span></li>
                 </ul>
               </div>
             </div>

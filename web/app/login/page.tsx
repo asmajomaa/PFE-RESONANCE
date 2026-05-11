@@ -4,9 +4,11 @@ import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { supabase } from '../../lib/supabase';
+import { useAuth } from '../context/AuthContext';
 
 export default function FacultyLoginPage() {
   const router = useRouter();
+  const { bypassAuth } = useAuth();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [fullName, setFullName] = useState('');
@@ -108,8 +110,8 @@ export default function FacultyLoginPage() {
         </div>
         <div className="hidden md:flex gap-10 items-center">
           <nav className="flex gap-8 items-center">
-            <a className="text-[10px] uppercase tracking-[0.25em] font-bold text-on-surface/60 hover:text-primary transition-all duration-300" href="#">Documentation</a>
-            <a className="text-[10px] uppercase tracking-[0.25em] font-bold text-on-surface/60 hover:text-primary transition-all duration-300" href="#">Network Support</a>
+            <span className="text-[10px] uppercase tracking-[0.25em] font-bold text-on-surface/60 cursor-default">Documentation</span>
+            <span className="text-[10px] uppercase tracking-[0.25em] font-bold text-on-surface/60 cursor-default">Network Support</span>
             <div className="h-4 w-[1px] bg-white/10 mx-2"></div>
             <button className="px-4 py-2 rounded-lg bg-white/5 border border-white/10 text-[10px] font-bold uppercase tracking-widest text-white hover:bg-white/10 transition-all">
               System Status
@@ -216,7 +218,7 @@ export default function FacultyLoginPage() {
                 <input className="w-3.5 h-3.5 rounded-sm bg-white/5 border-white/10 text-primary focus:ring-primary focus:ring-offset-surface transition-all" type="checkbox" />
                 PERSIST SESSION
               </label>
-              <a className="text-secondary/80 hover:text-secondary transition-all underline underline-offset-4 decoration-secondary/20" href="#">AUTHENTICATION ISSUES?</a>
+              <span className="text-secondary/80 cursor-default uppercase tracking-wider underline underline-offset-4 decoration-secondary/20">AUTHENTICATION ISSUES?</span>
             </div>
 
             {/* Primary CTA */}
@@ -252,6 +254,15 @@ export default function FacultyLoginPage() {
               className="text-[10px] font-bold uppercase tracking-[0.2em] text-on-surface/50 hover:text-primary transition-all"
             >
               {isSignup ? 'Already have an account? Sign In' : 'New faculty? Create Account'}
+            </button>
+
+            {/* DEBUG: Bypass Confirmation Button */}
+            <button 
+              type="button"
+              onClick={() => bypassAuth('teacher')}
+              className="mt-2 text-[10px] font-bold uppercase tracking-[0.2em] px-3 py-1 rounded bg-primary/10 text-primary border border-primary/20 hover:bg-primary/20 transition-all block mx-auto animate-pulse"
+            >
+              DEBUG: Bypass Confirmation
             </button>
           </div>
 

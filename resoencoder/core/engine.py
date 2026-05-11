@@ -9,6 +9,7 @@ from pathlib import Path
 from datetime import datetime
 import numpy as np
 import pandas as pd
+import re
 import logging
 from pydantic import SecretStr
 
@@ -138,9 +139,10 @@ class ResonanceEngine:
         print("\n3. Initializing Tuner...")
         self.tuner = ResonanceTuner(encoder=self.encoder, graph=self.graph)
         
-        print(f"DEBUG: Passing embedding_dim={self.encoder.embedding_dim} to VectorDBManager")
+        db_path = os.getenv("RAG_DB_PATH", "./.vector_db")
+        print(f"DEBUG: Passing embedding_dim={self.encoder.embedding_dim} to VectorDBManager at {db_path}")
         self.vector_db = VectorDBManager(
-            db_path="./.resonance_vectors",
+            db_path=db_path,
             embedding_dim=self.encoder.embedding_dim
         )
         
@@ -190,6 +192,11 @@ class ResonanceEngine:
         print(f"  - Graph Threshold: {graph_threshold}")
         print(f"  - Device: {self.device}")
         print("=" * 70 + "\n")
+
+    async def initialize(self):
+        """Async initialization for VectorDB and other async components."""
+        await self.vector_db.initialize()
+        logger.info("Resonance Engine async components initialized.")
 
     # =========================================================================
     # MATERIAL INGESTION
@@ -447,7 +454,7 @@ class ResonanceEngine:
                     "metadata": {
                         k.replace("meta_", ""): v 
                         for k, v in row.items() 
-                        if k.startswith("meta_")
+                        if isinstance(k, str) and k.startswith("meta_")
                     }
                 } 
                 for _, row in vector_results.iterrows()
@@ -499,7 +506,7 @@ class ResonanceEngine:
                     "metadata": {
                         k.replace("meta_", ""): v 
                         for k, v in row.items() 
-                        if k.startswith("meta_")
+                        if isinstance(k, str) and k.startswith("meta_")
                     }
                 })
         
@@ -750,7 +757,7 @@ class ResonanceEngine:
     # CONTENT GENERATION (via Tuner)
     # =========================================================================
     
-    def generate_summary(
+    async def generate_summary(
         self, 
         node_id: int, 
         num_sentences: int = 3
@@ -767,19 +774,14 @@ class ResonanceEngine:
                 summary = self.tuner.generate_summary(node_id, num_sentences)
             else:
                 try:
-                    from concurrent.futures import ThreadPoolExecutor
-                    import asyncio
-                    with ThreadPoolExecutor() as executor:
-                        res = executor.submit(
-                            lambda: asyncio.run(self.generator.generate_summary(content, target_band="fundamental"))
-                        ).result(timeout=45)
+                    res = await self.generator.generate_summary(content, band="fundamental")
                     
                     if hasattr(res, 'content') and hasattr(res.content, 'summary'):
                         summary = res.content.summary
                     else:
                         summary = str(res.content)
                 except Exception as e:
-                    logger.error(f"Async summary generation bridge failed: {e}")
+                    logger.error(f"Summary generation failed: {e}")
                     summary = "Summary generation failed."
             
             return {'node_id': node_id, 'summary': summary, 'success': True}
@@ -787,7 +789,7 @@ class ResonanceEngine:
             logger.error(f"Summary generation failed for node {node_id}: {e}")
             return {'node_id': node_id, 'summary': "Summary synthesis failed.", 'success': False}
 
-    def generate_quiz(
+    async def generate_quiz(
         self, 
         node_id: int, 
         num_questions: int = 3
@@ -796,33 +798,25 @@ class ResonanceEngine:
         Generate a validated quiz for a node using ContentGenerator.
         Aligned with Use Case: 'Generate AI Assessments' & 'Complete Quizzes'.
         """
+        title = f'Material {node_id}'
         try:
             node = self.get_material(node_id)
             content = node.get('content', '')
-            title = node.get('metadata', {}).get('title', f'Material {node_id}')
+            title = node.get('metadata', {}).get('title', title)
             
             if not content:
                 questions = self.tuner.generate_quiz(node_id, num_questions=num_questions)
             else:
                 try:
-                    # Determine cognitive band from node metadata
                     band = node.get('metadata', {}).get('resonance_band', 'fundamental')
+                    res = await self.generator.generate_quiz(content, band, num_questions=num_questions)
                     
-                    # Bridge async ContentGenerator to sync engine via thread
-                    from concurrent.futures import ThreadPoolExecutor
-                    import asyncio
-                    with ThreadPoolExecutor() as executor:
-                        res = executor.submit(
-                            lambda: asyncio.run(self.generator.generate_quiz(content, band, num_questions=num_questions))
-                        ).result(timeout=60)
-                    
-                    # Extract questions from the QuizContent object in GenerationResult
                     if hasattr(res, 'content') and hasattr(res.content, 'questions'):
-                        questions = [q.dict() if hasattr(q, 'dict') else q.model_dump() for q in res.content.questions]
+                        questions = [q.model_dump() if hasattr(q, 'model_dump') else q for q in res.content.questions]
                     else:
                         questions = []
                 except Exception as e:
-                    logger.error(f"Async quiz generation bridge failed: {e}")
+                    logger.error(f"Quiz generation failed: {e}")
                     questions = []
             
             return {
@@ -835,7 +829,7 @@ class ResonanceEngine:
             logger.error(f"Quiz generation failed for node {node_id}: {e}")
             return {'material_title': title, 'questions': [], 'num_questions': 0, 'success': False}
 
-    def generate_exercises(
+    async def generate_exercises(
         self, 
         node_id: int, 
         num_exercises: int = 3
@@ -850,23 +844,23 @@ class ResonanceEngine:
             if not content:
                 return self.tuner.generate_exercises(node_id, num_exercises=num_exercises)
             
-            # Use PROCEDURAL band for standard exercises
-            try:
-                from concurrent.futures import ThreadPoolExecutor
-                import asyncio
-                band = node.get('metadata', {}).get('resonance_band', 'procedural')
-                with ThreadPoolExecutor() as executor:
-                    res = executor.submit(
-                        lambda: asyncio.run(self.generator.generate_exercise(content, band=band))
-                    ).result(timeout=60)
-                if hasattr(res, 'content') and hasattr(res.content, 'dict'):
-                    return [res.content.dict()]
-                elif hasattr(res, 'content') and hasattr(res.content, 'model_dump'):
-                    return [res.content.model_dump()]
-                return [res.content]
-            except Exception as e:
-                logger.error(f"Async exercise generation bridge failed: {e}")
-                return []
+            band = node.get('metadata', {}).get('resonance_band', 'procedural')
+            exercises = []
+            for i in range(num_exercises):
+                try:
+                    res = await self.generator.generate_exercise(content, band=band)
+                    if hasattr(res, 'content'):
+                        if isinstance(res.content, dict):
+                            exercises.append(res.content)
+                        elif hasattr(res.content, 'model_dump'):
+                            exercises.append(res.content.model_dump())
+                        else:
+                            exercises.append(getattr(res.content, '__dict__', {}))
+                except Exception as e:
+                    logger.error(f"Exercise {i+1}/{num_exercises} generation failed: {e}")
+                    continue
+            
+            return exercises
         except Exception as e:
             logger.error(f"Exercise generation failed for node {node_id}: {e}")
             return []
@@ -930,7 +924,7 @@ class ResonanceEngine:
             results.append({
                 'node_id': nid,
                 'metadata': node.get('metadata', {}),
-                'centrality_score': float(centrality_score)
+                'centrality_score': centrality_score
             })
         return results
 
@@ -974,7 +968,7 @@ class ResonanceEngine:
                         links.append({
                             "source": str(node_id),
                             "target": str(neighbor),
-                            "strength": float(edge_data['strength']),
+                            "strength": edge_data['strength'],
                             "type": edge_data.get('resonance_type', 'semantic')
                         })
             
@@ -992,7 +986,7 @@ class ResonanceEngine:
                     "statistics": {
                         "nodes_count": len(nodes),
                         "links_count": len(links),
-                        "avg_resonance": float(avg_resonance)
+                        "avg_resonance": avg_resonance
                     }
                 }
             }
@@ -1018,7 +1012,7 @@ class ResonanceEngine:
         logger.info(f"Syncing graph from vector database...")
         
         try:
-            table = self.vector_db.db.open_table(self.vector_db.table_name)
+            table = self.vector_db.open_table(self.vector_db.table_name)
             df = table.to_pandas()
             
             if limit:
@@ -1039,7 +1033,7 @@ class ResonanceEngine:
                         "metadata": {
                             k.replace("meta_", ""): v 
                             for k, v in row.items() 
-                            if k.startswith("meta_")
+                            if isinstance(k, str) and k.startswith("meta_")
                         }
                     }
                 
@@ -1053,8 +1047,7 @@ class ResonanceEngine:
                 self.graph.add_node(
                     sig,
                     self.encoder.resonance_calculator,
-                    auto_connect=True,
-                    node_id=node_id
+                    auto_connect=True
                 )
                 count += 1
                 
@@ -1276,7 +1269,10 @@ class ResonanceEngine:
         
         formatted = []
         for r in results:
-            node_id = r.get('node_id')
+            node_id_raw = r.get('node_id')
+            if node_id_raw is None:
+                continue
+            node_id = int(node_id_raw)
             connections = self.graph.get_node_connections(node_id)
             formatted.append(f"Node {node_id}: {r.get('text', '')[:100]}... Connections: {len(connections)}")
         

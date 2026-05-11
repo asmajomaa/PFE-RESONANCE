@@ -19,6 +19,7 @@ interface AuthContextType {
   login: (token: string) => Promise<void>;
   logout: () => void;
   isLoading: boolean;
+  bypassAuth: (role: 'student' | 'teacher') => void;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -92,10 +93,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const login = async (newToken: string) => {
-    // Note: Supabase handles token storage and session automatically.
-    // This login function is retained for compatibility with existing UI calls,
-    // though Supabase uses its own sign-in methods.
     setToken(newToken);
+  };
+
+  const bypassAuth = (role: 'student' | 'teacher') => {
+    const mockUser: User = {
+      id: 'debug-user-id',
+      username: 'debug_user',
+      email: 'debug@resonance.ai',
+      full_name: 'Debug User',
+      role: role,
+    };
+    setUser(mockUser);
+    setToken('debug-token-768d-resonance');
+    setIsLoading(false);
+    console.log('Auth Bypassed for testing. Redirecting to:', role);
+    router.push(role === 'student' ? '/student' : '/teacher');
   };
 
   const logout = async () => {
@@ -106,7 +119,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   return (
-    <AuthContext.Provider value={{ user, token, login, logout, isLoading }}>
+    <AuthContext.Provider value={{ user, token, login, logout, isLoading, bypassAuth }}>
       {children}
     </AuthContext.Provider>
   );

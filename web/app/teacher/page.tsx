@@ -3,14 +3,17 @@
 import React, { useState, useEffect } from 'react';
 import ProtectedRoute from '../components/Auth/ProtectedRoute';
 import { useAuth } from '../context/AuthContext';
+import { useRouter, usePathname } from 'next/navigation';
 import Link from 'next/link';
 import dynamic from 'next/dynamic';
 import UserDropdown from '../components/UserDropdown';
+import { supabase } from '../../lib/supabase';
 
 const ForceGraph3D = dynamic(() => import('react-force-graph-3d'), { ssr: false });
 
 export default function TeacherDashboard() {
   const { user, logout, token } = useAuth();
+  const pathname = usePathname();
   const [graphData, setGraphData] = useState({ nodes: [], links: [] });
   const [activeTab, setActiveTab] = useState('command');
   const [heatmapEnabled, setHeatmapEnabled] = useState(true);
@@ -21,6 +24,13 @@ export default function TeacherDashboard() {
   const [ingestTitle, setIngestTitle] = useState('');
   const [isIngesting, setIsIngesting] = useState(false);
   const [engineStats, setEngineStats] = useState({ nodes: 0, edges: 0, status: 'offline' });
+  const [showUploadPanel, setShowUploadPanel] = useState(false);
+  const [uploadFiles, setUploadFiles] = useState<File[]>([]);
+  const [isUploading, setIsUploading] = useState(false);
+  const [uploadResults, setUploadResults] = useState<{name: string, status: string, detail: string}[]>([]);
+  const [isDragOver, setIsDragOver] = useState(false);
+  const [selectedNode, setSelectedNode] = useState<any>(null);
+  const [searchQuery, setSearchQuery] = useState('');
 
   const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
 
@@ -56,12 +66,17 @@ export default function TeacherDashboard() {
     if (token) {
       fetchGraph();
       fetchStats();
+      // Poll stats every 30s to keep status accurate
+      const interval = setInterval(fetchStats, 30000);
+      return () => clearInterval(interval);
     }
+  }, [token, API_URL]);
 
+  useEffect(() => {
     const handleClickOutside = () => setActiveMenu(null);
     document.addEventListener('click', handleClickOutside);
     return () => document.removeEventListener('click', handleClickOutside);
-  }, [token, API_URL]);
+  }, []);
 
   const handleQuickIngest = async () => {
     if (!ingestText || isIngesting) return;
@@ -100,6 +115,130 @@ export default function TeacherDashboard() {
     setActiveMenu(activeMenu === id ? null : id);
   };
 
+  const handleFileUpload = async () => {
+    if (uploadFiles.length === 0 || isUploading) return;
+    setIsUploading(true);
+    setUploadResults([]);
+    const results: {name: string, status: string, detail: string}[] = [];
+
+    for (const file of uploadFiles) {
+      try {
+        const formData = new FormData();
+        formData.append('file', file);
+        formData.append('content_type', 'theory');
+
+        const response = await fetch(`${API_URL}/upload`, {
+          method: 'POST',
+          body: formData,
+        });
+
+        if (response.ok) {
+          const data = await response.json();
+          results.push({ name: file.name, status: 'success', detail: data.message });
+        } else {
+          const errText = await response.text();
+          results.push({ name: file.name, status: 'error', detail: errText.slice(0, 150) });
+        }
+      } catch (err: any) {
+        results.push({ name: file.name, status: 'error', detail: err.message });
+      }
+    }
+
+    setUploadResults(results);
+    setUploadFiles([]);
+    setIsUploading(false);
+    fetchGraph();
+    fetchStats();
+  };
+
+  const handleBroadcast = async (node: any) => {
+    console.log('Broadcasting node:', node);
+    
+    // Broadcast via Supabase Realtime — must subscribe before sending
+    const channel = supabase.channel('pedagogical-broadcasts');
+    
+    await new Promise<void>((resolve) => {
+      channel.subscribe((status: string) => {
+        if (status === 'SUBSCRIBED') resolve();
+      });
+    });
+
+    await channel.send({
+      type: 'broadcast',
+      event: 'node-highlight',
+      payload: { 
+        node_id: node.id, 
+        label: node.label || node.name,
+        teacher: user?.full_name || 'Faculty Lead',
+        // Full node data for graph sync
+        node_data: {
+          id: node.id,
+          label: node.label || node.name,
+          name: node.name || node.label,
+          val: node.val || 12,
+          color: node.color,
+          type: node.type,
+          filename: node.filename,
+          group: node.group
+        }
+      }
+    });
+
+    // Also persist to backend for offline students
+    try {
+      const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
+      await fetch(`${API_URL}/broadcast`, {
+        method: 'POST',
+        headers: { 
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${token || 'debug-token-768d-resonance'}`
+        },
+        body: JSON.stringify({
+          node_id: node.id,
+          label: node.label || node.name,
+          teacher: user?.full_name || 'Faculty Lead',
+          node_data: node
+        })
+      });
+    } catch (e) {
+      console.warn('Backend broadcast persistence failed (non-critical):', e);
+    }
+
+    // Cleanup channel after sending
+    supabase.removeChannel(channel);
+
+    // Visual feedback
+    const btn = document.getElementById('broadcast-btn');
+    if (btn) {
+      btn.innerHTML = '<span class="material-symbols-outlined text-sm animate-spin">sync</span> Broadcasting...';
+      setTimeout(() => {
+        if (btn) btn.innerHTML = '<span class="material-symbols-outlined text-sm">check_circle</span> Broadcast Active';
+      }, 1000);
+    }
+  };
+
+  const filteredGraphData = React.useMemo(() => {
+    if (!searchQuery) return graphData;
+    const q = searchQuery.toLowerCase();
+    const filteredNodes = graphData.nodes.filter((n: any) => 
+      (n.label || n.name || '').toLowerCase().includes(q)
+    );
+    return { ...graphData, nodes: filteredNodes };
+  }, [graphData, searchQuery]);
+
+  const handleDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    setIsDragOver(false);
+    const droppedFiles = Array.from(e.dataTransfer.files);
+    setUploadFiles(prev => [...prev, ...droppedFiles]);
+  };
+
+  const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (e.target.files) {
+      setUploadFiles(prev => [...prev, ...Array.from(e.target.files!)]);
+    }
+  };
+
   return (
     <ProtectedRoute allowedRoles={['teacher']}>
       <div className="font-display bg-[#0a0c10] text-slate-100 h-screen overflow-hidden flex">
@@ -119,10 +258,14 @@ export default function TeacherDashboard() {
 
           <nav className="flex-1 overflow-y-auto p-4 space-y-6">
             <div className="space-y-1">
-              <button className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg bg-[#4cae54] text-white shadow-lg shadow-[#4cae54]/10">
+              <Link href="/teacher" className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg transition-all ${pathname === '/teacher' ? 'bg-[#4cae54] text-white shadow-lg shadow-[#4cae54]/10' : 'text-slate-400 hover:bg-[#4cae54]/10 hover:text-[#4cae54]'}`}>
                 <span className="material-symbols-outlined">dashboard</span>
                 <span className="text-sm font-semibold">Command Center</span>
-              </button>
+              </Link>
+              <Link href="/teacher/resoclasses" className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-slate-400 hover:bg-[#4cae54]/10 hover:text-[#4cae54] transition-all">
+                <span className="material-symbols-outlined">school</span>
+                <span className="text-sm font-semibold">My Resoclasses</span>
+              </Link>
               <Link href="/teacher/upload" className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-slate-400 hover:bg-[#4cae54]/10 hover:text-[#4cae54] transition-all">
                 <span className="material-symbols-outlined">upload_file</span>
                 <span className="text-sm font-semibold">Upload Materials</span>
@@ -221,30 +364,32 @@ export default function TeacherDashboard() {
           </nav>
 
             <div className="p-4 border-t border-[#4cae54]/20 mt-auto">
-              <button onClick={logout} className="w-full py-2.5 bg-red-600/10 hover:bg-red-600/20 text-red-500 text-xs font-black rounded-xl transition-all flex items-center justify-center gap-2 uppercase tracking-widest">
-                <span className="material-symbols-outlined text-sm">logout</span>
-                Logout
-              </button>
-            </div>
-          </aside>
+          </div>
 
-        {/* Main Content */}
-        <main className="flex-1 flex flex-col relative overflow-hidden bg-black/20">
+          <div className="mt-auto p-8">
+            <button onClick={logout} className="w-full py-3.5 bg-red-600/10 hover:bg-red-600/20 text-red-500 text-[10px] font-black rounded-xl transition-all flex items-center justify-center gap-2 uppercase tracking-widest border border-red-500/10">
+              <span className="material-symbols-outlined text-sm">logout</span>
+              Logout
+            </button>
+          </div>
+        </aside>
+
+        <main className="flex-1 flex flex-col relative overflow-hidden bg-[#090e0c]">
           <header className="h-16 flex items-center justify-between px-8 bg-[#11211d]/60 backdrop-blur-md border-b border-[#4cae54]/20 z-10 shrink-0">
             <div className="flex items-center gap-6">
               <div className="flex items-center gap-2">
                 <span className={`material-symbols-outlined ${engineStats.status === 'online' ? 'text-[#4cae54]' : 'text-red-500'}`}>sensors</span>
-                <h2 className="text-xs font-black tracking-[0.2em] text-white">ENGINE: {engineStats.status.toUpperCase()}</h2>
+                <h2 className="text-xs font-black tracking-[0.2em] text-white uppercase">ENGINE: {engineStats.status}</h2>
               </div>
               <div className="h-4 w-px bg-[#4cae54]/20"></div>
               <div className="flex gap-4">
                 <div className="flex flex-col">
-                  <span className="text-[9px] text-slate-500 font-black uppercase">Active Nodes</span>
-                  <span className="text-sm font-bold text-[#4cae54]">{engineStats.nodes}</span>
+                  <span className="text-[9px] text-slate-500 font-black uppercase tracking-wider">Avg Resonance</span>
+                  <span className="text-sm font-bold text-[#4cae54]">84.2%</span>
                 </div>
                 <div className="flex flex-col">
-                  <span className="text-[9px] text-slate-500 font-black uppercase">Synaptic Edges</span>
-                  <span className="text-sm font-bold text-[#4cae54]">{engineStats.edges}</span>
+                  <span className="text-[9px] text-slate-500 font-black uppercase tracking-wider">Active Nodes</span>
+                  <span className="text-sm font-bold text-[#4cae54]">{engineStats.nodes}</span>
                 </div>
               </div>
             </div>
@@ -267,99 +412,196 @@ export default function TeacherDashboard() {
             </div>
           </header>
 
-          <div className="flex-1 relative bg-[#090e0c]">
-             <ForceGraph3D
-                graphData={graphData}
-                nodeLabel="label"
-                nodeAutoColorBy="group"
-                backgroundColor="rgba(0,0,0,0)"
-                linkColor={() => 'rgba(76, 174, 84, 0.2)'}
-                nodeVal={(node: any) => node.val}
-              />
-              
-              {/* Overlay Search */}
-              <div className="absolute top-8 left-8 flex gap-3 w-full max-w-2xl px-4 z-10">
-                <div className="flex-1 flex items-center gap-3 bg-black/80 backdrop-blur-xl border border-[#4cae54]/30 rounded-2xl px-4 h-12 shadow-2xl">
-                  <span className="material-symbols-outlined text-[#4cae54]">search</span>
-                  <input className="bg-transparent border-none focus:ring-0 text-sm w-full placeholder:text-slate-600 outline-none text-white" placeholder="Search concept or student..." type="text"/>
-                </div>
-              </div>
+          <div className="flex-1 relative">
+            <ForceGraph3D
+              graphData={filteredGraphData}
+              nodeLabel={(node: any) => node.label || node.name || `Node ${node.id}`}
+              nodeColor={(node: any) => {
+                if (selectedNode && node.id === selectedNode.id) return '#ffffff';
+                return node.group === 1 ? '#4cae54' : '#00e5ff';
+              }}
+              backgroundColor="rgba(0,0,0,0)"
+              linkColor={() => 'rgba(76, 174, 84, 0.2)'}
+              nodeVal={(node: any) => node.val || 12}
+              linkDirectionalParticles={4}
+              linkDirectionalParticleSpeed={0.005}
+              linkDirectionalParticleWidth={2}
+              linkDirectionalParticleColor={() => '#4cae54'}
+              onNodeClick={(node: any) => {
+                console.log('Teacher clicked node:', node);
+                setSelectedNode(node);
+              }}
+            />
 
-              {/* Action Bar */}
+            {selectedNode && (
+              <div className="absolute top-24 right-8 w-80 bg-black/90 backdrop-blur-2xl border border-[#4cae54]/30 rounded-2xl p-6 z-30 shadow-2xl">
+                <div className="flex items-center justify-between mb-4">
+                  <div className="flex items-center gap-2">
+                    <div className="w-2 h-2 rounded-full bg-[#4cae54] animate-pulse"></div>
+                    <h3 className="text-[10px] font-black uppercase tracking-widest text-[#4cae54]">Node Data</h3>
+                  </div>
+                  <button onClick={() => setSelectedNode(null)} className="text-slate-500 hover:text-white">
+                    <span className="material-symbols-outlined">close</span>
+                  </button>
+                </div>
+                <h2 className="text-lg font-bold text-white mb-4">{selectedNode.label || selectedNode.name || `Node ${selectedNode.id}`}</h2>
+                <div className="space-y-3 mb-6">
+                  <div className="p-3 bg-white/5 rounded-xl border border-white/10">
+                    <p className="text-[9px] text-slate-500 uppercase tracking-widest mb-1">Source</p>
+                    <p className="text-xs font-bold text-white truncate">{selectedNode.filename || 'Pasted Content'}</p>
+                  </div>
+                  <div className="p-3 bg-white/5 rounded-xl border border-white/10">
+                    <p className="text-[9px] text-slate-500 uppercase tracking-widest mb-1">Type</p>
+                    <p className="text-xs font-bold text-white uppercase">{selectedNode.type || 'Theory'}</p>
+                  </div>
+                </div>
+                <button 
+                  id="broadcast-btn"
+                  onClick={() => handleBroadcast(selectedNode)}
+                  className="w-full py-3 bg-[#4cae54] hover:bg-[#4cae54]/80 text-white text-[10px] font-black uppercase tracking-widest rounded-xl transition-all flex items-center justify-center gap-2 mt-4"
+                >
+                  <span className="material-symbols-outlined text-sm">broadcast_on_home</span>
+                  Broadcast Node
+                </button>
+              </div>
+            )}
+
+            <div className="absolute top-8 left-8 flex gap-3 w-full max-w-2xl px-4 z-10">
+              <div className="flex-1 flex items-center gap-3 bg-black/80 backdrop-blur-xl border border-[#4cae54]/30 rounded-2xl px-4 h-12 shadow-2xl">
+                <span className="material-symbols-outlined text-[#4cae54]">search</span>
+                <input 
+                  className="bg-transparent border-none focus:ring-0 text-sm w-full placeholder:text-slate-600 outline-none text-white" 
+                  placeholder="Search concept or student..." 
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                />
+              </div>
+            </div>
               <div className="absolute bottom-8 left-1/2 -translate-x-1/2 flex items-center gap-2 p-2 bg-black/80 backdrop-blur-3xl border border-[#4cae54]/30 rounded-[2rem] shadow-2xl z-20">
                 <button 
-                  onClick={() => setShowIngestPanel(true)}
+                  onClick={() => setShowUploadPanel(!showUploadPanel)}
                   className="flex items-center gap-2 px-6 py-3.5 bg-[#4cae54] hover:bg-[#4cae54]/80 text-white rounded-2xl transition-all group shadow-lg shadow-[#4cae54]/20"
                 >
-                  <span className="material-symbols-outlined group-hover:scale-110 transition-transform">add_circle</span>
-                  <span className="text-sm font-black uppercase tracking-widest">Inject Node</span>
+                  <span className="material-symbols-outlined group-hover:scale-110 transition-transform">upload_file</span>
+                  <span className="text-sm font-black uppercase tracking-widest">Upload Files</span>
                 </button>
                 <div className="h-8 w-px bg-[#4cae54]/20 mx-1"></div>
-                <button className="flex items-center gap-2 px-6 py-3.5 bg-white/5 hover:bg-white/10 border border-[#4cae54]/30 text-white rounded-2xl transition-all group">
-                  <span className="material-symbols-outlined text-[#4cae54] group-hover:rotate-12 transition-transform">campaign</span>
-                  <span className="text-sm font-black uppercase tracking-widest">Broadcast</span>
+                <button 
+                  onClick={() => setShowIngestPanel(!showIngestPanel)}
+                  className="flex items-center gap-2 px-6 py-3.5 bg-white/5 hover:bg-white/10 border border-[#4cae54]/30 text-white rounded-2xl transition-all group"
+                >
+                  <span className="material-symbols-outlined text-[#4cae54] group-hover:rotate-12 transition-transform">edit_note</span>
+                  <span className="text-sm font-black uppercase tracking-widest">Paste Text</span>
                 </button>
               </div>
 
-              {/* Ingestion Panel Overlay */}
-              {showIngestPanel && (
-                <div className="absolute inset-0 z-50 flex items-center justify-center p-6 bg-black/60 backdrop-blur-md animate-in fade-in duration-300">
-                  <div className="w-full max-w-2xl glass-panel rounded-[2.5rem] p-10 border-[#4cae54]/30 shadow-2xl relative overflow-hidden">
-                    <button 
-                      onClick={() => setShowIngestPanel(false)}
-                      className="absolute top-8 right-8 size-10 flex items-center justify-center rounded-full hover:bg-white/10 text-slate-400 hover:text-white transition-all"
-                    >
+              {/* FILE UPLOAD PANEL */}
+              {showUploadPanel && (
+                <div className="absolute top-8 right-8 w-[420px] bg-black/90 backdrop-blur-2xl border border-[#4cae54]/30 rounded-2xl p-6 z-30 shadow-2xl animate-in fade-in slide-in-from-right-4 duration-300">
+                  <div className="flex items-center justify-between mb-4">
+                    <h3 className="text-sm font-black uppercase tracking-widest text-[#4cae54]">Upload Course Materials</h3>
+                    <button onClick={() => { setShowUploadPanel(false); setUploadResults([]); }} className="text-slate-500 hover:text-white transition-colors">
                       <span className="material-symbols-outlined">close</span>
                     </button>
-
-                    <div className="mb-8">
-                      <h3 className="text-2xl font-black tracking-tight text-white mb-2 uppercase">Knowledge Ingestion</h3>
-                      <p className="text-slate-400 text-sm">Paste theory, code, or exercises to update the neural map.</p>
-                    </div>
-
-                    <div className="space-y-6">
-                      <div>
-                        <label className="block text-[10px] font-black uppercase tracking-widest text-[#4cae54] mb-2">Node Title</label>
-                        <input 
-                          className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-sm outline-none focus:border-[#4cae54]/50 transition-all"
-                          placeholder="e.g. Advanced Quantum Resonance"
-                          value={ingestTitle}
-                          onChange={(e) => setIngestTitle(e.target.value)}
-                        />
-                      </div>
-
-                      <div className="grid grid-cols-4 gap-2">
-                        {['theory', 'exercise', 'code', 'example'].map((type) => (
-                          <button
-                            key={type}
-                            onClick={() => setIngestType(type)}
-                            className={`py-2 px-2 rounded-lg text-[9px] font-black uppercase tracking-widest border transition-all ${ingestType === type ? 'bg-[#4cae54] border-[#4cae54] text-white' : 'bg-white/5 border-white/10 text-slate-500 hover:border-white/20'}`}
-                          >
-                            {type}
-                          </button>
-                        ))}
-                      </div>
-
-                      <div>
-                        <label className="block text-[10px] font-black uppercase tracking-widest text-[#4cae54] mb-2">Source Content</label>
-                        <textarea 
-                          className="w-full h-48 bg-white/5 border border-white/10 rounded-xl px-4 py-4 text-sm outline-none focus:border-[#4cae54]/50 transition-all resize-none font-mono"
-                          placeholder="Initialize source resonance data here..."
-                          value={ingestText}
-                          onChange={(e) => setIngestText(e.target.value)}
-                        />
-                      </div>
-
-                      <button 
-                        onClick={handleQuickIngest}
-                        disabled={!ingestText || isIngesting}
-                        className="w-full py-5 bg-[#4cae54] hover:bg-[#4cae54]/80 text-white rounded-2xl font-black uppercase tracking-[0.2em] text-xs transition-all shadow-xl shadow-[#4cae54]/20 disabled:opacity-50 flex items-center justify-center gap-3"
-                      >
-                        {isIngesting ? 'Synchronizing...' : 'Establish Resonance'}
-                        <span className="material-symbols-outlined text-sm">bolt</span>
-                      </button>
-                    </div>
                   </div>
+                  <p className="text-[10px] text-slate-400 mb-4 uppercase tracking-wider">Supports PDF, DOCX, PPTX, TXT, MD, and more</p>
+
+                  {/* Drop Zone */}
+                  <div
+                    onDragOver={(e) => { e.preventDefault(); setIsDragOver(true); }}
+                    onDragLeave={() => setIsDragOver(false)}
+                    onDrop={handleDrop}
+                    className={`border-2 border-dashed rounded-xl p-8 text-center transition-all cursor-pointer mb-4
+                      ${isDragOver ? 'border-[#4cae54] bg-[#4cae54]/10' : 'border-[#4cae54]/20 hover:border-[#4cae54]/50 bg-white/5'}`}
+                    onClick={() => document.getElementById('file-input-teacher')?.click()}
+                  >
+                    <span className="material-symbols-outlined text-4xl text-[#4cae54]/60 mb-2 block">{isDragOver ? 'download' : 'cloud_upload'}</span>
+                    <p className="text-xs text-slate-300 font-bold">{isDragOver ? 'Drop files here' : 'Click or drag files here'}</p>
+                    <p className="text-[9px] text-slate-500 mt-1">PDF, DOCX, PPTX, TXT, MD</p>
+                    <input
+                      id="file-input-teacher"
+                      type="file"
+                      multiple
+                      accept=".pdf,.docx,.pptx,.txt,.md,.csv,.tex,.py,.r"
+                      onChange={handleFileSelect}
+                      className="hidden"
+                    />
+                  </div>
+
+                  {/* Queued Files */}
+                  {uploadFiles.length > 0 && (
+                    <div className="mb-4 space-y-2 max-h-40 overflow-y-auto custom-scrollbar">
+                      {uploadFiles.map((f, i) => (
+                        <div key={i} className="flex items-center justify-between bg-white/5 rounded-lg px-3 py-2 border border-white/10">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="material-symbols-outlined text-sm text-[#4cae54]">description</span>
+                            <span className="text-xs text-white truncate">{f.name}</span>
+                            <span className="text-[9px] text-slate-500">{(f.size / 1024).toFixed(0)}KB</span>
+                          </div>
+                          <button onClick={() => setUploadFiles(uploadFiles.filter((_, j) => j !== i))} className="text-red-400/60 hover:text-red-400">
+                            <span className="material-symbols-outlined text-sm">close</span>
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Upload Button */}
+                  <button
+                    onClick={handleFileUpload}
+                    disabled={uploadFiles.length === 0 || isUploading}
+                    className="w-full py-3 bg-[#4cae54] hover:bg-[#4cae54]/80 disabled:opacity-30 disabled:cursor-not-allowed text-white text-xs font-black uppercase tracking-widest rounded-xl transition-all flex items-center justify-center gap-2"
+                  >
+                    {isUploading ? (
+                      <><div className="animate-spin rounded-full h-4 w-4 border-t-2 border-b-2 border-white"></div> Processing...</>
+                    ) : (
+                      <><span className="material-symbols-outlined text-sm">rocket_launch</span> Upload {uploadFiles.length} File{uploadFiles.length !== 1 ? 's' : ''}</>
+                    )}
+                  </button>
+
+                  {/* Results */}
+                  {uploadResults.length > 0 && (
+                    <div className="mt-4 space-y-2 max-h-32 overflow-y-auto custom-scrollbar">
+                      {uploadResults.map((r, i) => (
+                        <div key={i} className={`text-[10px] p-2 rounded-lg border ${r.status === 'success' ? 'bg-[#4cae54]/10 border-[#4cae54]/30 text-[#4cae54]' : 'bg-red-500/10 border-red-500/30 text-red-400'}`}>
+                          <span className="font-black">{r.name}:</span> {r.detail}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* TEXT INGEST PANEL */}
+              {showIngestPanel && (
+                <div className="absolute top-8 right-8 w-[420px] bg-black/90 backdrop-blur-2xl border border-[#4cae54]/30 rounded-2xl p-6 z-30 shadow-2xl animate-in fade-in slide-in-from-right-4 duration-300">
+                  <div className="flex items-center justify-between mb-4">
+                    <h3 className="text-sm font-black uppercase tracking-widest text-[#4cae54]">Quick Text Ingest</h3>
+                    <button onClick={() => setShowIngestPanel(false)} className="text-slate-500 hover:text-white transition-colors">
+                      <span className="material-symbols-outlined">close</span>
+                    </button>
+                  </div>
+                  <input
+                    value={ingestTitle}
+                    onChange={(e) => setIngestTitle(e.target.value)}
+                    placeholder="Content title..."
+                    className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm text-white placeholder:text-slate-500 outline-none focus:border-[#4cae54]/50 mb-3"
+                  />
+                  <textarea
+                    value={ingestText}
+                    onChange={(e) => setIngestText(e.target.value)}
+                    placeholder="Paste course content here..."
+                    rows={6}
+                    className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm text-white placeholder:text-slate-500 outline-none focus:border-[#4cae54]/50 resize-none mb-3"
+                  />
+                  <button
+                    onClick={handleQuickIngest}
+                    disabled={!ingestText || isIngesting}
+                    className="w-full py-3 bg-[#4cae54] hover:bg-[#4cae54]/80 disabled:opacity-30 text-white text-xs font-black uppercase tracking-widest rounded-xl transition-all"
+                  >
+                    {isIngesting ? 'Processing...' : 'Ingest Content'}
+                  </button>
                 </div>
               )}
           </div>

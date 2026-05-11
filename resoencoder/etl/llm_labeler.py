@@ -87,7 +87,7 @@ class SecurityScanner:
                 # Anonymize
                 anonymized = self.anonymizer.anonymize(
                     text=text,
-                    analyzer_results=results
+                    analyzer_results=results  # type: ignore (Namespace conflict between analyzer/anonymizer)
                 )
                 return anonymized.text, findings
                 
@@ -160,7 +160,7 @@ class KeyRotator:
 class BaseLLMProvider(Protocol):
     """Protocol defining the interface for LLM providers."""
     config: ProviderConfig
-    async def generate(self, messages: List[Dict[str, str]], **kwargs) -> Dict[str, Any]:
+    async def generate(self, messages: List[Dict[str, Any]], **kwargs) -> Dict[str, Any]:
         ...
 
 # ------------------------------------------------------------------
@@ -204,7 +204,7 @@ class GeminiProvider(BaseLLMProvider):
             self.logger.error(f"Failed to initialize Gemini v2: {e}")
             raise
             
-    async def generate(self, messages: List[Dict[str, str]], **kwargs) -> Dict[str, Any]:
+    async def generate(self, messages: List[Dict[str, Any]], **kwargs) -> Dict[str, Any]:
         for attempt in range(len(self.rotator.keys)):
             try:
                 from google.genai import types
@@ -264,9 +264,9 @@ class GroqProvider(BaseLLMProvider):
             self.logger.error(f"Failed to initialize Groq: {e}")
             raise
             
-    async def generate(self, messages: List[Dict[str, str]], **kwargs) -> Dict[str, Any]:
+    async def generate(self, messages: List[Dict[str, Any]], **kwargs) -> Dict[str, Any]:
         try:
-            response = await self.client.chat.completions.create(
+            response = await self.client.chat.completions.create(  # type: ignore
                 model=self.config.model_name,
                 messages=messages,
                 temperature=self.config.temperature,
@@ -339,6 +339,7 @@ class RAGRetriever:
         self._connection = None
         self._cache = {}
         self.logger = logging.getLogger("rag_retriever")
+        self.table: Any = None
         self._initialize_connection()
         
     def _initialize_connection(self):
@@ -354,10 +355,6 @@ class RAGRetriever:
             
     def _get_cache_key(self, query_embedding: np.ndarray, top_k: int) -> str:
         """Generate a semi-stable cache key for the query."""
-        bytes_query = query_embedding.tobytes()
-        hash_val = hashlib.md5(bytes_query).hexdigest()
-        return f"{hash_val}_{top_k}"
-
         bytes_query = query_embedding.tobytes()
         hash_val = hashlib.md5(bytes_query).hexdigest()
         return f"{hash_val}_{top_k}"
@@ -415,9 +412,9 @@ class CerebrasProvider(BaseLLMProvider):
             self.logger.error(f"Failed to initialize Cerebras: {e}")
             raise
             
-    async def generate(self, messages: List[Dict[str, str]], **kwargs) -> Dict[str, Any]:
+    async def generate(self, messages: List[Dict[str, Any]], **kwargs) -> Dict[str, Any]:
         try:
-            response = await self.client.chat.completions.create(
+            response = await self.client.chat.completions.create(  # type: ignore
                 model=self.config.model_name,
                 messages=messages,
                 temperature=self.config.temperature,
@@ -455,9 +452,9 @@ class XAIProvider(BaseLLMProvider):
             self.logger.error(f"Failed to initialize xAI: {e}")
             raise
             
-    async def generate(self, messages: List[Dict[str, str]], **kwargs) -> Dict[str, Any]:
+    async def generate(self, messages: List[Dict[str, Any]], **kwargs) -> Dict[str, Any]:
         try:
-            response = await self.client.chat.completions.create(
+            response = await self.client.chat.completions.create(  # type: ignore
                 model=self.config.model_name,
                 messages=messages,
                 temperature=self.config.temperature,
@@ -507,10 +504,10 @@ class OpenRouterProvider(BaseLLMProvider):
             self.logger.error(f"Failed to initialize OpenRouter: {e}")
             raise
 
-    async def generate(self, messages: List[Dict[str, str]], **kwargs) -> Dict[str, Any]:
+    async def generate(self, messages: List[Dict[str, Any]], **kwargs) -> Dict[str, Any]:
         for attempt in range(len(self.rotator.keys)):
             try:
-                response = await self.client.chat.completions.create(
+                response = await self.client.chat.completions.create(  # type: ignore
                     model=self.config.model_name,
                     messages=messages,
                     temperature=self.config.temperature,
@@ -558,16 +555,23 @@ class AnthropicProvider(BaseLLMProvider):
             self.logger.error(f"Failed to initialize Anthropic: {e}")
             raise
             
-    async def generate(self, messages: List[Dict[str, str]], **kwargs) -> Dict[str, Any]:
+    async def generate(self, messages: List[Dict[str, Any]], **kwargs) -> Dict[str, Any]:
         try:
             # Anthropic expects a specific structure: system is separate
-            system = next((m['content'] for m in messages if m['role'] == 'system'), None)
-            user_msgs = [{"role": m['role'], "content": m['content']} for m in messages if m['role'] != 'system']
+            system = next((m['content'] for m in messages if m['role'] == 'system' and isinstance(m['content'], str)), None)
+            user_msgs = []
             
-            # Map 'assistant' role correctly if it exists
-            for m in user_msgs:
-                if m['role'] not in ['user', 'assistant']:
-                    m['role'] = 'user' # Fallback for unexpected roles
+            for m in messages:
+                if m['role'] == 'system': continue
+                
+                role = m['role'] if m['role'] in ['user', 'assistant'] else 'user'
+                content = m['content']
+                
+                # Support for multimodal content (list of blocks)
+                if isinstance(content, list):
+                    user_msgs.append({"role": role, "content": content})
+                else:
+                    user_msgs.append({"role": role, "content": str(content)})
             
             kwargs_anthropic = {
                 "model": self.config.model_name,
@@ -581,7 +585,7 @@ class AnthropicProvider(BaseLLMProvider):
             response = await self.client.messages.create(**kwargs_anthropic)
             
             return {
-                'content': response.content[0].text if response.content else "",
+                'content': "".join([block.text for block in response.content if hasattr(block, 'text')]) if response.content else "",
                 'usage': {
                     'input_tokens': response.usage.input_tokens if response.usage else 0,
                     'output_tokens': response.usage.output_tokens if response.usage else 0
@@ -607,7 +611,7 @@ class LLMLabeler:
         self.security = SecurityScanner(enable_pii_detection=config.enable_pii_detection)
         
         # Initialize providers
-        self.providers: Dict[str, LLMProvider] = {}
+        self.providers: Dict[str, BaseLLMProvider] = {}
         for p_name, p_cfg in config.provider_configs.items():
             if p_name == "gemini":
                 self.providers[p_name] = GeminiProvider(p_cfg)
@@ -689,7 +693,6 @@ OUTPUT JSON FORMAT:
                 emb_res = signature.to_dict()
                 dist = emb_res.get('concept_distribution', {})
                 difficulty = emb_res.get('difficulty', 5.0)
-                from resoencoder.schemas import LabelResult
                 res = LabelResult(
                     fundamental=dist.get('fundamental', 0.2),
                     procedural=dist.get('procedural', 0.2),
@@ -702,6 +705,7 @@ OUTPUT JSON FORMAT:
                     uncertainty_score=0.05,
                     provider_metadata={"model": "synthetic"}
                 )
+                
                 return {
                     "text": text_to_embed,
                     "labels": res.model_dump(),
@@ -719,7 +723,7 @@ OUTPUT JSON FORMAT:
             return None
             
         # 3. Security scan
-        safety_text = course.get('text_prompt', course.get('text', ''))
+        safety_text = str(course.get('text_prompt') or course.get('text') or "")
         if not self.security.validate_prompt_safety(safety_text):
             return None
             
@@ -737,7 +741,7 @@ OUTPUT JSON FORMAT:
             
             # Pydantic validation
             validated_label = LabelResult(**label_data)
-            validated_label.normalize_scores()
+            validated_label = validated_label.normalize_bands()
             
             return {
                 "text": content.get('text', ""),

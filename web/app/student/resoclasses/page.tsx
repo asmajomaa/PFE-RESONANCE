@@ -98,10 +98,10 @@ export default function ResoclassesPage() {
                 <span className="material-symbols-outlined text-[20px]">hub</span>
                 <span className="text-xs font-bold uppercase tracking-widest">Neural Maps</span>
               </Link>
-              <a className="flex items-center gap-3 px-4 py-3 text-on-surface/60 hover:text-white hover:bg-white/5 rounded-xl transition-all duration-200" href="#">
+              <span className="flex items-center gap-3 px-4 py-3 text-on-surface/30 rounded-xl transition-all duration-200 cursor-default">
                 <span className="material-symbols-outlined text-[20px]">public</span>
                 <span className="text-xs font-bold uppercase tracking-widest">Global Database</span>
-              </a>
+              </span>
               <Link className="flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-200 text-primary bg-primary/10 border border-primary/20" href="/student/resoclasses">
                 <span className="material-symbols-outlined text-[20px]">school</span>
                 <span className="text-xs font-bold uppercase tracking-widest">Resoclasses</span>
@@ -110,10 +110,10 @@ export default function ResoclassesPage() {
               <div className="pt-10 pb-4 px-4">
                 <p className="text-[10px] font-black text-white/30 uppercase tracking-[0.3em] mb-6">Categories</p>
                 <div className="space-y-4">
-                  <a className="flex items-center gap-3 text-on-surface/50 hover:text-primary text-xs transition-colors font-bold uppercase tracking-wider" href="#">
-                    <span className="w-1.5 h-1.5 rounded-full bg-primary shadow-[0_0_8px_#4CAE54]"></span>
+                  <span className="flex items-center gap-3 text-on-surface/30 text-xs transition-colors font-bold uppercase tracking-wider cursor-default">
+                    <span className="w-1.5 h-1.5 rounded-full bg-primary/30"></span>
                     All Sources
-                  </a>
+                  </span>
                 </div>
               </div>
             </nav>

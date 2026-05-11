@@ -4,9 +4,11 @@ import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { supabase } from '../../lib/supabase';
+import { useAuth } from '../context/AuthContext';
 
 export default function StudentLoginPage() {
   const router = useRouter();
+  const { bypassAuth } = useAuth();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [fullName, setFullName] = useState('');
@@ -108,8 +110,8 @@ export default function StudentLoginPage() {
         </div>
         <div className="hidden md:flex gap-10 items-center">
           <nav className="flex gap-8 items-center">
-            <a className="text-[10px] uppercase tracking-[0.25em] font-bold text-on-surface/60 hover:text-primary transition-all duration-300" href="#">Documentation</a>
-            <a className="text-[10px] uppercase tracking-[0.25em] font-bold text-on-surface/60 hover:text-primary transition-all duration-300" href="#">Network Support</a>
+            <span className="text-[10px] uppercase tracking-[0.25em] font-bold text-on-surface/60 cursor-default">Documentation</span>
+            <span className="text-[10px] uppercase tracking-[0.25em] font-bold text-on-surface/60 cursor-default">Network Support</span>
             <div className="h-4 w-[1px] bg-white/10 mx-2"></div>
             <button className="px-4 py-2 rounded-lg bg-white/5 border border-white/10 text-[10px] font-bold uppercase tracking-widest text-white hover:bg-white/10 transition-all">
               System Status
@@ -197,7 +199,7 @@ export default function StudentLoginPage() {
                   <label className="block text-[10px] font-bold uppercase tracking-[0.2em] text-on-surface/40 group-focus-within:text-primary transition-colors transition-duration-300">
                     Access Key
                   </label>
-                  <a className="text-[10px] font-bold uppercase tracking-[0.2em] text-primary/70 hover:text-primary transition-colors" href="#">Forgot key?</a>
+                  <span className="text-[10px] font-bold uppercase tracking-[0.2em] text-primary/40 cursor-default">Forgot key?</span>
                 </div>
                 <div className="relative flex items-center border-b border-white/10 group-focus-within:border-primary transition-all duration-500">
                   <span className="material-symbols-outlined text-on-surface/30 group-focus-within:text-primary transition-colors pr-3">lock_open</span>
@@ -252,7 +254,17 @@ export default function StudentLoginPage() {
               >
                 {isSignup ? 'Already have an account? Sign In' : 'New student? Create Account'}
               </button>
-              <Link className="group inline-flex items-center gap-2 text-on-surface/50 hover:text-on-surface transition-colors" href="/login">
+              
+              {/* DEBUG: Bypass Confirmation Button */}
+              <button 
+                type="button"
+                onClick={() => bypassAuth('student')}
+                className="mt-2 text-[10px] font-bold uppercase tracking-[0.2em] px-3 py-1 rounded bg-primary/10 text-primary border border-primary/20 hover:bg-primary/20 transition-all block mx-auto animate-pulse"
+              >
+                DEBUG: Bypass Confirmation
+              </button>
+
+              <Link className="group inline-flex items-center gap-2 text-on-surface/50 hover:text-on-surface transition-colors mt-4" href="/login">
                 <span className="text-[10px] font-bold uppercase tracking-[0.15em]">Not a student?</span>
                 <span className="text-[10px] font-bold uppercase tracking-[0.15em] text-secondary group-hover:underline">Log in as Teacher</span>
               </Link>

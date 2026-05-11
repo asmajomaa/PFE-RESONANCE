@@ -1,7 +1,7 @@
 'use client';
 
 import { useAuth } from '../context/AuthContext';
-import { supabase } from '../lib/supabase';
+import { supabase } from '../../lib/supabase';
 import { useState, useEffect } from 'react';
 
 export default function AuthDebugPage() {

@@ -1,10 +1,41 @@
 "use client";
 
-import React, { useEffect } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import UserDropdown from "../../components/UserDropdown";
 
 export default function JoinResoclassPage() {
+  const [code, setCode] = useState("");
+  const [isJoining, setIsJoining] = useState(false);
+  const [error, setError] = useState("");
+  const [success, setSuccess] = useState("");
+  const router = useRouter();
+
+  const handleJoin = async () => {
+    if (!code.trim()) return;
+    setIsJoining(true);
+    setError("");
+    try {
+      const res = await fetch("http://localhost:8000/room/join", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ invite_code: code.trim(), student_id: "default-student" })
+      });
+      if (!res.ok) {
+        const data = await res.json();
+        throw new Error(data.detail || `HTTP ${res.status}`);
+      }
+      const data = await res.json();
+      setSuccess(`Joined "${data.room_name}" successfully!`);
+      setTimeout(() => router.push("/student"), 2000);
+    } catch (err: any) {
+      setError(err.message || "Failed to join room.");
+    } finally {
+      setIsJoining(false);
+    }
+  };
+
   // Parallax effect for immersive background
   useEffect(() => {
     const bg = document.querySelector('.bg-fixed-image') as HTMLElement;
@@ -45,10 +76,10 @@ export default function JoinResoclassPage() {
                 <span className="material-symbols-outlined text-[20px]">hub</span>
                 <span className="text-xs font-bold uppercase tracking-widest">Neural Maps</span>
               </Link>
-              <a className="flex items-center gap-3 px-4 py-3 text-on-surface/60 hover:text-white hover:bg-white/5 rounded-xl transition-all duration-200" href="#">
+              <span className="flex items-center gap-3 px-4 py-3 text-on-surface/30 rounded-xl transition-all duration-200 cursor-default">
                 <span className="material-symbols-outlined text-[20px]">public</span>
                 <span className="text-xs font-bold uppercase tracking-widest">Global Database</span>
-              </a>
+              </span>
               <Link className="flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-200 text-primary bg-primary/10 border border-primary/20" href="/student/resoclasses">
                 <span className="material-symbols-outlined text-[20px]">school</span>
                 <span className="text-xs font-bold uppercase tracking-widest">Resoclasses</span>
@@ -57,10 +88,10 @@ export default function JoinResoclassPage() {
               <div className="pt-10 pb-4 px-4">
                 <p className="text-[10px] font-black text-white/30 uppercase tracking-[0.3em] mb-6">Categories</p>
                 <div className="space-y-4">
-                  <a className="flex items-center gap-3 text-on-surface/50 hover:text-primary text-xs transition-colors font-bold uppercase tracking-wider" href="#">
-                    <span className="w-1.5 h-1.5 rounded-full bg-primary shadow-[0_0_8px_#4CAE54]"></span>
+                  <span className="flex items-center gap-3 text-on-surface/30 text-xs transition-colors font-bold uppercase tracking-wider cursor-default">
+                    <span className="w-1.5 h-1.5 rounded-full bg-primary/30"></span>
                     All Sources
-                  </a>
+                  </span>
                 </div>
               </div>
             </nav>
@@ -118,15 +149,34 @@ export default function JoinResoclassPage() {
                       <div className="relative group">
                         <span className="material-symbols-outlined absolute left-6 top-1/2 -translate-y-1/2 text-white/30 group-focus-within:text-primary transition-colors">key</span>
                         <input 
-                          className="w-full bg-white/5 rounded-2xl px-16 py-6 border border-white/10 focus:border-primary/40 focus:ring-0 transition-all text-xl font-mono tracking-widest text-white placeholder:text-white/10 backdrop-blur-md outline-none" 
-                          placeholder="XXXX-XXXX-XXXX-XXXX" 
+                          className="w-full bg-white/5 rounded-2xl px-16 py-6 border border-white/10 focus:border-primary/40 focus:ring-0 transition-all text-xl font-mono tracking-widest text-white placeholder:text-white/10 backdrop-blur-md outline-none uppercase" 
+                          placeholder="XXXXXX" 
                           type="text"
+                          value={code}
+                          onChange={(e) => { setCode(e.target.value.toUpperCase()); setError(""); }}
+                          maxLength={6}
                         />
                       </div>
+                      {error && (
+                        <p className="text-red-400 text-xs font-bold ml-2 flex items-center gap-2">
+                          <span className="material-symbols-outlined text-sm">error</span>
+                          {error}
+                        </p>
+                      )}
+                      {success && (
+                        <p className="text-primary text-xs font-bold ml-2 flex items-center gap-2">
+                          <span className="material-symbols-outlined text-sm">check_circle</span>
+                          {success}
+                        </p>
+                      )}
                     </div>
-                    <button className="w-full py-6 bg-primary hover:bg-primary-dim text-on-primary rounded-2xl font-black uppercase tracking-[0.4em] text-sm shadow-[0_10px_40px_-10px_rgba(76,174,84,0.5)] transition-all duration-300 hover:-translate-y-1 flex items-center justify-center gap-3">
-                      <span className="material-symbols-outlined text-xl">lock_open</span>
-                      Access Resoclass
+                    <button 
+                      onClick={handleJoin}
+                      disabled={!code.trim() || isJoining}
+                      className="w-full py-6 bg-primary hover:bg-primary-dim text-on-primary rounded-2xl font-black uppercase tracking-[0.4em] text-sm shadow-[0_10px_40px_-10px_rgba(76,174,84,0.5)] transition-all duration-300 hover:-translate-y-1 flex items-center justify-center gap-3 disabled:opacity-50"
+                    >
+                      <span className="material-symbols-outlined text-xl">{isJoining ? 'sync' : 'lock_open'}</span>
+                      {isJoining ? 'Joining...' : 'Access Resoclass'}
                     </button>
                   </div>
                 </div>

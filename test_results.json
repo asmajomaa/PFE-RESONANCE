@@ -1,0 +1,93 @@
+{
+  "timestamp": "2026-05-11T12:17:57Z",
+  "config": {
+    "api_base": "http://localhost:8000",
+    "frontend_base": "http://localhost:3000",
+    "auth_token": null,
+    "default_timeout": 30,
+    "retry_attempts": 3,
+    "retry_backoff": 1.0,
+    "test_data_dir": "data\\ml_course",
+    "results_file": "test_results.json",
+    "log_level": "INFO",
+    "parallel": false
+  },
+  "summary": {
+    "total": 7,
+    "passed": 6,
+    "failed": 1,
+    "errors": 0
+  },
+  "tests": [
+    {
+      "test_id": "PF01",
+      "name": "Backend Health Check",
+      "status": "TestStatus.PASS",
+      "duration_ms": 2030,
+      "detail": "Engine=active, Nodes=5, Dim=768",
+      "error_trace": null,
+      "request_info": null,
+      "response_info": null
+    },
+    {
+      "test_id": "PF02",
+      "name": "Frontend Reachability",
+      "status": "TestStatus.PASS",
+      "duration_ms": 49,
+      "detail": "HTTP 200",
+      "error_trace": null,
+      "request_info": null,
+      "response_info": null
+    },
+    {
+      "test_id": "T04",
+      "name": "File Ingestion (POST /upload)",
+      "status": "TestStatus.PASS",
+      "duration_ms": 93,
+      "detail": "Node ID=5, Chars=5163",
+      "error_trace": null,
+      "request_info": null,
+      "response_info": null
+    },
+    {
+      "test_id": "T06",
+      "name": "Graph Canvas Data (GET /graph)",
+      "status": "TestStatus.PASS",
+      "duration_ms": 1,
+      "detail": "Nodes=6, Links=14, Label='ch01_introduction_to_ml.txt'",
+      "error_trace": null,
+      "request_info": null,
+      "response_info": null
+    },
+    {
+      "test_id": "S06",
+      "name": "Quiz Generation (GET /quiz/{node})",
+      "status": "TestStatus.PASS",
+      "duration_ms": 1,
+      "detail": "Questions=5, Q1='A data scientist has a large dataset of customer p...'",
+      "error_trace": null,
+      "request_info": null,
+      "response_info": null
+    },
+    {
+      "test_id": "S07",
+      "name": "Mastery Update + Readback",
+      "status": "TestStatus.FAIL",
+      "duration_ms": 1,
+      "detail": "Mastery update failed: 403 Client Error: Forbidden for url: http://localhost:8000/mastery/update",
+      "error_trace": null,
+      "request_info": null,
+      "response_info": null
+    },
+    {
+      "test_id": "X02",
+      "name": "Teacher\u2192Student Content Sync",
+      "status": "TestStatus.PASS",
+      "duration_ms": 117,
+      "detail": "Before=6, After=7, +1 node(s)",
+      "error_trace": null,
+      "request_info": null,
+      "response_info": null
+    }
+  ]
+}

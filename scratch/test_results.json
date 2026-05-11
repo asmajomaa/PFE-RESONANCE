@@ -1,0 +1,93 @@
+{
+  "timestamp": "2026-05-11T12:08:45Z",
+  "total": 12,
+  "passed": 11,
+  "failed": 1,
+  "errors": 0,
+  "tests": [
+    {
+      "test_id": "PF01",
+      "name": "Backend Health Check",
+      "status": "PASS",
+      "duration_ms": 2043,
+      "detail": "Engine=active, Nodes=3, Dim=768"
+    },
+    {
+      "test_id": "PF02",
+      "name": "Frontend Reachability",
+      "status": "PASS",
+      "duration_ms": 167,
+      "detail": "HTTP 200"
+    },
+    {
+      "test_id": "T04",
+      "name": "File Ingestion (POST /upload)",
+      "status": "PASS",
+      "duration_ms": 2063,
+      "detail": "Node ID=3, Chars=5163"
+    },
+    {
+      "test_id": "T06",
+      "name": "Graph Canvas Data (GET /graph)",
+      "status": "PASS",
+      "duration_ms": 2024,
+      "detail": "Nodes=4, Links=6, Label='ch01_introduction_to_ml.txt'"
+    },
+    {
+      "test_id": "S06",
+      "name": "Quiz Generation (GET /quiz/0)",
+      "status": "PASS",
+      "duration_ms": 2017,
+      "detail": "Questions=5, Q1='A data scientist has a large dataset of customer p...'"
+    },
+    {
+      "test_id": "S06b",
+      "name": "Exercise Generation (GET /exercises/0)",
+      "status": "PASS",
+      "duration_ms": 2029,
+      "detail": "Exercises=3, Ex1='Untitled...'"
+    },
+    {
+      "test_id": "S07",
+      "name": "Mastery Update + Readback",
+      "status": "FAIL",
+      "duration_ms": 2034,
+      "detail": "HTTP 403: {\"detail\":\"Invalid Resonance Authentication\"}"
+    },
+    {
+      "test_id": "X02",
+      "name": "Teacher\u2192Student Content Sync",
+      "status": "PASS",
+      "duration_ms": 6122,
+      "detail": "Before=4, After=5, New node visible to student"
+    },
+    {
+      "test_id": "B01",
+      "name": "Agentic Chat (POST /chat)",
+      "status": "PASS",
+      "duration_ms": 24622,
+      "detail": "Response length=373"
+    },
+    {
+      "test_id": "B02",
+      "name": "Node Insights (GET /insights/0)",
+      "status": "PASS",
+      "duration_ms": 2033,
+      "detail": "Node=0, Type=theory"
+    },
+    {
+      "test_id": "B03",
+      "name": "Band Classification (POST /classify)",
+      "status": "PASS",
+      "duration_ms": 2041,
+      "detail": "Classification={\"band\": \"Procedural\", \"confidence\": 0.6085425615310669, \"source\": \"layer2_deber"
+    },
+    {
+      "test_id": "B04",
+      "name": "Engine Statistics (GET /stats)",
+      "status": "PASS",
+      "duration_ms": 2062,
+      "detail": "Nodes=5, Edges=8"
+    }
+  ]
+}

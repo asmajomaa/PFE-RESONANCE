@@ -49,10 +49,10 @@ export default function NeuralMapPage() {
                 <span className="material-symbols-outlined text-[20px]">hub</span>
                 <span className="text-xs font-bold uppercase tracking-widest">Neural Maps</span>
               </Link>
-              <a className="flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-200 text-on-surface/60 hover:text-white hover:bg-white/5" href="#">
+              <span className="flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-200 text-on-surface/30 cursor-default">
                 <span className="material-symbols-outlined text-[20px]">public</span>
                 <span className="text-xs font-bold uppercase tracking-widest">Global Database</span>
-              </a>
+              </span>
             </nav>
 
             {/* Sidebar Profile */}

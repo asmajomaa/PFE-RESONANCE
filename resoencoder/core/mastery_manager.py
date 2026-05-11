@@ -1,7 +1,14 @@
 import os
 import logging
 from typing import Dict, Any, Optional
-from supabase import create_client, Client
+try:
+    from supabase import create_client, Client
+    SUPABASE_AVAILABLE = True
+except ImportError:
+    SUPABASE_AVAILABLE = False
+    from typing import Any
+    create_client = Any # type: ignore
+    Client = Any # type: ignore
 
 logger = logging.getLogger("mastery_manager")
 

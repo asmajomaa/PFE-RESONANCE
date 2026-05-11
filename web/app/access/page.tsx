@@ -30,9 +30,9 @@ export default function AccessPage() {
             <span className="text-xl font-black tracking-[0.3em] text-white font-headline drop-shadow-[0_0_12px_rgba(76,174,84,0.5)] uppercase">Resonance</span>
           </Link>
           <nav className="hidden lg:flex items-center gap-10 ml-12">
-            <a className="text-[10px] uppercase tracking-[0.25em] font-bold text-on-surface/50 hover:text-primary transition-all" href="#">Product</a>
-            <a className="text-[10px] uppercase tracking-[0.25em] font-bold text-on-surface/50 hover:text-primary transition-all" href="#">Solutions</a>
-            <a className="text-[10px] uppercase tracking-[0.25em] font-bold text-on-surface/50 hover:text-primary transition-all" href="#">Pricing</a>
+            <span className="text-[10px] uppercase tracking-[0.25em] font-bold text-on-surface/30 cursor-default">Product</span>
+            <span className="text-[10px] uppercase tracking-[0.25em] font-bold text-on-surface/30 cursor-default">Solutions</span>
+            <span className="text-[10px] uppercase tracking-[0.25em] font-bold text-on-surface/30 cursor-default">Pricing</span>
           </nav>
         </div>
         <button className="px-6 py-2.5 border border-primary/40 rounded-full text-[10px] font-bold uppercase tracking-[0.25em] text-primary hover:bg-primary hover:text-on-primary transition-all shadow-lg shadow-primary/10">
@@ -85,7 +85,7 @@ export default function AccessPage() {
             <div className="group relative">
               <div className="flex justify-between items-center mb-2">
                 <label className="block text-[10px] font-bold uppercase tracking-[0.25em] text-on-surface/40 group-focus-within:text-primary transition-colors">Access Key</label>
-                <a className="text-[10px] font-bold uppercase tracking-[0.25em] text-primary/70 hover:text-primary transition-colors" href="#">Reset Key?</a>
+                <span className="text-[10px] font-bold uppercase tracking-[0.25em] text-primary/40 cursor-default">Reset Key?</span>
               </div>
               <div className="relative flex items-center border-b border-white/10 group-focus-within:border-primary transition-all duration-500">
                 <span className="material-symbols-outlined text-on-surface/30 group-focus-within:text-primary transition-colors pr-3">lock_open</span>
@@ -117,7 +117,7 @@ export default function AccessPage() {
 
           <div className="mt-8 text-center">
             <p className="text-[10px] font-bold uppercase tracking-widest text-on-surface/40">
-              New to the network? <a className="text-primary hover:text-primary-dim transition-colors underline underline-offset-4 decoration-primary/20" href="#">Create Node</a>
+              New to the network? <Link className="text-primary hover:text-primary-dim transition-colors underline underline-offset-4 decoration-primary/20" href="/login-student">Create Node</Link>
             </p>
           </div>
         </div>
@@ -161,9 +161,9 @@ export default function AccessPage() {
 
         <footer className="py-8 px-6 text-center bg-black/60 border-t border-white/5">
           <div className="flex flex-wrap justify-center gap-10 mb-5">
-            <a className="text-[9px] font-bold text-on-surface/30 hover:text-white transition-colors uppercase tracking-[0.3em]" href="#">Protocol Terms</a>
-            <a className="text-[9px] font-bold text-on-surface/30 hover:text-white transition-colors uppercase tracking-[0.3em]" href="#">Privacy Layer</a>
-            <a className="text-[9px] font-bold text-on-surface/30 hover:text-white transition-colors uppercase tracking-[0.3em]" href="#">Network Support</a>
+            <span className="text-[9px] font-bold text-on-surface/20 uppercase tracking-[0.3em] cursor-default">Protocol Terms</span>
+            <span className="text-[9px] font-bold text-on-surface/20 uppercase tracking-[0.3em] cursor-default">Privacy Layer</span>
+            <span className="text-[9px] font-bold text-on-surface/20 uppercase tracking-[0.3em] cursor-default">Network Support</span>
           </div>
           <p className="text-[9px] text-on-surface/20 font-bold uppercase tracking-[0.4em]">© 2024 Resonance Architecture. Core Version 2.4.0</p>
         </footer>

@@ -28,6 +28,7 @@ from pydantic import BaseModel, Field, ConfigDict
 from .encoder import NodeSignature
 from .storage import storage # Hardened Binary Storage
 import torch
+import networkx as nx
 from pydantic import BaseModel, Field, ConfigDict, field_validator
 
 # Configure structured logging
@@ -204,6 +205,9 @@ class ResonanceGraph:
         self._faiss_trained = False
         self._lock = threading.Lock()
         
+        # Incremental NetworkX Cache
+        self._nx_graph = nx.DiGraph()
+        
         logger.info(
             f"ResonanceGraph initialized | config: {self.config.model_dump()}"
         )
@@ -213,7 +217,7 @@ class ResonanceGraph:
         with self._lock:
             if node_id not in self.edges:
                 return []
-            conns = sorted(self.edges[node_id], key=lambda x: x["weight"], reverse=True)
+            conns = sorted(self.edges[node_id], key=lambda x: x["strength"], reverse=True)
             return [(c["target"], c["weight"]) for c in conns[:top_k]]
     
     def _build_faiss_index(self) -> faiss.Index:
@@ -286,6 +290,15 @@ class ResonanceGraph:
             
             # Connect new nodes to existing graph
             new_ids = list(range(start_id, start_id + len(signatures)))
+            
+            # Update Node Cache first
+            for i in new_ids:
+                self._nx_graph.add_node(i, signature={
+                    "embedding": self.embeddings[i],
+                    "frequency_profile": self.frequency_profiles[i],
+                    "metadata": self.metadata[i]
+                }, metadata=self.metadata[i])
+            
             self._connect_batch(new_ids)
             
             logger.info(f"Batch added {len(signatures)} nodes to FAISS and LanceDB. Total: {len(self.embeddings)}")
@@ -297,11 +310,11 @@ class ResonanceGraph:
         node_ids = self.add_nodes_batch([sig])
         return node_ids[0]
     
-    def get_node_connections(self, node_id: int) -> List[int]:
-        """Alias for engine.py compatibility."""
+    def get_node_connections(self, node_id: int) -> List[Dict[str, Any]]:
+        """Alias for engine.py compatibility. Returns full edge data."""
         with self._lock:
             if node_id >= len(self.edges): return []
-            return [e["target"] for e in self.edges.get(node_id, [])]
+            return self.edges.get(node_id, [])
 
     def get_node(self, node_id: int) -> Dict[str, Any]:
         """Aligned node retrieval."""
@@ -344,14 +357,15 @@ class ResonanceGraph:
                 
                 if resonance >= self.config.resonance_threshold:
                     # Add outgoing edge
-                    self.edges[node_id].append({"target": int(neighbor_id), "weight": resonance})
+                    edge_data = {"target": int(neighbor_id), "strength": resonance, "weight": resonance}
+                    self.edges[node_id].append(edge_data)
+                    self._nx_graph.add_edge(node_id, int(neighbor_id), **edge_data)
                     
                     # Add symmetric incoming edge if not already present
-                    if node_id not in [e["target"] for e in self.edges.get(neighbor_id, [])]:
-                        self.edges.setdefault(neighbor_id, []).append({
-                            "target": node_id,
-                            "weight": resonance
-                        })
+                    if node_id not in [e["target"] for e in self.edges.get(int(neighbor_id), [])]:
+                        sym_edge = {"target": node_id, "strength": resonance, "weight": resonance}
+                        self.edges.setdefault(int(neighbor_id), []).append(sym_edge)
+                        self._nx_graph.add_edge(int(neighbor_id), node_id, **sym_edge)
     
     # =========================================================
     # Query & Retrieval
@@ -424,7 +438,7 @@ class ResonanceGraph:
                 for edge in self.edges.get(u, []):
                     v = edge["target"]
                     # Edge weight is resonance (0-1). Distance is 1.0 - resonance.
-                    weight = 1.0 - edge["weight"]
+                    weight = 1.0 - edge["strength"]
                     new_cost = cost + weight
                     
                     if v not in visited or new_cost < visited[v]:
@@ -508,7 +522,24 @@ class ResonanceGraph:
             graph._faiss_trained = True
             
         logger.info(f"Graph loaded: {state['node_count']} nodes, {sum(len(v) for v in graph.edges.values())} edges")
+        graph._rebuild_nx_cache()
         return graph
+
+    def _rebuild_nx_cache(self):
+        """Full rebuild of the NetworkX cache from internal state."""
+        self._nx_graph = nx.DiGraph()
+        for i in range(len(self.embeddings)):
+            self._nx_graph.add_node(i, signature={
+                "embedding": self.embeddings[i],
+                "frequency_profile": self.frequency_profiles[i],
+                "metadata": self.metadata[i]
+            }, metadata=self.metadata[i])
+        
+        for u, edge_list in self.edges.items():
+            for e in edge_list:
+                # Ensure weight/strength compatibility
+                res = e.get("strength", e.get("weight", 0.5))
+                self._nx_graph.add_edge(int(u), int(e["target"]), strength=res, weight=res)
     
     # =========================================================
     # Utilities & Export
@@ -606,20 +637,9 @@ class ResonanceGraph:
 
     @property
     def graph(self):
-        """Mock NetworkX graph object to support engine.py's .graph usage."""
-        import networkx as nx
-        G = nx.DiGraph()
+        """Returns the cached NetworkX graph object."""
         with self._lock:
-            for i in range(len(self.embeddings)):
-                G.add_node(i, signature={
-                    "embedding": self.embeddings[i],
-                    "frequency_profile": self.frequency_profiles[i],
-                    "metadata": self.metadata[i]
-                }, metadata=self.metadata[i])
-            for u, edge_list in self.edges.items():
-                for e in edge_list:
-                    G.add_edge(u, e["target"], strength=e["weight"])
-        return G
+            return self._nx_graph.copy()
 
 # Alias for alignment
 ResonanceGraph = ResonanceGraph

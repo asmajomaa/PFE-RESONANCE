@@ -19,10 +19,18 @@ import json
 import logging
 import os
 import time
+from typing import Any # Added for fallbacks
+
+class _Dummy:
+    """Fallback for missing optional dependencies."""
+    def __init__(self, *args, **kwargs): pass
+    def __call__(self, *args, **kwargs): return self
+    def __getattr__(self, name): return _Dummy()
+
 from dataclasses import dataclass, field, asdict
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Dict, List, Any, Optional, Union, Protocol, runtime_checkable, Sequence
+from typing import Dict, List, Optional, Union, Protocol, runtime_checkable, Sequence
 
 import numpy as np
 import pyarrow as pa
@@ -36,18 +44,34 @@ try:
     LANCEDB_AVAILABLE = True
 except ImportError:
     LANCEDB_AVAILABLE = False
+    lancedb = _Dummy() # type: ignore
+    IvfPq = _Dummy # type: ignore
 
 try:
     import faiss
     FAISS_AVAILABLE = True
 except ImportError:
     FAISS_AVAILABLE = False
+    faiss = _Dummy() # type: ignore
 
 try:
     from supabase import create_client, Client
+    import supabase
     SUPABASE_AVAILABLE = True
 except ImportError:
     SUPABASE_AVAILABLE = False
+    supabase = _Dummy() # type: ignore
+    create_client = _Dummy # type: ignore
+    Client = _Dummy # type: ignore
+
+try:
+    import pyarrow as pa
+    import pyarrow.compute as pc
+    PYARROW_AVAILABLE = True
+except ImportError:
+    PYARROW_AVAILABLE = False
+    pa = _Dummy() # type: ignore
+    pc = _Dummy() # type: ignore
 
 # Configure structured logging
 logging.basicConfig(
@@ -94,6 +118,8 @@ class VectorRecord(BaseModel):
         d = self.model_dump(exclude_none=True)
         d["created_at"] = d["created_at"].isoformat()
         d["vector"] = np.array(d["vector"], dtype=np.float32)
+        if "resonance_signature" in d and isinstance(d["resonance_signature"], dict):
+            d["resonance_signature"] = json.dumps(d["resonance_signature"])
         return d
 
 # ------------------------------------------------------------------
@@ -130,21 +156,27 @@ class LanceDBBackend:
     def _load_or_create(self):
         if self.table_name in self.db.table_names():
             self.table = self.db.open_table(self.table_name)
-        else:
-            # Create empty table with schema
+            # Check if schema is out of date by trying to see if created_at exists
+            if "created_at" not in self.table.schema.names:
+                logger.warning(f"Schema mismatch detected in {self.table_name}. Dropping and recreating.")
+                self.db.drop_table(self.table_name)
+                self.table = None
+        
+        if self.table is None:
+            # Create empty table with modern schema aligned with VectorRecord
             schema = pa.schema([
                 pa.field("id", pa.string()),
                 pa.field("vector", pa.list_(pa.float32(), self.dim)),
                 pa.field("text", pa.string()),
-                pa.field("fundamental", pa.float32()),
-                pa.field("procedural", pa.float32()),
-                pa.field("analytical", pa.float32()),
-                pa.field("applicative", pa.float32()),
-                pa.field("creative", pa.float32()),
-                pa.field("difficulty", pa.float32()),
-                pa.field("confidence", pa.float32()),
-                pa.field("source", pa.string()),
-                pa.field("metadata", pa.string())  # Will store stringified JSON
+                pa.field("created_at", pa.string()),
+                pa.field("meta_subject", pa.string()),
+                pa.field("meta_title", pa.string()),
+                pa.field("meta_type", pa.string()),
+                pa.field("meta_difficulty", pa.float32()),
+                pa.field("meta_source", pa.string()),
+                pa.field("meta_content_hash", pa.string()),
+                pa.field("resonance_signature", pa.string()), # Store as JSON string
+                pa.field("embedding_model_version", pa.string())
             ])
             self.table = self.db.create_table(self.table_name, schema=schema, mode="create")
             
@@ -160,11 +192,20 @@ class LanceDBBackend:
         self._load_or_create()
 
     async def add(self, records: List[Dict]) -> int:
+        if self.table is None:
+            self._load_or_create()
+        if self.table is None:
+            logger.error("LanceDB table still None after initialization attempt")
+            return 0
         # LanceDB add is sync; wrap for async compatibility
         await asyncio.to_thread(self.table.add, records)
         return len(records)
         
     async def search(self, query_vector: np.ndarray, top_k: int, filter_str: Optional[str] = None) -> List[Dict]:
+        if self.table is None:
+            self._load_or_create()
+        if self.table is None: return []
+        
         q = self.table.search(query_vector).limit(top_k)
         if filter_str:
             q = q.where(filter_str, prefilter=True)
@@ -172,10 +213,18 @@ class LanceDBBackend:
         return df.to_dict(orient="records")
         
     async def delete(self, filter_str: str) -> int:
+        if self.table is None:
+            self._load_or_create()
+        if self.table is None: return 0
+        
         await asyncio.to_thread(self.table.delete, filter_str)
         return 0  # LanceDB doesn't return deleted count
         
-    async def create_index(self, metric: str = "cosine", num_partitions: int = 256, num_sub_vectors: int = 96) -> bool:
+    async def create_index(self, metric: str = "cosine", num_partitions: int = 256, num_sub_vectors: int = 96, **kwargs) -> bool:
+        if self.table is None:
+            self._load_or_create()
+        if self.table is None: return False
+        
         await asyncio.to_thread(
             self.table.create_index,
             metric=metric,
@@ -185,6 +234,10 @@ class LanceDBBackend:
         
     async def get_by_id(self, record_id: str) -> Optional[Dict[str, Any]]:
         """Retrieve a single record by its string ID."""
+        if self.table is None:
+            self._load_or_create()
+        if self.table is None: return None
+        
         try:
             # LanceDB uses SQL-like filters
             results = await asyncio.to_thread(
@@ -196,6 +249,9 @@ class LanceDBBackend:
             return None
 
     async def count(self) -> int:
+        if self.table is None:
+            self._load_or_create()
+        if self.table is None: return 0
         return await asyncio.to_thread(self.table.count_rows)
         
     async def create_rag_index(self, table_name: str, records: List[Dict[str, Any]]) -> int:
@@ -220,10 +276,18 @@ class LanceDBBackend:
         return len(records)
         
     async def stats(self) -> Dict[str, Any]:
+        if self.table is None:
+            self._load_or_create()
+        
+        rows = await self.count()
+        version = 0
+        if self.table is not None:
+            version = await asyncio.to_thread(lambda: self.table.version)
+            
         return {
             "backend": "lancedb",
-            "rows": await self.count(),
-            "version": await asyncio.to_thread(lambda: self.table.version),
+            "rows": rows,
+            "version": version,
             "dim": self.dim
         }
         
@@ -251,7 +315,7 @@ class FAISSParquetBackend:
         vectors = np.array([r["vector"] for r in records], dtype=np.float32)
         # Normalize for cosine via inner product
         faiss.normalize_L2(vectors)
-        self.index.add(vectors)
+        self.index.add(np.ascontiguousarray(vectors))
         faiss.write_index(self.index, str(self.index_path))
         
         # Append to parquet
@@ -264,9 +328,14 @@ class FAISSParquetBackend:
         return len(records)
         
     async def search(self, query_vector: np.ndarray, top_k: int, filter_str: Optional[str] = None) -> List[Dict]:
-        q = query_vector.astype(np.float32).reshape(1, -1)
+        if self.index.ntotal == 0:
+            return []
+            
+        import faiss
+        k = max(1, int(top_k))
+        q = np.require(query_vector, dtype=np.float32, requirements=['C', 'A']).reshape(1, -1)
         faiss.normalize_L2(q)
-        scores, ids = self.index.search(q, top_k)
+        scores, ids = self.index.search(q, k)
         
         import pandas as pd
         df = pd.read_parquet(self.parquet_path)
@@ -549,6 +618,13 @@ class VectorDBManager:
     def db(self):
         """Expose the raw backend database (aligned with engine.py sync_graph)."""
         self._ensure_initialized()
+        # Wait for backend to be ready if it was initialized in a thread
+        import time
+        attempts = 0
+        while self._backend is None and attempts < 10:
+            time.sleep(0.5)
+            attempts += 1
+            
         if hasattr(self._backend, 'db'):
             return self._backend.db
         return self._backend
@@ -579,16 +655,27 @@ class VectorDBManager:
     def open_table(self, table_name: str):
         """Mock open_table for compatibility with LanceDB-style calls in engine.py."""
         self._ensure_initialized()
+        import time
+        attempts = 0
+        while self._backend is None and attempts < 10:
+            time.sleep(0.5)
+            attempts += 1
+            
         class TableProxy:
             def __init__(self, manager): self.manager = manager
             def to_pandas(self):
-                if hasattr(self.manager._backend, 'table') and hasattr(self.manager._backend.table, 'to_pandas'):
-                    return self.manager._backend.table.to_pandas()
+                import pandas as pd
+                if self.manager._backend and hasattr(self.manager._backend, 'table') and self.manager._backend.table is not None:
+                    try:
+                        return self.manager._backend.table.to_pandas()
+                    except Exception as e:
+                        logger.error(f"to_pandas failed: {e}")
+                        return pd.DataFrame()
                 # Fallback for FAISS/Parquet backends
-                if self.manager.backend_type == "faiss":
-                    import pandas as pd
-                    return pd.read_parquet(self.manager._backend.parquet_path)
-                return None
+                if self.manager._backend and self.manager.backend_type == "faiss":
+                    if hasattr(self.manager._backend, 'parquet_path') and self.manager._backend.parquet_path.exists():
+                        return pd.read_parquet(self.manager._backend.parquet_path)
+                return pd.DataFrame()
         return TableProxy(self)
 
     async def __aenter__(self): 
@@ -617,7 +704,7 @@ if __name__ == "__main__":
             
             # Search
             q = np.random.randn(384)
-            res = await mgr.search(q, top_k=3)
+            res = await mgr._search_async(q, top_k=3)
             print(f"🔍 Top-3 results: {len(res)}")
             
             # Health

@@ -114,7 +114,7 @@ class QualityGate:
 # =============================================================================
 
 class PIIScrubber:
-    def __init__(self, entities: List[str] = None):
+    def __init__(self, entities: Optional[List[str]] = None):
         self.entities = entities or ["EMAIL", "PHONE"]
         self.patterns = {
             "EMAIL": r"[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+",

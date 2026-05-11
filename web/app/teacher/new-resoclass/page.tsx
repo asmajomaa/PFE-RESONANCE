@@ -35,27 +35,59 @@ export default function NewResoclassPage() {
     }
   };
 
-  const handleSubmit = () => {
+  const [inviteCode, setInviteCode] = useState("");
+  const [createdRoom, setCreatedRoom] = useState<any>(null);
+
+  const handleSubmit = async () => {
     if (!className) return;
     
     setIsSubmitting(true);
     
-    // Simulate API call and save to localStorage
-    setTimeout(() => {
-      const newClass = {
-        id: Date.now(),
-        title: className,
-        img: "https://lh3.googleusercontent.com/aida-public/AB6AXuBDeRzAMRfTTSFSjYv4BCw1n1mtlbF8Er5MwZst6wPSx_CD16FDTA6FqFejCmS7HltuHecRgIj_e8Y-yz9YfkzvH0pTO7aUsRTAXqzVhUsvy-XiQC5d4fDwkYqPAmFGAVBvw1NqMxGT2Rr5tGqCzNU6Q9CkYha34kZPi3l5cGtumbgjEDDHwEzubJ13YWzjLd4qjX3ieT5rkw7DsyajmB2SBm0UMPQGVkQe2gi0Z7rzIHYM-bkqjJs-6LzAR7mUYT1bXw3_ioxmcYop"
-      };
-
+    try {
+      const res = await fetch("http://localhost:8000/room/create", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: className,
+          description: `Resoclass created for ${className}`,
+          teacher_id: "default-teacher"
+        })
+      });
+      
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      
+      const data = await res.json();
+      const room = data.room;
+      
+      // Also upload file if one was selected
+      if (selectedFile) {
+        const formData = new FormData();
+        formData.append("file", selectedFile);
+        await fetch("http://localhost:8000/upload?content_type=theory", {
+          method: "POST",
+          body: formData
+        });
+      }
+      
+      // Save to localStorage for frontend cache
       const saved = localStorage.getItem('reso_classes');
       const classes = saved ? JSON.parse(saved) : [];
-      classes.push(newClass);
+      classes.push({
+        id: room.id,
+        title: className,
+        invite_code: room.invite_code,
+        img: "https://lh3.googleusercontent.com/aida-public/AB6AXuBDeRzAMRfTTSFSjYv4BCw1n1mtlbF8Er5MwZst6wPSx_CD16FDTA6FqFejCmS7HltuHecRgIj_e8Y-yz9YfkzvH0pTO7aUsRTAXqzVhUsvy-XiQC5d4fDwkYqPAmFGAVBvw1NqMxGT2Rr5tGqCzNU6Q9CkYha34kZPi3l5cGtumbgjEDDHwEzubJ13YWzjLd4qjX3ieT5rkw7DsyajmB2SBm0UMPQGVkQe2gi0Z7rzIHYM-bkqjJs-6LzAR7mUYT1bXw3_ioxmcYop"
+      });
       localStorage.setItem('reso_classes', JSON.stringify(classes));
-
-      // Redirect back to teacher dashboard
-      router.push('/teacher');
-    }, 1500);
+      
+      setInviteCode(room.invite_code);
+      setCreatedRoom(room);
+    } catch (err) {
+      console.error("Room creation failed:", err);
+      alert("Failed to create room. Is the backend running?");
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -94,10 +126,10 @@ export default function NewResoclassPage() {
                 <span className="material-symbols-outlined text-[20px]">hub</span>
                 <span className="text-xs font-bold uppercase tracking-widest">Neural Maps</span>
               </Link>
-              <a className="flex items-center gap-3 px-4 py-3 text-on-surface/60 hover:text-white hover:bg-white/5 rounded-xl transition-all duration-200" href="#">
+              <span className="flex items-center gap-3 px-4 py-3 text-on-surface/30 rounded-xl transition-all duration-200 cursor-default">
                 <span className="material-symbols-outlined text-[20px]">public</span>
                 <span className="text-xs font-bold uppercase tracking-widest">Global Database</span>
-              </a>
+              </span>
             </nav>
 
             {/* Sidebar Profile */}
@@ -221,7 +253,41 @@ export default function NewResoclassPage() {
         </main>
       </div>
 
-      {/* Resonance Node Status Bar */}
+      {/* Invite Code Success Modal */}
+      {createdRoom && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 backdrop-blur-sm">
+          <div className="glass-panel rounded-[2rem] border-white/10 p-12 max-w-md w-full mx-4 text-center relative overflow-hidden">
+            <div className="absolute -top-16 -right-16 w-48 h-48 bg-primary/20 blur-[80px] rounded-full"></div>
+            <div className="relative z-10">
+              <div className="w-16 h-16 rounded-2xl bg-primary/20 flex items-center justify-center mx-auto mb-6 border border-primary/30">
+                <span className="material-symbols-outlined text-primary text-3xl">check_circle</span>
+              </div>
+              <h2 className="text-2xl font-headline font-bold text-white mb-2">Room Created!</h2>
+              <p className="text-on-surface-variant text-sm mb-8">Share this invite code with your students:</p>
+              <div className="bg-black/40 rounded-2xl p-6 border border-primary/30 mb-8">
+                <p className="text-4xl font-mono font-black text-primary tracking-[0.5em]">{inviteCode}</p>
+              </div>
+              <div className="flex gap-4 justify-center">
+                <button
+                  onClick={() => { navigator.clipboard.writeText(inviteCode); }}
+                  className="px-6 py-3 bg-white/5 border border-white/10 rounded-xl text-xs font-bold uppercase tracking-widest text-white hover:bg-white/10 transition-all"
+                >
+                  <span className="flex items-center gap-2">
+                    <span className="material-symbols-outlined text-sm">content_copy</span>
+                    Copy Code
+                  </span>
+                </button>
+                <button
+                  onClick={() => router.push('/teacher')}
+                  className="px-6 py-3 bg-primary rounded-xl text-xs font-bold uppercase tracking-widest text-on-primary hover:shadow-[0_0_30px_rgba(76,174,84,0.4)] transition-all"
+                >
+                  Go to Dashboard
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}      {/* Resonance Node Status Bar */}
       <div className="fixed bottom-8 left-1/2 -translate-x-1/2 glass-panel border-white/10 px-10 py-3.5 rounded-2xl flex items-center gap-8 z-40 bg-black/40">
         <div className="flex items-center gap-3">
           <div className="w-2.5 h-2.5 rounded-full bg-primary shadow-[0_0_10px_#4CAE54] animate-pulse"></div>

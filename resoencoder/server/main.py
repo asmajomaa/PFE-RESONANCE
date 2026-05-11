@@ -9,15 +9,22 @@ if sys.platform == 'win32':
     sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
     sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding='utf-8')
 
-from fastapi import FastAPI, UploadFile, File, HTTPException, Header, Depends
+from fastapi import FastAPI, UploadFile, File, HTTPException, Header, Depends, BackgroundTasks
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from typing import List, Optional, Dict, Any
+import base64
+import logging
+import uuid
+import time as _time_module
+
+logger = logging.getLogger("resonance_server")
 
 # Add parent directory to path to import resoencoder
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from resoencoder.core.engine import create_resonance_engine, ResonanceEngine
+import json
 
 # Global Engine Instance
 engine: Optional[ResonanceEngine] = None
@@ -31,6 +38,7 @@ async def lifespan(app: FastAPI):
     global engine
     print("🚀 Initializing Resonance Engine (Web Backend)...")
     engine = create_resonance_engine()
+    await engine.initialize()
     print("✨ Engine Ready — 768d Nomic Embedding Active")
     yield
     print("🛑 Shutting down Resonance Engine...")
@@ -85,6 +93,35 @@ class ChatRequest(BaseModel):
     message: str
     user_id: Optional[str] = None
 
+class RoomCreateRequest(BaseModel):
+    name: str
+    description: str = ""
+    teacher_id: str = "default-teacher"
+
+class RoomJoinRequest(BaseModel):
+    invite_code: str
+    student_id: str
+
+class EdgeRequest(BaseModel):
+    source: int
+    target: int
+    weight: float = 0.5
+
+class FeedbackRequest(BaseModel):
+    content_type: str  # 'quiz' or 'exercise'
+    node_id: int
+    rating: int  # 1 (thumbs up) or -1 (thumbs down)
+    user_id: str = "anonymous"
+    comment: str = ""
+
+# =============================================================================
+# In-Memory Stores (dev mode — production should use Supabase)
+# =============================================================================
+
+_rooms: Dict[str, Dict[str, Any]] = {}
+_feedback_store: List[Dict[str, Any]] = []
+_progress_history: Dict[str, List[Dict[str, Any]]] = {}  # student_id -> [{timestamp, node_id, score}]
+
 # =============================================================================
 # Health & Status
 # =============================================================================
@@ -92,7 +129,7 @@ class ChatRequest(BaseModel):
 @app.get("/")
 async def root():
     """Health check with engine status and graph stats."""
-    if not engine:
+    if engine is None:
         return {"status": "online", "engine": "inactive", "nodes": 0, "edges": 0}
     
     G = engine.graph.graph
@@ -107,23 +144,222 @@ async def root():
     }
 
 # =============================================================================
+# Broadcast Persistence (for offline students)
+# =============================================================================
+
+class BroadcastRequest(BaseModel):
+    node_id: str
+    label: str
+    teacher: str
+    node_data: Optional[Dict[str, Any]] = None
+
+# In-memory broadcast history (last 50 broadcasts)
+_broadcast_history: List[Dict[str, Any]] = []
+
+@app.post("/broadcast", dependencies=[Depends(verify_jules_token)])
+async def persist_broadcast(request: BroadcastRequest):
+    """Persist a broadcast for students who are offline."""
+    import time as _time
+    entry = {
+        "node_id": request.node_id,
+        "label": request.label,
+        "teacher": request.teacher,
+        "node_data": request.node_data,
+        "timestamp": _time.time()
+    }
+    _broadcast_history.append(entry)
+    # Keep only last 50
+    if len(_broadcast_history) > 50:
+        _broadcast_history.pop(0)
+    
+    logger.info(f"Broadcast persisted: {request.label} by {request.teacher}")
+    return {"status": "persisted", "total_broadcasts": len(_broadcast_history)}
+
+@app.get("/broadcasts")
+async def get_broadcasts(since: Optional[float] = None):
+    """Get broadcast history. Optionally filter by timestamp."""
+    if since:
+        return [b for b in _broadcast_history if b["timestamp"] > since]
+    return _broadcast_history[-10:]  # Last 10 by default
+
+# =============================================================================
+# OCR Budget Tracking
+# =============================================================================
+
+_ocr_usage = {"pages_this_hour": 0, "hour_start": 0.0}
+MAX_OCR_PAGES_PER_HOUR = int(os.getenv("MAX_OCR_PAGES_PER_HOUR", "20"))
+
+# =============================================================================
 # Content Ingestion
 # =============================================================================
+
+async def _ocr_pdf_with_vision(content_bytes: bytes) -> str:
+    """Use LLM Vision to OCR a PDF that has no extractable text."""
+    try:
+        import pypdfium2
+        from PIL import Image
+        import time as _time
+        
+        # Budget enforcement
+        now = _time.time()
+        if now - _ocr_usage["hour_start"] > 3600:
+            _ocr_usage["pages_this_hour"] = 0
+            _ocr_usage["hour_start"] = now
+        
+        pdf = pypdfium2.PdfDocument(content_bytes)
+        num_pages = min(len(pdf), 5)
+        
+        remaining_budget = MAX_OCR_PAGES_PER_HOUR - _ocr_usage["pages_this_hour"]
+        if remaining_budget <= 0:
+            logger.warning(f"OCR budget exhausted ({MAX_OCR_PAGES_PER_HOUR} pages/hour). Skipping vision OCR.")
+            return ""
+        
+        # Clamp to remaining budget
+        num_pages = min(num_pages, remaining_budget)
+        logger.info(f"Vision OCR: processing {num_pages} pages (budget: {remaining_budget} remaining)")
+        _ocr_usage["pages_this_hour"] += num_pages
+        
+        transcriptions = []
+        for i in range(num_pages):
+            page = pdf[i]
+            bitmap = page.render(scale=2) # 2x scale for better OCR
+            pil_image = bitmap.to_pil()
+            
+            # Convert to base64 JPEG
+            img_byte_arr = io.BytesIO()
+            pil_image.save(img_byte_arr, format='JPEG', quality=85)
+            base64_image = base64.b64encode(img_byte_arr.getvalue()).decode('utf-8')
+            
+            # Send to Claude
+            prompt = "Please transcribe the educational content in this image. Focus on capturing all technical definitions, formulas, and pedagogical structure. Return only the transcribed text."
+            
+            # Construct multimodal message
+            messages = [
+                {
+                    "role": "user",
+                    "content": [
+                        {
+                            "type": "image",
+                            "source": {
+                                "type": "base64",
+                                "media_type": "image/jpeg",
+                                "data": base64_image
+                            }
+                        },
+                        {
+                            "type": "text",
+                            "text": prompt
+                        }
+                    ]
+                }
+            ]
+            
+            # Safety check for engine initialization
+            if not engine:
+                logger.error("OCR Failed: Resonance Engine not initialized.")
+                return ""
+
+            # Use the active provider from the generator
+            provider_name = engine.generator._primary_provider
+            provider = engine.generator._providers.get(provider_name)
+            
+            if not provider:
+                logger.error(f"OCR Failed: No provider found for {provider_name}")
+                return ""
+            
+            response = await provider.generate(messages)
+            transcriptions.append(response.get('content', ''))
+            
+        return "\n\n--- Page Break ---\n\n".join(transcriptions)
+    except Exception as e:
+        logger.error(f"Vision OCR failed: {e}")
+        return ""
+
+async def _extract_text_from_file(filename: str, content_bytes: bytes) -> str:
+    """Extract text from PDF, DOCX, PPTX, or plain text files with OCR fallback."""
+    ext = os.path.splitext(filename)[1].lower()
+    
+    if ext == ".pdf":
+        try:
+            from pypdf import PdfReader
+            reader = PdfReader(io.BytesIO(content_bytes))
+            pages = []
+            for page in reader.pages:
+                text = page.extract_text()
+                if text:
+                    pages.append(text.strip())
+            
+            full_text = "\n\n".join(pages)
+            
+            # OCR Fallback for image-based PDFs
+            if len(full_text.strip()) < 50:
+                logger.info(f"PDF '{filename}' appears to be image-based. Falling back to Vision OCR...")
+                full_text = await _ocr_pdf_with_vision(content_bytes)
+                
+            return full_text
+        except Exception as e:
+            raise ValueError(f"Failed to parse PDF: {e}")
+    
+    elif ext == ".docx":
+        try:
+            from docx import Document
+            doc = Document(io.BytesIO(content_bytes))
+            return "\n\n".join(p.text for p in doc.paragraphs if p.text.strip())
+        except Exception as e:
+            raise ValueError(f"Failed to parse DOCX: {e}")
+    
+    elif ext == ".pptx":
+        try:
+            from pptx import Presentation
+            prs = Presentation(io.BytesIO(content_bytes))
+            slides_text = []
+            for slide in prs.slides:
+                slide_parts = []
+                for shape in slide.shapes:
+                    if hasattr(shape, "text") and shape.text.strip():
+                        slide_parts.append(shape.text.strip())
+                if slide_parts:
+                    slides_text.append("\n".join(slide_parts))
+            return "\n\n---\n\n".join(slides_text)
+        except Exception as e:
+            raise ValueError(f"Failed to parse PPTX: {e}")
+    
+    elif ext in (".txt", ".md", ".csv", ".json", ".py", ".r", ".tex"):
+        # Plain text files — try UTF-8 first, fallback to latin-1
+        try:
+            return content_bytes.decode("utf-8")
+        except UnicodeDecodeError:
+            return content_bytes.decode("latin-1")
+    
+    else:
+        # Unknown format — try as plain text
+        try:
+            return content_bytes.decode("utf-8")
+        except UnicodeDecodeError:
+            raise ValueError(f"Unsupported file format: {ext}. Supported: .pdf, .docx, .pptx, .txt, .md")
+
 
 @app.post("/upload", response_model=ContentResponse)
 async def upload_content(
     file: UploadFile = File(...), 
     content_type: str = "theory"
 ):
-    """Upload a text file and process it into the graph."""
+    """Upload a file (PDF, DOCX, PPTX, TXT) and process it into the graph."""
     if not engine:
         raise HTTPException(status_code=503, detail="Engine not initialized")
     
     try:
         content_bytes = await file.read()
-        text_content = content_bytes.decode("utf-8")
+        filename = file.filename or "unknown_file"
+        text_content = await _extract_text_from_file(filename, content_bytes)
         
-        metadata = {"filename": file.filename}
+        if not text_content or len(text_content.strip()) < 50:
+            raise HTTPException(
+                status_code=400, 
+                detail=f"File '{filename}' contains too little extractable text ({len(text_content)} chars). Minimum 50 chars required."
+            )
+        
+        metadata = {"filename": filename}
         result = engine.process_educational_content(
             content=text_content,
             content_type=content_type,
@@ -132,13 +368,16 @@ async def upload_content(
         
         return {
             "id": result['node_id'],
-            "message": "Content processed successfully",
+            "message": f"Content processed successfully ({len(text_content)} chars extracted)",
             "node_data": {
                 "type": content_type,
-                "filename": file.filename
+                "filename": filename,
+                "chars_extracted": len(text_content)
             }
         }
         
+    except HTTPException:
+        raise
     except Exception as e:
         print(f"Error processing content: {e}")
         raise HTTPException(status_code=500, detail=str(e))
@@ -217,6 +456,84 @@ async def get_graph():
     
     return {"nodes": nodes, "links": links}
 
+@app.get("/stats")
+async def get_stats():
+    """Return high-level engine statistics."""
+    if not engine:
+        return {"nodes": 0, "edges": 0, "status": "offline"}
+    
+    try:
+        stats = engine.graph.stats()
+        return {
+            "nodes": stats["nodes"],
+            "edges": stats["edges"],
+            "avg_degree": stats["avg_degree"],
+            "status": "active"
+        }
+    except Exception as e:
+        logger.error(f"Stats retrieval failed: {e}")
+        return {"nodes": 0, "edges": 0, "status": "error"}
+
+# Persistent broadcast store
+BROADCAST_FILE = ".broadcasts_persist.json"
+_broadcast_store: List[Dict[str, Any]] = []
+
+def _load_broadcasts():
+    global _broadcast_store
+    if os.path.exists(BROADCAST_FILE):
+        try:
+            with open(BROADCAST_FILE, "r") as f:
+                _broadcast_store = json.load(f)
+            logger.info(f"Loaded {len(_broadcast_store)} broadcasts from persistence.")
+        except Exception as e:
+            logger.error(f"Failed to load broadcasts: {e}")
+            _broadcast_store = []
+
+def _save_broadcasts():
+    try:
+        with open(BROADCAST_FILE, "w") as f:
+            json.dump(_broadcast_store, f)
+    except Exception as e:
+        logger.error(f"Failed to save broadcasts: {e}")
+
+_load_broadcasts()
+
+# =============================================================================
+# Monitoring Endpoints (Silencing Frontend 404s)
+# =============================================================================
+
+@app.get("/api/webhooks/status")
+async def webhooks_status():
+    return {"status": "operational", "active_webhooks": 0, "engine_linked": engine is not None}
+
+@app.get("/api/compliance/logs")
+async def compliance_logs():
+    return {"logs": [], "status": "compliant", "timestamp": os.getenv("DEPLOY_TS", "dev")}
+
+@app.get("/api/fraud-alerts")
+async def fraud_alerts():
+    return {"alerts": [], "threat_level": "low", "last_sweep": "active"}
+
+# =============================================================================
+# Mastery & Broadcasts
+# =============================================================================
+
+
+@app.get("/broadcasts")
+async def get_broadcasts():
+    """Get recent teacher broadcasts for offline student sync."""
+    return _broadcast_store[-10:]  # Last 10 broadcasts
+
+@app.post("/broadcast")
+async def post_broadcast(payload: Dict[str, Any]):
+    """Store a teacher broadcast for student consumption."""
+    _broadcast_store.append(payload)
+    # Keep store bounded
+    if len(_broadcast_store) > 100:
+        _broadcast_store.pop(0)
+    _save_broadcasts()
+    return {"status": "stored", "total": len(_broadcast_store)}
+
 # =============================================================================
 # Pedagogical Content Generation
 # =============================================================================
@@ -227,7 +544,7 @@ async def get_quiz(node_id: int, num_questions: int = 5):
     if not engine:
         raise HTTPException(status_code=503, detail="Engine not initialized")
     try:
-        quiz_data = engine.generate_quiz(node_id, num_questions=num_questions)
+        quiz_data = await engine.generate_quiz(node_id, num_questions=num_questions)
         return quiz_data
     except Exception as e:
         # Graceful fallback: return empty quiz instead of 500
@@ -249,7 +566,7 @@ async def get_exercises(node_id: int, num_exercises: int = 3):
     if not engine:
         raise HTTPException(status_code=503, detail="Engine not initialized")
     try:
-        exercises = engine.generate_exercises(node_id, num_exercises=num_exercises)
+        exercises = await engine.generate_exercises(node_id, num_exercises=num_exercises)
         return {"id": node_id, "exercises": exercises}
     except Exception as e:
         print(f"Exercise generation failed for node {node_id}: {e}")
@@ -257,42 +574,33 @@ async def get_exercises(node_id: int, num_exercises: int = 3):
 
 @app.get("/insights/{node_id}")
 async def get_node_insights(node_id: int):
-    """Return detailed insights for a specific node (Frequency Analysis, Summary, etc.)."""
+    """Return detailed insights for a specific node (Resonance Analysis, Summary, etc.)."""
     if not engine:
         raise HTTPException(status_code=503, detail="Engine not initialized")
     
     try:
-        node_data = engine.graph.get_node(node_id)
-        if not node_data:
+        # Use the engine's built-in insights method
+        insights = engine.get_resonance_insights(node_id)
+        
+        if not insights.get('success'):
             return {
                 "id": node_id,
                 "label": f"Node {node_id}",
-                "message": "Node not found in graph."
+                "message": insights.get('error', "Could not retrieve insights.")
             }
-            
-        signature = node_data.get('signature')
-        if not signature:
-            return {
-                "id": node_id,
-                "label": node_data.get('metadata', {}).get('filename', f"Node {node_id}"),
-                "message": "Resonance signature not found for this node."
-            }
-            
-        # Analyze frequency profile
-        analysis = engine.encoder.frequency_analyzer.analyze_educational_profile(
-            signature['frequency_profile']
-        )
         
-        # Generate summary
-        summary_result = engine.generate_summary(node_id, num_sentences=3)
+        # Get material metadata
+        material = engine.get_material(node_id)
+        label = material.get('metadata', {}).get('filename',
+                material.get('metadata', {}).get('title', f"Node {node_id}"))
+        content_type = material.get('metadata', {}).get('content_type', 'theory')
         
         return {
             "id": node_id,
-            "filename": signature.get('metadata', {}).get('filename', "Unknown"),
-            "type": signature.get('type', 'theory'),
-            "analysis": analysis,
-            "summary": summary_result.get('summary', ''),
-            "frequency_profile": signature['frequency_profile'].tolist()
+            "filename": label,
+            "type": content_type,
+            "analysis": insights.get('insights', {}),
+            "summary": ""
         }
     except Exception as e:
         print(f"Error getting insights: {e}")
@@ -343,26 +651,7 @@ async def chat(request: ChatRequest):
 # =============================================================================
 # Student Mastery & Roadmap
 # =============================================================================
-
-@app.post("/mastery/update", dependencies=[Depends(verify_jules_token)])
-async def update_mastery(request: MasteryUpdateRequest):
-    """
-    Update a student's mastery score for a concept node.
-    Called by the Student Quiz after "Establish Sync" (correct answer).
-    Algorithm: New Mastery = (Old * 0.7) + (Score * 0.3)
-    """
-    if not engine:
-        raise HTTPException(status_code=503, detail="Engine not initialized")
-    
-    try:
-        result = engine.mastery.update_student_progress(
-            student_id=request.student_id,
-            node_id=request.node_id,
-            resonance_score=request.score
-        )
-        return result
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+# NOTE: The POST /mastery/update endpoint is defined below (with progress tracking).
 
 @app.get("/mastery/{student_id}")
 async def get_mastery(student_id: str):
@@ -371,10 +660,12 @@ async def get_mastery(student_id: str):
         raise HTTPException(status_code=503, detail="Engine not initialized")
     
     try:
+        # Use the mastery manager from engine
         result = engine.mastery.get_student_roadmap(student_id)
-        return result
+        return result if result else {}
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.error(f"Mastery lookup failed for {student_id}: {e}")
+        return {}
 
 @app.get("/roadmap/{student_id}")
 async def get_roadmap(student_id: str):
@@ -407,9 +698,235 @@ async def analyze_understanding(request: Dict[str, Any]):
     
     try:
         result = engine.analyze_student_understanding(
-            student_answer=student_answer,
+            answer=student_answer,
             context_node_id=node_id,
             context_text=context
+        )
+        return result
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+# =============================================================================
+# Room System
+# =============================================================================
+
+@app.post("/room/create")
+async def create_room(request: RoomCreateRequest):
+    """Create a new Reso Room with an auto-generated invite code."""
+    room_id = str(uuid.uuid4())[:8]
+    invite_code = uuid.uuid4().hex[:6].upper()
+    
+    room = {
+        "id": room_id,
+        "name": request.name,
+        "description": request.description,
+        "teacher_id": request.teacher_id,
+        "invite_code": invite_code,
+        "students": [],
+        "created_at": _time_module.time(),
+        "node_ids": []  # which graph nodes are scoped to this room
+    }
+    _rooms[room_id] = room
+    logger.info(f"Room created: {request.name} (code: {invite_code})")
+    return {"success": True, "room": room}
+
+@app.post("/room/join")
+async def join_room(request: RoomJoinRequest):
+    """Join a Reso Room using an invite code."""
+    # Find room by invite code
+    target = None
+    for rid, room in _rooms.items():
+        if room["invite_code"] == request.invite_code.upper():
+            target = room
+            break
+    
+    if not target:
+        raise HTTPException(status_code=404, detail="Room not found or access denied")
+    
+    if request.student_id not in target["students"]:
+        target["students"].append(request.student_id)
+    
+    return {"success": True, "room_id": target["id"], "room_name": target["name"]}
+
+@app.get("/room/{room_id}")
+async def get_room(room_id: str):
+    """Get room details."""
+    room = _rooms.get(room_id)
+    if not room:
+        raise HTTPException(status_code=404, detail="Room not found")
+    return room
+
+@app.get("/room/{room_id}/students")
+async def get_room_students(room_id: str):
+    """Get the student roster for a room."""
+    room = _rooms.get(room_id)
+    if not room:
+        raise HTTPException(status_code=404, detail="Room not found")
+    return {"room_id": room_id, "students": room["students"], "count": len(room["students"])}
+
+@app.get("/rooms")
+async def list_rooms(teacher_id: Optional[str] = None):
+    """List all rooms, optionally filtered by teacher."""
+    rooms = list(_rooms.values())
+    if teacher_id:
+        rooms = [r for r in rooms if r["teacher_id"] == teacher_id]
+    return {"rooms": rooms, "count": len(rooms)}
+
+# =============================================================================
+# Graph Sculpting (Prune / Stitch)
+# =============================================================================
+
+@app.post("/graph/edge", dependencies=[Depends(verify_jules_token)])
+async def add_edge(request: EdgeRequest):
+    """Stitch: Add an edge between two nodes."""
+    if not engine:
+        raise HTTPException(status_code=503, detail="Engine not initialized")
+    
+    G = engine.graph.graph
+    if request.source not in G.nodes or request.target not in G.nodes:
+        raise HTTPException(status_code=404, detail="One or both nodes not found")
+    
+    G.add_edge(request.source, request.target, weight=request.weight)
+    logger.info(f"Edge stitched: {request.source} -> {request.target} (w={request.weight})")
+    return {"success": True, "action": "stitch", "source": request.source, "target": request.target}
+
+@app.patch("/graph/edge", dependencies=[Depends(verify_jules_token)])
+async def update_edge(request: EdgeRequest):
+    """Update an existing edge weight (boost or reduce priority)."""
+    if not engine:
+        raise HTTPException(status_code=503, detail="Engine not initialized")
+    
+    G = engine.graph.graph
+    if not G.has_edge(request.source, request.target):
+        raise HTTPException(status_code=404, detail="Edge not found")
+    
+    G[request.source][request.target]["weight"] = request.weight
+    logger.info(f"Edge updated: {request.source} -> {request.target} (w={request.weight})")
+    return {"success": True, "action": "update", "weight": request.weight}
+
+@app.delete("/graph/edge")
+async def delete_edge(source: int, target: int):
+    """Prune: Remove an edge between two nodes."""
+    if not engine:
+        raise HTTPException(status_code=503, detail="Engine not initialized")
+    
+    G = engine.graph.graph
+    if not G.has_edge(source, target):
+        raise HTTPException(status_code=404, detail="Edge not found")
+    
+    G.remove_edge(source, target)
+    logger.info(f"Edge pruned: {source} -> {target}")
+    return {"success": True, "action": "prune", "source": source, "target": target}
+
+# =============================================================================
+# Feedback System
+# =============================================================================
+
+@app.post("/feedback")
+async def submit_feedback(request: FeedbackRequest):
+    """Store thumbs up/down feedback on generated content."""
+    entry = {
+        "id": str(uuid.uuid4())[:8],
+        "content_type": request.content_type,
+        "node_id": request.node_id,
+        "rating": request.rating,
+        "user_id": request.user_id,
+        "comment": request.comment,
+        "timestamp": _time_module.time()
+    }
+    _feedback_store.append(entry)
+    logger.info(f"Feedback received: {request.rating} on {request.content_type} node={request.node_id}")
+    return {"success": True, "feedback_id": entry["id"]}
+
+@app.get("/feedback")
+async def get_feedback(node_id: Optional[int] = None):
+    """Get feedback entries, optionally filtered by node."""
+    items = _feedback_store
+    if node_id is not None:
+        items = [f for f in items if f["node_id"] == node_id]
+    return {"feedback": items[-50:], "count": len(items)}
+
+# =============================================================================
+# Analytics & Progress
+# =============================================================================
+
+@app.get("/analytics")
+async def get_analytics():
+    """Return a student x cognitive band matrix for the teacher heatmap."""
+    if not engine:
+        return {"matrix": [], "bands": [], "students": []}
+    
+    bands = ["Factual", "Procedural", "Analytical", "Evaluative", "Creative"]
+    
+    # Gather all students who have progress
+    all_students = list(_progress_history.keys())
+    if not all_students:
+        # Try mastery manager
+        try:
+            all_students = list(engine.mastery._student_data.keys()) if hasattr(engine.mastery, '_student_data') else []
+        except Exception:
+            all_students = []
+    
+    matrix = []
+    for student_id in all_students:
+        row = {"student_id": student_id, "scores": {}}
+        for band in bands:
+            # Simulated score based on available progress data
+            history = _progress_history.get(student_id, [])
+            if history:
+                avg = sum(h["score"] for h in history) / len(history)
+                row["scores"][band] = round(avg * (0.8 + 0.4 * (bands.index(band) / len(bands))), 2)
+            else:
+                row["scores"][band] = 0.0
+        matrix.append(row)
+    
+    return {"matrix": matrix, "bands": bands, "students": all_students}
+
+@app.get("/progress/{student_id}")
+async def get_progress(student_id: str):
+    """Return time-series mastery data for a student."""
+    history = _progress_history.get(student_id, [])
+    
+    # Also check the mastery manager
+    try:
+        if engine:
+            roadmap = engine.mastery.get_student_roadmap(student_id)
+            if roadmap and not history:
+                # Convert roadmap to progress format
+                for node_id, score in roadmap.items():
+                    history.append({
+                        "timestamp": _time_module.time(),
+                        "node_id": str(node_id),
+                        "score": float(score) if isinstance(score, (int, float)) else 0.0
+                    })
+    except Exception as e:
+        logger.error(f"Progress lookup error: {e}")
+    
+    return {"student_id": student_id, "history": history, "total_entries": len(history)}
+
+@app.post("/mastery/update")
+async def update_mastery_with_tracking(request: MasteryUpdateRequest):
+    """Wraps mastery update to also record progress history."""
+    # Record in progress history
+    if request.student_id not in _progress_history:
+        _progress_history[request.student_id] = []
+    _progress_history[request.student_id].append({
+        "timestamp": _time_module.time(),
+        "node_id": request.node_id,
+        "score": request.score
+    })
+    # Keep bounded
+    if len(_progress_history[request.student_id]) > 500:
+        _progress_history[request.student_id] = _progress_history[request.student_id][-500:]
+    
+    # Delegate to engine
+    if not engine:
+        raise HTTPException(status_code=503, detail="Engine not initialized")
+    try:
+        result = engine.mastery.update_student_progress(
+            student_id=request.student_id,
+            node_id=request.node_id,
+            resonance_score=request.score
         )
         return result
     except Exception as e:

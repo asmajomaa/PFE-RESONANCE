@@ -89,7 +89,8 @@ class SummaryContent(BaseModel):
     key_terms: List[str] = Field(default_factory=list, description="Essential vocabulary highlighted")
     analogies: List[str] = Field(default_factory=list, description="Memorable comparisons used")
     
-    @validator('deep_dive')
+    @field_validator('deep_dive')
+    @classmethod
     def validate_structure(cls, v):
         """Ensure deep dive has proper paragraph structure."""
         paragraphs = [p.strip() for p in v.split('\n\n') if p.strip()]
@@ -102,12 +103,13 @@ class ExerciseContent(BaseModel):
     """Validated schema for generated exercises."""
     problem: str = Field(..., min_length=20, description="Clear problem statement")
     solution: str = Field(..., description="Complete solution or derivation")
-    rubric: List[str] = Field(..., min_items=2, description="Grading criteria")
+    rubric: List[str] = Field(..., min_length=2, description="Grading criteria")
     hints: List[str] = Field(default_factory=list, description="Optional scaffolding hints")
     common_mistakes: List[str] = Field(default_factory=list, description="Anticipated errors")
     estimated_time_minutes: int = Field(ge=1, le=60, default=10, description="Expected completion time")
     
-    @validator('rubric')
+    @field_validator('rubric')
+    @classmethod
     def validate_rubric_specificity(cls, v):
         """Ensure rubric items are actionable and specific."""
         for item in v:
@@ -149,7 +151,7 @@ class ExamContent(BaseModel):
 class QuizQuestionSchema(BaseModel):
     """Schema for individual multiple-choice questions."""
     question: str = Field(..., min_length=10)
-    options: List[str] = Field(..., min_items=4, max_items=4)
+    options: List[str] = Field(..., min_length=4, max_length=4)
     correct_answer: str = Field(...)
     explanation: str = Field(..., min_length=20)
     bloom_level: str = Field(...)
@@ -163,7 +165,7 @@ class QuizQuestionSchema(BaseModel):
 class QuizContent(BaseModel):
     """Validated schema for generated quizzes."""
     title: str = Field(..., min_length=5)
-    questions: List[QuizQuestionSchema] = Field(..., min_items=1)
+    questions: List[QuizQuestionSchema] = Field(..., min_length=1)
     pedagogical_focus: str = Field(...)
 
 
@@ -172,7 +174,7 @@ class GenerationResult:
     """Enhanced structure for generated pedagogical content with full metadata."""
     content_type: ContentType
     cognitive_band: str
-    content: Union[SummaryContent, ExerciseContent, ExamContent]
+    content: Union[SummaryContent, ExerciseContent, ExamContent, QuizContent, Dict[str, Any]]
     metadata: Dict[str, Any] = field(default_factory=dict)
     
     # Quality & validation fields
@@ -197,9 +199,9 @@ class GenerationResult:
         return {
             "content_type": self.content_type.value,
             "cognitive_band": self.cognitive_band,
-            "content": self.content.dict() if hasattr(self.content, 'dict') else self.content,
+            "content": self.content.model_dump() if hasattr(self.content, 'model_dump') else self.content,
             "metadata": self.metadata,
-            "quality_metrics": self.quality_metrics.dict(),
+            "quality_metrics": self.quality_metrics.model_dump(),
             "validation_errors": self.validation_errors,
             "provenance": {
                 "request_id": self.request_id,
@@ -505,7 +507,7 @@ class ContentGenerator:
 
     async def _generate_with_fallback(
         self, 
-        messages: List[Dict[str, str]], 
+        messages: List[Dict[str, Any]], 
         request_id: str
     ) -> Dict[str, Any]:
         """Generate with automatic provider fallback and retry logic."""
@@ -635,7 +637,16 @@ class ContentGenerator:
         **kwargs
     ) -> tuple[str, str]:
         """Construct system and user prompts with band-specific guidance."""
-        band_config = self.BAND_INSTRUCTIONS.get(band, self.BAND_INSTRUCTIONS[CognitiveBand.FUNDAMENTAL])
+        # Convert string to enum for dictionary lookup
+        try:
+            band_enum = CognitiveBand(band.lower() if isinstance(band, str) else band)
+        except (ValueError, AttributeError):
+            band_enum = CognitiveBand.FUNDAMENTAL
+            
+        band_config = self.BAND_INSTRUCTIONS.get(
+            band_enum, 
+            self.BAND_INSTRUCTIONS[CognitiveBand.FUNDAMENTAL]
+        )
         
         # System prompt with role and pedagogical framing
         system_roles = {
@@ -823,9 +834,9 @@ REQUIRED JSON STRUCTURE:
         content_type: ContentType,
         band: str,
         source_text: str
-    ) -> tuple[Union[SummaryContent, ExerciseContent, ExamContent], List[str]]:
+    ) -> tuple[Union[SummaryContent, ExerciseContent, ExamContent, QuizContent, Dict[str, Any]], List[str]]:
         """Validate generated content against schema and pedagogical criteria."""
-        errors = []
+        errors: List[str] = []
         
         try:
             # Parse based on content type
@@ -848,7 +859,7 @@ REQUIRED JSON STRUCTURE:
         if self.config.require_factuality_check:
             try:
                 factuality_score = validate_factuality_consistency(
-                    content.dict() if hasattr(content, 'dict') else content,
+                    (content.model_dump() if isinstance(content, BaseModel) else content),
                     source_text
                 )
                 if factuality_score < 0.8:
@@ -859,7 +870,7 @@ REQUIRED JSON STRUCTURE:
         # Band alignment check
         try:
             alignment = validate_cognitive_alignment(
-                content.dict() if hasattr(content, 'dict') else content,
+                (content.model_dump() if isinstance(content, BaseModel) else content),
                 band
             )
             if alignment['score'] < 0.7:
@@ -872,7 +883,7 @@ REQUIRED JSON STRUCTURE:
         # Readability check
         try:
             readability = validate_readability_score(
-                content.dict() if hasattr(content, 'dict') else content,
+                (content.model_dump() if isinstance(content, BaseModel) else content),
                 self.config.target_reading_level
             )
             if readability['appropriate'] is False:
@@ -1158,7 +1169,8 @@ REQUIRED JSON STRUCTURE:
             return result
             
         except json.JSONDecodeError as e:
-            content_snippet = response['content'][:500] if 'content' in response else "NO CONTENT"
+            resp_obj = locals().get('response', {})
+            content_snippet = resp_obj.get('content', 'NO CONTENT')[:500] if isinstance(resp_obj, dict) else "NO CONTENT"
             self.logger.error(f"RAW RESPONSE (Truncated?): {content_snippet}...")
             raise GenerationError(f"Invalid JSON response for exam: {e}", request_id=request_id)
 
@@ -1273,7 +1285,7 @@ REQUIRED JSON STRUCTURE:
         self,
         requests: List[Dict[str, Any]],
         concurrency_limit: int = 5
-    ) -> List[GenerationResult]:
+    ) -> List[Union[GenerationResult, BaseException]]:
         """Generate multiple content items concurrently with rate limiting."""
         semaphore = asyncio.Semaphore(concurrency_limit)
         
