@@ -14,20 +14,22 @@ export default function ProtectedRoute({ children, allowedRoles }: ProtectedRout
   const router = useRouter();
   const pathname = usePathname();
 
+  const allowedRolesString = JSON.stringify(allowedRoles);
+
   useEffect(() => {
     if (!isLoading) {
       if (!user) {
-        router.push(`/login?redirect=${pathname}`);
+        if (pathname !== '/login') {
+          router.push(`/login?redirect=${pathname}`);
+        }
       } else if (allowedRoles && !allowedRoles.includes(user.role)) {
-        // Redirect to their respective dashboard if they try to access a forbidden role page
-        if (user.role === 'student') {
-          router.push('/student');
-        } else {
-          router.push('/teacher');
+        const target = user.role === 'student' ? '/student' : '/teacher';
+        if (pathname !== target) {
+          router.push(target);
         }
       }
     }
-  }, [user, isLoading, router, pathname, allowedRoles]);
+  }, [user, isLoading, router, pathname, allowedRolesString]);
 
   if (isLoading) {
     return (

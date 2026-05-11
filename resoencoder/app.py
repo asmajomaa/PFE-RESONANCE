@@ -17,6 +17,7 @@ engine = create_resonance_engine(device='cpu', resonance_threshold=0.4)
 
 LESSONS_DIR = '/app/lessons'
 
+@app.route('/', methods=['GET'])
 @app.route('/status', methods=['GET'])
 def status():
     return jsonify(engine.get_status())

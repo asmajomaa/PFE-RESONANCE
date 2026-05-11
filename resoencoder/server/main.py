@@ -336,7 +336,11 @@ async def _extract_text_from_file(filename: str, content_bytes: bytes) -> str:
         try:
             return content_bytes.decode("utf-8")
         except UnicodeDecodeError:
-            raise ValueError(f"Unsupported file format: {ext}. Supported: .pdf, .docx, .pptx, .txt, .md")
+            try:
+                return content_bytes.decode("latin-1")
+            except:
+                logger.warning(f"Could not decode file {filename} with extension {ext}. Ingesting as binary (empty text).")
+                return ""
 
 
 @app.post("/upload", response_model=ContentResponse)

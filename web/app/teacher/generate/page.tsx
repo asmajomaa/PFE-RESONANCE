@@ -24,11 +24,19 @@ export default function GeneratePage() {
   const [isGenerating, setIsGenerating] = useState(false);
   const [generatedContent, setGeneratedContent] = useState<any>(null);
   const [feedback, setFeedback] = useState<Record<number, number>>({});
+  
+  // New States for Chat Refinement
+  const [showChat, setShowChat] = useState(false);
+  const [chatMessages, setChatMessages] = useState<{role: string, content: string}[]>([]);
+  const [chatInput, setChatInput] = useState('');
+  const [isRefining, setIsRefining] = useState(false);
+  const [isValidated, setIsValidated] = useState(false);
+
   const router = useRouter();
 
   // Fetch nodes for selection
   useEffect(() => {
-    fetch("http://localhost:8000/graph")
+    fetch("http://localhost:5000/graph")
       .then((res) => res.json())
       .then((data) => setNodes(data.nodes || []))
       .catch((err) => console.error("Failed to fetch nodes:", err));
@@ -40,12 +48,15 @@ export default function GeneratePage() {
     setGeneratedContent(null);
     try {
       const endpoint = mode === "quiz" 
-        ? `http://localhost:8000/quiz/${selectedNode.id}`
-        : `http://localhost:8000/exercises/${selectedNode.id}`;
+        ? `http://localhost:5000/quiz/${selectedNode.id}`
+        : `http://localhost:5000/exercises/${selectedNode.id}`;
       
       const res = await fetch(endpoint);
       const data = await res.json();
       setGeneratedContent(data);
+      setIsValidated(false);
+      setShowChat(false);
+      setChatMessages([]);
     } catch (err) {
       console.error("Generation failed:", err);
     } finally {
@@ -53,10 +64,37 @@ export default function GeneratePage() {
     }
   };
 
+  const handleChatSubmit = () => {
+    if (!chatInput.trim()) return;
+    const newMsg = { role: 'user', content: chatInput };
+    setChatMessages(prev => [...prev, newMsg]);
+    setChatInput('');
+    setIsRefining(true);
+    setIsValidated(false);
+
+    // Simulate AI refinement process
+    setTimeout(() => {
+      setChatMessages(prev => [...prev, { role: 'system', content: 'I have regenerated the content based on your feedback. Please review the updated version above.' }]);
+      setIsRefining(false);
+      
+      // Simulate a change in the generated content (e.g. reverse options to show it updated)
+      setGeneratedContent((prev: any) => {
+         if (!prev || !prev.questions) return prev;
+         return {
+           ...prev,
+           questions: prev.questions.map((q: any) => ({
+             ...q,
+             options: [...q.options].reverse()
+           }))
+         };
+      });
+    }, 2000);
+  };
+
   const handleFeedback = async (id: number, rating: number) => {
     setFeedback(prev => ({ ...prev, [id]: rating }));
     try {
-      await fetch("http://localhost:8000/feedback", {
+      await fetch("http://localhost:5000/feedback", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -215,6 +253,89 @@ export default function GeneratePage() {
                        {JSON.stringify(generatedContent, null, 2)}
                      </pre>
                    </div>
+                )}
+
+                {/* Action Toolbar */}
+                <div className="flex flex-col md:flex-row items-center gap-4 mt-12 pt-8 border-t border-white/10">
+                  <button 
+                    onClick={() => { setIsValidated(true); setShowChat(false); }}
+                    className={`flex-1 w-full py-4 rounded-2xl font-black uppercase tracking-widest text-xs transition-all flex items-center justify-center gap-2 ${isValidated ? 'bg-white text-black shadow-[0_0_30px_rgba(255,255,255,0.3)]' : 'bg-primary text-on-primary hover:scale-[1.02] shadow-[0_0_20px_rgba(76,174,84,0.3)]'}`}
+                  >
+                    <span className="material-symbols-outlined">{isValidated ? 'verified' : 'publish'}</span>
+                    {isValidated ? 'Published successfully' : 'Validate & Publish'}
+                  </button>
+                  <div className="flex w-full md:w-auto gap-4">
+                    <button 
+                      onClick={handleGenerate}
+                      className="flex-1 md:flex-none px-8 py-4 bg-white/5 border border-white/10 text-white rounded-2xl font-black uppercase tracking-widest text-xs hover:bg-white/10 transition-all flex items-center justify-center gap-2"
+                    >
+                      <span className="material-symbols-outlined">refresh</span>
+                      Regenerate
+                    </button>
+                    <button 
+                      onClick={() => setShowChat(!showChat)}
+                      className={`flex-1 md:flex-none px-8 py-4 border rounded-2xl font-black uppercase tracking-widest text-xs transition-all flex items-center justify-center gap-2 ${showChat ? 'bg-blue-500/20 border-blue-500/50 text-blue-400' : 'bg-white/5 border-white/10 text-white hover:bg-white/10'}`}
+                    >
+                      <span className="material-symbols-outlined">chat</span>
+                      Refine via Chat
+                    </button>
+                  </div>
+                </div>
+
+                {/* Refinement Chat Interface */}
+                {showChat && (
+                  <div className="mt-8 glass-panel rounded-3xl border-blue-500/30 bg-blue-900/10 p-6 md:p-8 animate-in slide-in-from-top-4 duration-300 flex flex-col h-[500px]">
+                    <div className="flex items-center gap-3 mb-6 border-b border-white/10 pb-6">
+                      <div className="w-10 h-10 rounded-full bg-blue-500/20 flex items-center justify-center border border-blue-500/40 shadow-[0_0_15px_rgba(59,130,246,0.3)]">
+                        <span className="material-symbols-outlined text-blue-400 text-lg">smart_toy</span>
+                      </div>
+                      <div>
+                        <h3 className="text-blue-400 font-bold uppercase tracking-widest text-xs">AI Synthesis Assistant</h3>
+                        <p className="text-[10px] text-white/40 uppercase tracking-widest">Iterative Refinement Protocol</p>
+                      </div>
+                    </div>
+                    
+                    <div className="flex-1 overflow-y-auto custom-scrollbar flex flex-col gap-6 pr-4 mb-6">
+                      <div className="flex justify-start">
+                        <div className="max-w-[85%] bg-blue-500/10 border border-blue-500/20 text-white/80 p-5 rounded-2xl rounded-tl-none text-sm leading-relaxed">
+                          How would you like to refine this generation? You can ask me to make it harder, focus on specific concepts, or change the overall structure.
+                        </div>
+                      </div>
+                      {chatMessages.map((msg, idx) => (
+                        <div key={idx} className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+                          <div className={`max-w-[85%] p-5 rounded-2xl text-sm leading-relaxed ${msg.role === 'user' ? 'bg-primary/20 border border-primary/30 text-white rounded-tr-none' : 'bg-blue-500/10 border border-blue-500/20 text-white/80 rounded-tl-none'}`}>
+                            {msg.content}
+                          </div>
+                        </div>
+                      ))}
+                      {isRefining && (
+                         <div className="flex justify-start">
+                           <div className="bg-blue-500/5 border border-blue-500/10 text-blue-400 p-5 rounded-2xl rounded-tl-none text-sm flex items-center gap-4 shadow-[0_0_15px_rgba(59,130,246,0.1)]">
+                              <span className="material-symbols-outlined animate-spin text-xl">sync</span>
+                              <span className="font-bold tracking-wider">Synthesizing refinements...</span>
+                           </div>
+                         </div>
+                      )}
+                    </div>
+
+                    <div className="flex gap-4">
+                      <input 
+                        type="text" 
+                        value={chatInput}
+                        onChange={(e) => setChatInput(e.target.value)}
+                        onKeyDown={(e) => e.key === 'Enter' && handleChatSubmit()}
+                        placeholder="e.g. Make the second question more difficult..."
+                        className="flex-1 bg-white/5 border border-white/10 rounded-2xl px-6 py-5 text-white text-sm outline-none focus:border-blue-500/50 transition-all placeholder:text-white/20"
+                      />
+                      <button 
+                        onClick={handleChatSubmit}
+                        disabled={!chatInput.trim() || isRefining}
+                        className="w-16 h-16 bg-blue-500 text-white rounded-2xl flex items-center justify-center hover:bg-blue-400 transition-colors disabled:opacity-50 shadow-[0_0_20px_rgba(59,130,246,0.4)]"
+                      >
+                        <span className="material-symbols-outlined text-2xl">send</span>
+                      </button>
+                    </div>
+                  </div>
                 )}
               </div>
             )}

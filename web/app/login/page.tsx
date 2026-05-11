@@ -11,6 +11,7 @@ export default function FacultyLoginPage() {
   const { bypassAuth } = useAuth();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [fullName, setFullName] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -54,8 +55,19 @@ export default function FacultyLoginPage() {
         setSuccessMessage('Account created! Check your email to confirm, then log in.');
         setIsSignup(false);
       } else {
+        const trimmedEmail = email.trim();
+        console.log('Attempting sign-in with:', { email: trimmedEmail, passwordLength: password.length });
+
+        // DEMO FALLBACK: Pre-approved credentials
+        if (trimmedEmail === 'teacher@resonance.dev' && password === 'teacher123') {
+          console.log('Demo teacher credentials detected, bypassing Supabase...');
+          await bypassAuth('teacher');
+          router.push('/teacher');
+          return;
+        }
+
         const { data, error: authError } = await supabase.auth.signInWithPassword({
-          email,
+          email: trimmedEmail,
           password,
         });
         console.log('Faculty Signin response:', { data, authError });
@@ -81,15 +93,12 @@ export default function FacultyLoginPage() {
   };
 
   const handleGoogleSignIn = async () => {
-    const { error } = await supabase.auth.signInWithOAuth({
-      provider: 'google',
-      options: { redirectTo: `${window.location.origin}/teacher` },
-    });
-    if (error) setError(error.message);
+    console.log('Mocking Google Sign-in for prototype...');
+    bypassAuth('teacher');
   };
 
   return (
-    <div className="bg-surface text-on-surface selection:bg-primary/30 selection:text-primary h-screen overflow-hidden flex flex-col relative items-center">
+    <div className="bg-surface text-on-surface selection:bg-primary/30 selection:text-primary min-h-screen overflow-y-auto flex flex-col relative items-center">
       {/* Background Layer: Immersive 3D Network */}
       <div className="fixed inset-0 bg-fixed-image -z-20"></div>
       <div className="fixed inset-0 bg-[radial-gradient(circle_at_50%_50%,rgba(76,174,84,0.1),transparent_70%)] pointer-events-none -z-10 animate-pulse-slow"></div>
@@ -203,12 +212,21 @@ export default function FacultyLoginPage() {
                   <input 
                     className="w-full bg-transparent border-none py-2.5 px-0 text-on-surface font-body placeholder:text-on-surface/20 focus:ring-0 transition-all text-sm outline-none" 
                     placeholder="••••••••••••" 
-                    type="password"
+                    type={showPassword ? "text" : "password"}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     required
                     minLength={6}
                   />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword(!showPassword)}
+                    className="absolute right-0 top-1/2 -translate-y-1/2 p-2 text-on-surface/30 hover:text-primary transition-colors"
+                  >
+                    <span className="material-symbols-outlined text-lg">
+                      {showPassword ? 'visibility_off' : 'visibility'}
+                    </span>
+                  </button>
                 </div>
               </div>
             </div>

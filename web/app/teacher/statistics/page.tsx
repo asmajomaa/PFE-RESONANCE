@@ -3,8 +3,10 @@
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import UserDropdown from "../../components/UserDropdown";
+import { useAuth } from "../../context/AuthContext";
+import TeacherSidebar from "../../components/TeacherSidebar";
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
+const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000';
 
 interface Resoclass {
   id: string | number;
@@ -21,6 +23,7 @@ const INITIAL_CLASSES: Resoclass[] = [
 ];
 
 export default function ClassStatisticsPage() {
+  const { user, logout } = useAuth();
   const [resoclasses, setResoclasses] = useState<Resoclass[]>(INITIAL_CLASSES);
   const [openMenuId, setOpenMenuId] = useState<string | number | null>(null);
   const [graphStats, setGraphStats] = useState({ nodes: 0, links: 0 });
@@ -89,55 +92,7 @@ export default function ClassStatisticsPage() {
 
       <div className="flex min-h-screen">
         {/* SideNavBar */}
-        <aside className="hidden md:flex flex-col w-72 bg-black/20 border-r border-white/5 relative z-20 backdrop-blur-xl sticky top-0 h-screen">
-          <div className="flex flex-col h-full py-8">
-            {/* Logo Branding */}
-            <Link href="/" className="flex items-center gap-4 px-8 mb-10 cursor-pointer group">
-              <div className="w-10 h-10 rounded-xl bg-primary/10 flex items-center justify-center border border-primary/20 shadow-[0_0_15px_rgba(76,174,84,0.2)] group-hover:border-primary/40 transition-all">
-                <span className="material-symbols-outlined text-primary text-2xl animate-float">blur_on</span>
-              </div>
-              <span className="text-[10px] font-black tracking-[0.4em] text-white font-headline drop-shadow-[0_0_8px_rgba(76,174,84,0.4)] leading-tight">RESONANCE ENGINE</span>
-            </Link>
-
-            {/* Navigation */}
-            <nav className="flex-1 space-y-1 px-6 overflow-y-auto custom-scrollbar">
-              <Link className="flex items-center gap-3 px-4 py-3 text-on-surface/60 hover:text-white hover:bg-white/5 rounded-xl transition-all duration-200" href="/teacher">
-                <span className="material-symbols-outlined text-[20px]">dashboard</span>
-                <span className="text-xs font-bold uppercase tracking-widest">Command Center</span>
-              </Link>
-              <Link className="flex items-center gap-3 px-4 py-3 text-on-surface/60 hover:text-white hover:bg-white/5 rounded-xl transition-all duration-200" href="/teacher/upload">
-                <span className="material-symbols-outlined text-[20px]">upload_file</span>
-                <span className="text-xs font-bold uppercase tracking-widest">Upload Materials</span>
-              </Link>
-              <Link className="flex items-center gap-3 px-4 py-3 text-primary bg-primary/10 rounded-xl transition-all duration-200 border border-primary/20" href="/teacher/statistics">
-                <span className="material-symbols-outlined text-[20px]">monitoring</span>
-                <span className="text-xs font-bold uppercase tracking-widest">Class Statistics</span>
-              </Link>
-              <Link className="flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-200 text-on-surface/60 hover:text-white hover:bg-white/5" href="/teacher/neural-map">
-                <span className="material-symbols-outlined text-[20px]">hub</span>
-                <span className="text-xs font-bold uppercase tracking-widest">Neural Maps</span>
-              </Link>
-              <span className="flex items-center gap-3 px-4 py-3 text-on-surface/30 rounded-xl transition-all duration-200 cursor-default">
-                <span className="material-symbols-outlined text-[20px]">public</span>
-                <span className="text-xs font-bold uppercase tracking-widest">Global Database</span>
-              </span>
-            </nav>
-
-            {/* Sidebar Profile */}
-            <div className="px-6 absolute bottom-0 left-0 w-full p-6">
-              <div className="glass-panel p-4 rounded-xl border-white/10 flex items-center gap-4 hover:bg-white/5 transition-all duration-300 cursor-pointer group">
-                <div className="w-10 h-10 rounded-full bg-primary/10 flex items-center justify-center border border-primary/20">
-                  <span className="material-symbols-outlined text-primary text-xl">account_circle</span>
-                </div>
-                <div className="flex flex-col min-w-0">
-                  <span className="text-[11px] font-black text-white uppercase tracking-wider truncate">Dr. Aris Thorne</span>
-                  <span className="text-[9px] text-primary font-bold uppercase tracking-widest opacity-70">Lead Researcher</span>
-                </div>
-                <span className="material-symbols-outlined text-white/20 text-sm ml-auto group-hover:text-primary transition-colors">settings</span>
-              </div>
-            </div>
-          </div>
-        </aside>
+          <TeacherSidebar />
 
         {/* Main Workspace */}
         <main className="flex-1 flex flex-col min-w-0 min-h-screen relative">

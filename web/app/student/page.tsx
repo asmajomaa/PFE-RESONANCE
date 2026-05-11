@@ -24,10 +24,12 @@ export default function StudentDashboard() {
   const router = useRouter();
   const [activeMenu, setActiveMenu] = useState<string | number | null>(null);
   const [resorooms, setResorooms] = useState<Resoroom[]>([]);
+  const [editingRoomId, setEditingRoomId] = useState<string | number | null>(null);
+  const [editTitle, setEditTitle] = useState("");
   const [status, setStatus] = useState({ online: false, nodes: 0, latency: 0 });
   const [isLoading, setIsLoading] = useState(true);
 
-  const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
+  const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000';
 
   // Auth Guard
   useEffect(() => {
@@ -53,34 +55,13 @@ export default function StudentDashboard() {
           });
         }
 
-        // 2. Fetch Mastery Data
-        let masteries: Record<string, number> = {};
-        if (user?.id) {
-          const masteryRes = await fetch(`${API_URL}/mastery/${user.id}`);
-          if (masteryRes.ok) {
-            const responseData = await masteryRes.json();
-            const masteryItems = Array.isArray(responseData) ? responseData : (responseData.mastery || []);
-            masteryItems.forEach((m: any) => {
-              masteries[m.node_id] = m.mastery_score;
-            });
-          }
-        }
-
-        // 3. Fetch Graph Nodes as Resorooms
-        const graphRes = await fetch(`${API_URL}/graph`);
-        if (graphRes.ok) {
-          const graphData = await graphRes.json();
-          if (graphData.nodes && graphData.nodes.length > 0) {
-            const mapped = graphData.nodes.map((node: any) => ({
-              id: node.id,
-              title: node.label || `Intelligence Node ${node.id}`,
-              mastery: masteries[node.id] || 0,
-              img: "https://lh3.googleusercontent.com/aida-public/AB6AXuBDeRzAMRfTTSFSjYv4BCw1n1mtlbF8Er5MwZst6wPSx_CD16FDTA6FqFejCmS7HltuHecRgIj_e8Y-yz9YfkzvH0pTO7aUsRTAXqzVhUsvy-XiQC5d4fDwkYqPAmFGAVBvw1NqMxGT2Rr5tGqCzNU6Q9CkYha34kZPi3l5cGtumbgjEDDHwEzubJ13YWzjLd4qjX3ieT5rkw7DsyajmB2SBm0UMPQGVkQe2gi0Z7rzIHYM-bkqjJs-6LzAR7mUYT1bXw3_ioxmcYop"
-            }));
-            setResorooms(mapped);
-          } else {
-            setResorooms(INITIAL_ROOMS);
-          }
+        // 2. Load Private Resorooms from LocalStorage
+        const savedRooms = localStorage.getItem('reso_rooms');
+        if (savedRooms) {
+          setResorooms(JSON.parse(savedRooms));
+        } else {
+          setResorooms(INITIAL_ROOMS);
+          localStorage.setItem('reso_rooms', JSON.stringify(INITIAL_ROOMS));
         }
       } catch (err) {
         console.error("Dashboard sync failed:", err);
@@ -91,7 +72,7 @@ export default function StudentDashboard() {
     };
 
     fetchDashboardData();
-  }, [authLoading, API_URL, user?.id]);
+  }, [authLoading, API_URL]);
 
   // Parallax effect
   useEffect(() => {
@@ -102,22 +83,46 @@ export default function StudentDashboard() {
       if (bg) bg.style.transform = `translate(${moveX}px, ${moveY}px)`;
     };
     document.addEventListener('mousemove', handleMouseMove);
-    const handleClickOutside = () => setActiveMenu(null);
-    document.addEventListener('click', handleClickOutside);
-
     return () => {
       document.removeEventListener('mousemove', handleMouseMove);
-      document.removeEventListener('click', handleClickOutside);
     };
   }, []);
 
   const toggleMenu = (e: React.MouseEvent, id: string | number) => {
+    e.preventDefault();
     e.stopPropagation();
     setActiveMenu(activeMenu === id ? null : id);
   };
 
   const handleDelete = (id: string | number) => {
-    setResorooms(resorooms.filter(r => r.id !== id));
+    const updated = resorooms.filter(r => r.id !== id);
+    setResorooms(updated);
+    localStorage.setItem('reso_rooms', JSON.stringify(updated));
+  };
+
+  const handleDoubleTap = (e: React.MouseEvent, room: Resoroom) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setEditingRoomId(room.id);
+    setEditTitle(room.title);
+  };
+
+  const handleRenameSave = (e: React.SyntheticEvent, id: string | number) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const updated = resorooms.map(r => r.id === id ? { ...r, title: editTitle } : r);
+    setResorooms(updated);
+    localStorage.setItem('reso_rooms', JSON.stringify(updated));
+    setEditingRoomId(null);
+  };
+
+  const handleRenameKeyDown = (e: React.KeyboardEvent, id: string | number) => {
+    e.stopPropagation();
+    if (e.key === 'Enter') {
+      handleRenameSave(e, id);
+    } else if (e.key === 'Escape') {
+      setEditingRoomId(null);
+    }
   };
 
   return (
@@ -139,26 +144,13 @@ export default function StudentDashboard() {
             <nav className="flex-1 space-y-1 px-6 overflow-y-auto custom-scrollbar">
               <Link className="flex items-center gap-3 px-4 py-3 text-primary bg-primary/10 rounded-xl transition-all duration-200 border border-primary/20" href="/student">
                 <span className="material-symbols-outlined text-[20px]">biotech</span>
-                <span className="text-xs font-bold uppercase tracking-widest">Current Resoroom</span>
-              </Link>
-              <Link className="flex items-center gap-3 px-4 py-3 text-on-surface/60 hover:text-white hover:bg-white/5 rounded-xl transition-all duration-200" href="/student/neural-map">
-                <span className="material-symbols-outlined text-[20px]">hub</span>
-                <span className="text-xs font-bold uppercase tracking-widest">Neural Maps</span>
+                <span className="text-xs font-bold uppercase tracking-widest">Resorooms</span>
               </Link>
               <Link className="flex items-center gap-3 px-4 py-3 text-on-surface/60 hover:text-white hover:bg-white/5 rounded-xl transition-all duration-200" href="/student/resoclasses">
                 <span className="material-symbols-outlined text-[20px]">school</span>
                 <span className="text-xs font-bold uppercase tracking-widest">Resoclasses</span>
               </Link>
 
-              <div className="pt-10 pb-4 px-4">
-                <p className="text-[10px] font-black text-white/30 uppercase tracking-[0.3em] mb-6">Categories</p>
-                <div className="space-y-4">
-                  <span className="flex items-center gap-3 text-on-surface/30 text-xs transition-colors font-bold uppercase tracking-wider cursor-default">
-                    <span className="w-1.5 h-1.5 rounded-full bg-primary/30"></span>
-                    All Sources
-                  </span>
-                </div>
-              </div>
             </nav>
 
             <div className="px-6 absolute bottom-0 left-0 w-full p-6">
@@ -167,8 +159,8 @@ export default function StudentDashboard() {
                   <span className="material-symbols-outlined text-primary text-xl">account_circle</span>
                 </div>
                 <div className="flex flex-col min-w-0">
-                  <span className="text-[11px] font-black text-white uppercase tracking-wider truncate">{user?.full_name || 'Dr. Aris Thorne'}</span>
-                  <span className="text-[9px] text-primary font-bold uppercase tracking-widest opacity-70">Research Candidate</span>
+                  <span className="text-[11px] font-black text-white uppercase tracking-wider truncate">{user?.full_name || 'Research Candidate'}</span>
+                  <span className="text-[9px] text-primary font-bold uppercase tracking-widest opacity-70">Scholar</span>
                 </div>
                 <span className="material-symbols-outlined text-white/20 text-sm ml-auto group-hover:text-primary transition-colors">settings</span>
               </div>
@@ -206,7 +198,11 @@ export default function StudentDashboard() {
                 </Link>
 
                 {resorooms.map((card) => (
-                  <Link href={`/student/quiz?node=${card.id}`} key={card.id} className="glass-panel glass-panel-hover rounded-[2.5rem] group cursor-pointer flex flex-col overflow-hidden aspect-square relative">
+                  <div 
+                    key={card.id} 
+                    onClick={() => router.push(`/student/resorooms/${card.id}`)} 
+                    className="glass-panel glass-panel-hover rounded-[2.5rem] group cursor-pointer flex flex-col overflow-hidden aspect-square relative"
+                  >
                     <div className="absolute inset-0 z-0">
                       <img 
                         alt={card.title}
@@ -218,26 +214,35 @@ export default function StudentDashboard() {
                     <div className="relative z-10 flex flex-col h-full p-12">
                       <div className="flex justify-end items-start mb-auto relative">
                         <button 
-                          onClick={(e) => toggleMenu(e, card.id)}
-                          className="w-10 h-10 rounded-full flex items-center justify-center bg-white/5 hover:bg-white/20 transition-colors border border-white/10"
+                          onClick={(e) => { e.preventDefault(); e.stopPropagation(); toggleMenu(e, card.id); }}
+                          className="w-10 h-10 rounded-full flex items-center justify-center bg-white/5 hover:bg-white/20 transition-colors border border-white/10 relative z-30"
                         >
                           <span className="material-symbols-outlined text-xl text-white/50">more_horiz</span>
                         </button>
                         
                         {activeMenu === card.id && (
-                          <div className="absolute top-12 right-0 w-48 glass-panel border-white/10 rounded-2xl overflow-hidden z-20 animate-in fade-in slide-in-from-top-2 duration-200">
+                          <div 
+                            className="absolute top-12 right-0 w-48 glass-panel border-white/10 rounded-2xl overflow-hidden z-40 animate-in fade-in slide-in-from-top-2 duration-200"
+                            onClick={(e) => e.stopPropagation()}
+                          >
                             <div className="p-2 space-y-1">
-                              <button className="w-full flex items-center gap-3 px-4 py-2.5 rounded-xl hover:bg-white/10 text-white/70 hover:text-white transition-all text-left">
+                              <button 
+                                onClick={(e) => { e.preventDefault(); e.stopPropagation(); setEditingRoomId(card.id); setEditTitle(card.title); setActiveMenu(null); }}
+                                className="w-full flex items-center gap-3 px-4 py-2.5 rounded-xl hover:bg-white/10 text-white/70 hover:text-white transition-all text-left"
+                              >
                                 <span className="material-symbols-outlined text-sm">edit</span>
-                                <span className="text-[10px] font-black uppercase tracking-widest">Edit</span>
+                                <span className="text-[10px] font-black uppercase tracking-widest">Rename</span>
                               </button>
-                              <Link href={`/student/quiz?node=${card.id}`} className="w-full flex items-center gap-3 px-4 py-2.5 rounded-xl hover:bg-white/10 text-white/70 hover:text-white transition-all text-left">
+                              <button 
+                                onClick={(e) => { e.preventDefault(); e.stopPropagation(); router.push(`/student/quiz?node=${card.id}`); }}
+                                className="w-full flex items-center gap-3 px-4 py-2.5 rounded-xl hover:bg-white/10 text-white/70 hover:text-white transition-all text-left"
+                              >
                                 <span className="material-symbols-outlined text-sm">quiz</span>
                                 <span className="text-[10px] font-black uppercase tracking-widest">Take Assessment</span>
-                              </Link>
+                              </button>
                               <div className="h-px bg-white/10 my-1 mx-2"></div>
                               <button 
-                                onClick={(e) => { e.preventDefault(); handleDelete(card.id); }}
+                                onClick={(e) => { e.preventDefault(); e.stopPropagation(); handleDelete(card.id); }}
                                 className="w-full flex items-center gap-3 px-4 py-2.5 rounded-xl hover:bg-red-500/20 text-red-400 transition-all text-left"
                               >
                                 <span className="material-symbols-outlined text-sm">delete</span>
@@ -259,10 +264,28 @@ export default function StudentDashboard() {
                             style={{ width: `${(card.mastery || 0) * 100}%` }}
                           ></div>
                         </div>
-                        <h3 className="font-headline font-bold text-white leading-tight group-hover:text-primary transition-colors tracking-tight text-xl">{card.title}</h3>
+                        {editingRoomId === card.id ? (
+                          <input 
+                            autoFocus
+                            className="bg-black/40 border border-primary/50 text-white rounded-lg px-2 py-1 w-full font-headline font-bold text-xl outline-none focus:ring-2 focus:ring-primary/50 relative z-30"
+                            value={editTitle}
+                            onChange={(e) => setEditTitle(e.target.value)}
+                            onBlur={(e) => handleRenameSave(e, card.id)}
+                            onKeyDown={(e) => handleRenameKeyDown(e, card.id)}
+                            onClick={(e) => { e.preventDefault(); e.stopPropagation(); }}
+                          />
+                        ) : (
+                          <h3 
+                            onClick={(e) => e.stopPropagation()}
+                            onDoubleClick={(e) => handleDoubleTap(e, card)}
+                            className="font-headline font-bold text-white leading-tight group-hover:text-primary transition-colors tracking-tight text-xl cursor-text relative z-20"
+                          >
+                            {card.title}
+                          </h3>
+                        )}
                       </div>
                     </div>
-                  </Link>
+                  </div>
                 ))}
               </div>
             </div>
@@ -274,19 +297,6 @@ export default function StudentDashboard() {
         </main>
       </div>
 
-      <div className="fixed bottom-8 left-1/2 -translate-x-1/2 glass-panel border-white/10 px-10 py-3.5 rounded-2xl flex items-center gap-8 z-40 bg-black/40">
-        <div className="flex items-center gap-3">
-          <div className={`w-2.5 h-2.5 rounded-full ${status.online ? 'bg-primary shadow-[0_0_10px_#4CAE54] animate-pulse' : 'bg-red-500 shadow-[0_0_10px_#ef4444]'}`}></div>
-          <span className={`text-[11px] uppercase tracking-[0.25em] font-black ${status.online ? 'text-primary' : 'text-red-500'}`}>
-            {status.online ? 'Engine Online' : 'Engine Offline'}
-          </span>
-        </div>
-        <div className="h-5 w-px bg-white/10"></div>
-        <div className="flex items-center gap-6">
-          <span className="text-[10px] uppercase tracking-[0.15em] text-white/50 font-bold">Active Nodes: {status.nodes}</span>
-          <span className="text-[10px] uppercase tracking-[0.15em] text-white/50 font-bold">Latency: {status.latency}ms</span>
-        </div>
-      </div>
     </div>
   );
 }

@@ -1,0 +1,501 @@
+"use client";
+
+import React, { useEffect, useState, useRef } from "react";
+import Link from "next/link";
+import { useParams, useRouter, usePathname } from "next/navigation";
+import dynamic from "next/dynamic";
+import UserDropdown from "../../../components/UserDropdown";
+import ProtectedRoute from "../../../components/Auth/ProtectedRoute";
+import { useAuth } from "../../../context/AuthContext";
+
+const ForceGraph3D = dynamic(() => import('react-force-graph-3d'), { ssr: false });
+
+interface Message {
+  role: 'user' | 'assistant' | 'system';
+  content: string;
+}
+
+interface GeneratedItem {
+  id: string;
+  title: string;
+  type: 'quiz' | 'audio' | 'flashcards' | 'summary' | 'analysis';
+  sourceCount: number;
+  date: string;
+}
+
+export default function StudentResoroomResonancePage() {
+  const params = useParams();
+  const id = params?.id;
+  const router = useRouter();
+  const pathname = usePathname();
+  const { user } = useAuth();
+  
+  const [resoroom, setResoroom] = useState<any>(null);
+  const [files, setFiles] = useState<any[]>([]);
+  const [selectedFiles, setSelectedFiles] = useState<Set<number>>(new Set());
+  const [chatInput, setChatInput] = useState('');
+  const [messages, setMessages] = useState<Message[]>([
+    { role: 'assistant', content: 'Resonance Engine synchronized. Intelligence synthesis is active across your private node. How shall we proceed with the data extraction?' }
+  ]);
+  
+  const [generatedItems, setGeneratedItems] = useState<GeneratedItem[]>([
+    { id: '1', title: 'Sécurité des bases de données', type: 'audio', sourceCount: 1, date: 'Il y a 120 j' },
+    { id: '4', title: 'Sécurité Quiz', type: 'quiz', sourceCount: 1, date: 'Il y a 120 j' },
+    { id: '7', title: 'Cryptographie Flashcards', type: 'flashcards', sourceCount: 1, date: 'Il y a 120 j' }
+  ]);
+
+  const [isLeftSidebarOpen, setIsLeftSidebarOpen] = useState(true);
+  const [isRightSidebarOpen, setIsRightSidebarOpen] = useState(true);
+  const [showGraph, setShowGraph] = useState(false);
+  const [isGenerated, setIsGenerated] = useState(false);
+  const [isGenerating, setIsGenerating] = useState(false);
+  const [isDragOver, setIsDragOver] = useState(false);
+  const [graphData, setGraphData] = useState({ nodes: [], links: [] });
+
+  const chatEndRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages]);
+
+  // Load Resoroom and Assets data
+  useEffect(() => {
+    const savedRooms = localStorage.getItem('reso_rooms');
+    const INITIAL_ROOMS = [
+      { id: '1', title: "Neural Network Synapse Mapping", img: "" },
+      { id: '2', title: "Quantum Entanglement Study", img: "" }
+    ];
+    if (savedRooms) {
+      try {
+        const rooms = JSON.parse(savedRooms);
+        const found = [...INITIAL_ROOMS, ...rooms].find(c => String(c.id) === String(id));
+        setResoroom(found || { title: "Private Intelligence Node", id: id });
+      } catch (e) {
+        setResoroom(INITIAL_ROOMS.find(c => String(c.id) === String(id)) || { title: "Private Intelligence Node", id: id });
+      }
+    } else {
+      setResoroom(INITIAL_ROOMS.find(c => String(c.id) === String(id)) || { title: "Private Intelligence Node", id: id });
+    }
+
+    const savedAssets = localStorage.getItem(`reso_assets_room_${id}`);
+    if (savedAssets) {
+      try {
+        const parsed = JSON.parse(savedAssets);
+        setFiles(parsed);
+        setSelectedFiles(new Set(parsed.map((_: any, i: number) => i)));
+      } catch (e) {
+        setFiles([
+          { name: "Chapitre 6_La gestion des clés de chiffr...", type: "pdf" },
+          { name: "Chapitre 7_Sécurité des bases de donné...", type: "pdf" },
+          { name: "Chapter 5_Cryptographie symétrique.pdf", type: "pdf" }
+        ]);
+        setSelectedFiles(new Set([0, 1, 2]));
+      }
+    } else {
+      setFiles([
+        { name: "Chapitre 6_La gestion des clés de chiffr...", type: "pdf" },
+        { name: "Chapitre 7_Sécurité des bases de donné...", type: "pdf" },
+        { name: "Chapter 5_Cryptographie symétrique.pdf", type: "pdf" }
+      ]);
+      setSelectedFiles(new Set([0, 1, 2]));
+    }
+  }, [id]);
+
+  // Update graph data when files change
+  useEffect(() => {
+    // Generate local private graph data from unique files only
+    const uniqueFiles: any[] = [];
+    const seenNames = new Set();
+    
+    files.forEach(f => {
+      if (!seenNames.has(f.name)) {
+        seenNames.add(f.name);
+        uniqueFiles.push(f);
+      }
+    });
+
+    const localNodes = uniqueFiles.map((f, i) => ({
+      id: i,
+      label: f.name,
+      val: 15,
+      color: '#4cae54'
+    }));
+    
+    const localLinks = uniqueFiles.length > 1 ? uniqueFiles.slice(1).map((_, i) => ({
+      source: 0,
+      target: i + 1
+    })) : [];
+
+    setGraphData({ nodes: localNodes as any, links: localLinks as any });
+  }, [files]);
+
+  const toggleFile = (idx: number) => {
+    const next = new Set(selectedFiles);
+    if (next.has(idx)) next.delete(idx);
+    else next.add(idx);
+    setSelectedFiles(next);
+  };
+
+  const selectAll = () => {
+    if (selectedFiles.size === files.length) setSelectedFiles(new Set());
+    else setSelectedFiles(new Set(files.map((_, i) => i)));
+  };
+
+  const handleSendMessage = () => {
+    if (!chatInput.trim()) return;
+    setMessages([...messages, { role: 'user', content: chatInput }]);
+    setChatInput('');
+    setTimeout(() => {
+      setMessages(prev => [...prev, { role: 'assistant', content: 'Analyzing selected sources... Synthesis in progress.' }]);
+    }, 1000);
+  };
+
+  const handleDeleteFile = (idx: number) => {
+    const updated = files.filter((_, i) => i !== idx);
+    setFiles(updated);
+    localStorage.setItem(`reso_assets_room_${id}`, JSON.stringify(updated));
+    // Also remove from selection if it was there
+    const nextSelection = new Set(selectedFiles);
+    nextSelection.delete(idx);
+    setSelectedFiles(nextSelection);
+  };
+
+  const handleGenerate = (type: 'quiz' | 'summary' | 'flashcards') => {
+    setIsGenerating(true);
+    setTimeout(() => {
+      setIsGenerating(false);
+      const newItem: GeneratedItem = {
+        id: Math.random().toString(),
+        title: `Synthesized ${type.charAt(0).toUpperCase() + type.slice(1)}`,
+        type: type === 'summary' ? 'summary' : type,
+        sourceCount: selectedFiles.size,
+        date: 'À l\'instant'
+      };
+      setGeneratedItems([newItem, ...generatedItems]);
+      if (type === 'quiz') router.push(`/student/quiz?node=${id}`);
+    }, 2000);
+  };
+
+  const handleFileUpload = (newFiles: FileList | File[]) => {
+    const assets = Array.from(newFiles).map(file => ({
+      name: file.name,
+      size: (file.size / (1024 * 1024)).toFixed(1) + " MB",
+      date: new Date().toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' }),
+      type: file.name.split('.').pop()?.toLowerCase() || 'file'
+    }));
+    
+    const updated = [...files, ...assets];
+    setFiles(updated);
+    localStorage.setItem(`reso_assets_room_${id}`, JSON.stringify(updated));
+  };
+
+  const onDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    setIsDragOver(false);
+    if (e.dataTransfer.files) handleFileUpload(e.dataTransfer.files);
+  };
+
+  if (!resoroom) return null;
+
+  return (
+    <ProtectedRoute allowedRoles={['student']}>
+      <div 
+        className="bg-surface text-on-surface h-screen flex flex-col overflow-hidden font-display selection:bg-primary/30 relative"
+        onDragOver={(e) => { e.preventDefault(); setIsDragOver(true); }}
+        onDragLeave={() => setIsDragOver(false)}
+        onDrop={onDrop}
+      >
+        {isDragOver && (
+          <div className="absolute inset-0 z-[100] bg-primary/5 backdrop-blur-2xl flex items-center justify-center border-4 border-dashed border-primary/30 animate-in fade-in duration-300 pointer-events-none">
+            <div className="text-center animate-float">
+              <div className="w-24 h-24 rounded-full bg-primary/10 flex items-center justify-center mx-auto mb-6 border border-primary/20 shadow-[0_0_50px_rgba(76,174,84,0.2)]">
+                <span className="material-symbols-outlined text-5xl text-primary">download</span>
+              </div>
+              <p className="text-3xl font-headline font-bold text-white uppercase tracking-[0.4em]">Initialize Ingestion</p>
+              <p className="text-primary text-[10px] font-black uppercase tracking-[0.2em] mt-4 opacity-60">Release to synchronize nodes with the engine</p>
+            </div>
+          </div>
+        )}
+        <div className="fixed inset-0 bg-fixed-image -z-20"></div>
+        <div className="fixed inset-0 bg-[radial-gradient(circle_at_50%_50%,rgba(76,174,84,0.1),transparent_70%)] pointer-events-none -z-10 animate-pulse-slow"></div>
+
+        {/* Standard Student Header */}
+        <header className="sticky top-0 w-full z-50 header-glass border-b border-white/5">
+          <div className="flex items-center px-8 md:px-16 py-6 max-w-[1920px] mx-auto w-full justify-between">
+            <div className="flex items-center gap-6">
+              <Link href="/" className="flex items-center gap-4 cursor-pointer group">
+                <div className="w-10 h-10 rounded-xl bg-primary/10 flex items-center justify-center border border-primary/20 shadow-[0_0_15px_rgba(76,174,84,0.2)] group-hover:border-primary/40 transition-all">
+                  <span className="material-symbols-outlined text-primary text-2xl animate-float">blur_on</span>
+                </div>
+                <span className="text-[10px] font-black tracking-[0.4em] text-white font-headline drop-shadow-[0_0_8px_rgba(76,174,84,0.4)] leading-tight">RESONANCE ENGINE</span>
+              </Link>
+            </div>
+            <div className="flex items-center gap-8">
+              <nav className="hidden md:flex items-center gap-6">
+                <Link href="/student" className="text-[10px] font-black uppercase tracking-widest text-white hover:text-primary transition-colors">Resorooms</Link>
+                <Link href="/student/resoclasses" className="text-[10px] font-black uppercase tracking-widest text-white/40 hover:text-white transition-colors">Resoclasses</Link>
+              </nav>
+              <UserDropdown />
+            </div>
+          </div>
+        </header>
+
+        {/* 3-Column Layout */}
+        <div className="flex-1 flex overflow-hidden p-4 gap-4 relative z-10">
+          
+          {/* Column 1: Sources */}
+          <aside className={`transition-all duration-500 ease-in-out flex flex-col glass-panel rounded-[2rem] overflow-hidden border-white/10 ${isLeftSidebarOpen ? 'w-80' : 'w-0 opacity-0 -ml-4'}`}>
+            <div className="p-6 border-b border-white/5 flex items-center justify-between shrink-0 bg-white/[0.02]">
+              <h2 className="text-[10px] font-black uppercase tracking-widest text-white/60">Source Library</h2>
+              <button 
+                onClick={() => setIsLeftSidebarOpen(false)}
+                className="w-8 h-8 rounded-lg hover:bg-white/5 flex items-center justify-center transition-all text-white/30"
+              >
+                <span className="material-symbols-outlined text-xl">dock_to_left</span>
+              </button>
+            </div>
+            
+            <div className="px-6 py-4 shrink-0">
+              <div className="flex items-center justify-between py-2.5 px-4 rounded-xl hover:bg-white/5 cursor-pointer group transition-all" onClick={selectAll}>
+                <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Select All</span>
+                <div className={`w-4 h-4 rounded border ${selectedFiles.size === files.length ? 'bg-primary border-primary' : 'border-white/20'} flex items-center justify-center transition-all`}>
+                  {selectedFiles.size === files.length && <span className="material-symbols-outlined text-[10px] text-black font-black">check</span>}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto px-4 space-y-2 pb-6 custom-scrollbar">
+              {files.map((file, idx) => (
+                <div key={idx} className={`flex items-start gap-4 p-4 rounded-2xl border transition-all cursor-pointer group ${selectedFiles.has(idx) ? 'bg-white/10 border-white/10 shadow-lg' : 'bg-transparent border-transparent hover:bg-white/5'}`} onClick={() => toggleFile(idx)}>
+                  <div className="w-10 h-10 rounded-xl bg-red-500/10 flex items-center justify-center border border-red-500/20 shrink-0">
+                    <span className="material-symbols-outlined text-red-400 text-xl">picture_as_pdf</span>
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <div className="text-[12px] font-bold leading-snug text-white/90 line-clamp-2">{file.name}</div>
+                    <div className="text-[9px] text-white/30 font-black uppercase tracking-widest mt-1">PDF Document</div>
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <button 
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (confirm('Permanently remove this intelligence node from the cluster?')) handleDeleteFile(idx);
+                      }}
+                      className="w-10 h-10 rounded-xl hover:bg-red-500/10 flex items-center justify-center text-white/20 hover:text-red-500 transition-all group/del"
+                      title="Remove Node"
+                    >
+                      <span className="material-symbols-outlined text-xl group-hover/del:scale-110 transition-transform">delete_sweep</span>
+                    </button>
+                    <div className={`w-5 h-5 rounded-lg border shrink-0 ${selectedFiles.has(idx) ? 'bg-primary border-primary shadow-[0_0_10px_#4cae54]' : 'border-white/20'} flex items-center justify-center transition-all`}>
+                      {selectedFiles.has(idx) && <span className="material-symbols-outlined text-[12px] text-black font-black">check</span>}
+                    </div>
+                  </div>
+                </div>
+              ))}
+              <button 
+                onClick={() => document.getElementById('resoroom-upload')?.click()}
+                className="w-full mt-4 flex items-center justify-center gap-3 py-4 rounded-2xl border-2 border-dashed border-white/5 text-white/30 hover:text-primary hover:border-primary/30 hover:bg-primary/5 transition-all text-[10px] font-black uppercase tracking-widest"
+              >
+                <span className="material-symbols-outlined text-lg">add</span> Add Source
+              </button>
+              <input 
+                type="file" 
+                id="resoroom-upload" 
+                multiple 
+                className="hidden" 
+                onChange={(e) => e.target.files && handleFileUpload(e.target.files)} 
+              />
+            </div>
+          </aside>
+
+          {/* Reveal Left Sidebar */}
+          {!isLeftSidebarOpen && (
+            <button onClick={() => setIsLeftSidebarOpen(true)} className="w-10 h-24 glass-panel border-white/10 rounded-r-2xl flex items-center justify-center hover:bg-primary/10 transition-all text-white/20 hover:text-primary self-center">
+              <span className="material-symbols-outlined">chevron_right</span>
+            </button>
+          )}
+
+          {/* Column 2: Discussion */}
+          <main className="flex-1 flex flex-col glass-panel rounded-[2.5rem] overflow-hidden border-white/10 relative shadow-2xl">
+            <div className="p-6 flex items-center justify-between shrink-0 bg-white/[0.03] backdrop-blur-md z-10 border-b border-white/5">
+              <div className="flex items-center gap-4">
+                <div className="w-2.5 h-2.5 rounded-full bg-primary shadow-[0_0_10px_#4cae54] animate-pulse"></div>
+                <h2 className="text-[11px] font-black uppercase tracking-[0.25em] text-white/80">{resoroom.title}</h2>
+              </div>
+              <div className="flex items-center gap-3">
+                <button 
+                  onClick={() => setShowGraph(!showGraph)}
+                  className={`w-10 h-10 rounded-xl flex items-center justify-center border transition-all ${showGraph ? 'bg-primary text-black border-primary shadow-[0_0_15px_#4cae54]' : 'bg-white/5 border-white/10 text-white/40 hover:text-white'}`}
+                  title="Toggle Neural Map"
+                >
+                  <span className="material-symbols-outlined">hub</span>
+                </button>
+                <button className="w-10 h-10 rounded-xl bg-white/5 border border-white/10 flex items-center justify-center text-white/40 hover:text-white transition-all">
+                  <span className="material-symbols-outlined">more_vert</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto px-12 pb-32 pt-10 custom-scrollbar relative">
+              {showGraph ? (
+                <div className="absolute inset-0 z-0 bg-black/20">
+                  {!isGenerated ? (
+                    <div className="absolute inset-0 flex items-center justify-center backdrop-blur-md z-40">
+                      <div className="text-center animate-in zoom-in duration-500">
+                        <div className="w-24 h-24 rounded-full bg-primary/10 flex items-center justify-center mx-auto mb-6 border border-primary/20 shadow-[0_0_50px_rgba(76,174,84,0.2)]">
+                          <span className="material-symbols-outlined text-5xl text-primary animate-pulse">hub</span>
+                        </div>
+                        <h2 className="text-3xl font-headline font-bold text-white uppercase tracking-[0.2em] mb-8">Neural Map Inactive</h2>
+                        <button 
+                          onClick={() => setIsGenerated(true)}
+                          className="px-8 py-4 bg-primary text-on-primary rounded-xl font-black uppercase tracking-widest text-sm hover:scale-105 transition-all shadow-[0_0_30px_rgba(76,174,84,0.4)] neo-button-glow"
+                        >
+                          Generate Graph
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <>
+                      <ForceGraph3D
+                        graphData={graphData}
+                        backgroundColor="rgba(0,0,0,0)"
+                        width={typeof window !== 'undefined' ? (window.innerWidth - (isLeftSidebarOpen ? 320 : 0) - (isRightSidebarOpen ? 320 : 0) - 80) : 800}
+                        height={typeof window !== 'undefined' ? window.innerHeight - 250 : 600}
+                        nodeColor={() => '#4cae54'}
+                        linkColor={() => '#4cae54'}
+                        linkOpacity={0.2}
+                        linkDirectionalParticles={3}
+                        linkDirectionalParticleSpeed={0.005}
+                        nodeLabel={(node: any) => node.label}
+                      />
+                      <div className="absolute bottom-8 right-8 glass-panel px-4 py-2 rounded-xl text-[9px] font-black uppercase tracking-widest text-primary border-primary/20">Spatial Map Active</div>
+                    </>
+                  )}
+                </div>
+              ) : (
+                <div className="max-w-4xl mx-auto space-y-12 relative z-10">
+                  <div className="flex flex-col items-center mb-16 animate-in fade-in zoom-in duration-700">
+                    <div className="w-20 h-20 rounded-[2rem] bg-primary/10 flex items-center justify-center mb-8 border border-primary/20 shadow-[0_0_30px_rgba(76,174,84,0.15)]">
+                      <span className="material-symbols-outlined text-primary text-4xl animate-float">psychology_alt</span>
+                    </div>
+                    <h1 className="text-5xl font-headline font-extralight tracking-tighter text-white uppercase text-center mb-4">
+                      {resoroom.title.split(' ').slice(0, 1).join(' ')} <span className="text-primary font-bold">{resoroom.title.split(' ').slice(1).join(' ')}</span>
+                    </h1>
+                    <div className="flex items-center gap-3">
+                      <span className="text-[10px] font-black text-white/30 uppercase tracking-[0.4em]">{selectedFiles.size} Nodes Synchronized</span>
+                    </div>
+                  </div>
+
+                  {messages.map((msg, i) => (
+                    <div key={i} className={`flex flex-col ${msg.role === 'user' ? 'items-end' : 'items-start'} animate-in fade-in slide-in-from-bottom-4 duration-500`}>
+                      <div className={`max-w-[100%] text-[16px] leading-[1.8] text-white/90 whitespace-pre-wrap ${msg.role === 'user' ? 'bg-primary/10 p-6 rounded-[2rem] border border-primary/20 shadow-xl' : 'glass-panel p-8 rounded-[2rem] border-white/10'}`}>
+                        {msg.role !== 'system' && (
+                          <div className="flex items-center gap-3 mb-4 opacity-40">
+                            <span className="material-symbols-outlined text-xs">{msg.role === 'user' ? 'person' : 'auto_awesome'}</span>
+                            <span className="text-[9px] font-black uppercase tracking-[0.2em]">{msg.role === 'user' ? 'Research Candidate' : 'Resonance Engine'}</span>
+                          </div>
+                        )}
+                        {msg.content}
+                      </div>
+                    </div>
+                  ))}
+                  
+                  {isGenerating && (
+                    <div className="flex items-center gap-6 glass-panel p-8 rounded-[2rem] border-primary/30 animate-pulse">
+                      <div className="flex gap-2">
+                        <span className="w-2.5 h-2.5 rounded-full bg-primary animate-bounce"></span>
+                        <span className="w-2.5 h-2.5 rounded-full bg-primary animate-bounce delay-150"></span>
+                        <span className="w-2.5 h-2.5 rounded-full bg-primary animate-bounce delay-300"></span>
+                      </div>
+                      <span className="text-[11px] font-black uppercase tracking-widest text-primary/60">Executing {resoroom.title} Synthesis...</span>
+                    </div>
+                  )}
+                  <div ref={chatEndRef} />
+                </div>
+              )}
+            </div>
+
+            {/* Chat Input */}
+            <div className="p-8 bg-gradient-to-t from-surface via-surface/80 to-transparent relative z-20">
+              <div className="max-w-4xl mx-auto relative group">
+                <div className="absolute inset-0 bg-primary/5 blur-3xl rounded-[2rem] opacity-0 group-hover:opacity-100 transition-opacity"></div>
+                <textarea 
+                  value={chatInput}
+                  onChange={(e) => setChatInput(e.target.value)}
+                  onKeyDown={(e) => e.key === 'Enter' && !e.shiftKey && (e.preventDefault(), handleSendMessage())}
+                  placeholder="Ask the Engine anything about your cluster..."
+                  className="w-full bg-white/5 border border-white/10 rounded-[2rem] px-8 py-6 pr-20 text-[16px] text-white placeholder:text-white/20 resize-none h-20 min-h-[80px] max-h-48 custom-scrollbar shadow-2xl focus:border-primary/40 focus:ring-0 transition-all backdrop-blur-3xl relative z-10"
+                />
+                <button 
+                  onClick={handleSendMessage}
+                  className="absolute right-6 top-1/2 -translate-y-1/2 w-14 h-14 rounded-2xl bg-primary text-black flex items-center justify-center hover:scale-105 active:scale-95 transition-all shadow-[0_0_30px_rgba(76,174,84,0.4)] z-20"
+                >
+                  <span className="material-symbols-outlined text-2xl font-black">bolt</span>
+                </button>
+              </div>
+            </div>
+          </main>
+
+          {/* Reveal Right Sidebar */}
+          {!isRightSidebarOpen && (
+            <button onClick={() => setIsRightSidebarOpen(true)} className="w-10 h-24 glass-panel border-white/10 rounded-l-2xl flex items-center justify-center hover:bg-primary/10 transition-all text-white/20 hover:text-primary self-center">
+              <span className="material-symbols-outlined">chevron_left</span>
+            </button>
+          )}
+
+          {/* Column 3: Studio */}
+          <aside className={`transition-all duration-500 ease-in-out flex flex-col glass-panel rounded-[2rem] overflow-hidden border-white/10 ${isRightSidebarOpen ? 'w-80' : 'w-0 opacity-0 -mr-4'}`}>
+            <div className="p-6 border-b border-white/5 flex items-center justify-between shrink-0 bg-white/[0.02]">
+              <h2 className="text-[10px] font-black uppercase tracking-widest text-white/60">Engine Studio</h2>
+              <button onClick={() => setIsRightSidebarOpen(false)} className="w-8 h-8 rounded-lg hover:bg-white/5 flex items-center justify-center transition-all text-white/30">
+                <span className="material-symbols-outlined text-xl">dock_to_right</span>
+              </button>
+            </div>
+
+            <div className="px-6 py-6 shrink-0 flex flex-col gap-4">
+              <div className="p-5 bg-primary/10 rounded-[1.5rem] border border-primary/20 flex gap-4">
+                <span className="material-symbols-outlined text-primary text-2xl shrink-0 animate-float">auto_awesome</span>
+                <p className="text-[10px] leading-[1.6] text-primary/80 font-black uppercase tracking-wider">Synthesize custom intelligence nodes from your source cluster.</p>
+              </div>
+              
+              <div className="grid grid-cols-2 gap-3">
+                {[
+                  { id: 'quiz', icon: 'quiz', label: 'Quiz' },
+                  { id: 'summary', icon: 'article', label: 'Guide' },
+                  { id: 'flashcards', icon: 'style', label: 'Fiches' },
+                  { id: 'audio', icon: 'mic', label: 'Audio' }
+                ].map((btn) => (
+                  <button 
+                    key={btn.id}
+                    onClick={() => handleGenerate(btn.id as any)}
+                    className="flex flex-col items-center gap-3 p-4 bg-white/5 rounded-2xl border border-white/10 hover:border-primary/40 transition-all group hover:bg-primary/[0.02]"
+                  >
+                    <span className="material-symbols-outlined text-2xl text-white/20 group-hover:text-primary group-hover:scale-110 transition-all">{btn.icon}</span>
+                    <span className="text-[9px] font-black uppercase tracking-[0.2em] text-white/40 group-hover:text-white">{btn.label}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto px-6 space-y-3 pb-8 custom-scrollbar">
+              <h3 className="text-[9px] font-black uppercase tracking-[0.3em] text-white/20 mb-4 px-2">Generated Nodes</h3>
+              {generatedItems.map((item) => (
+                <div key={item.id} className="group p-4 rounded-2xl bg-white/[0.02] border border-white/5 hover:border-white/20 transition-all flex items-center gap-4 cursor-pointer">
+                  <div className="w-10 h-10 rounded-xl bg-white/5 flex items-center justify-center shrink-0 border border-white/10 group-hover:border-primary/20">
+                    <span className="material-symbols-outlined text-xl text-white/40 group-hover:text-primary transition-colors">
+                      {item.type === 'audio' ? 'video_library' : item.type === 'quiz' ? 'quiz' : item.type === 'summary' ? 'article' : 'style'}
+                    </span>
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <div className="text-[12px] font-bold text-white/80 truncate">{item.title}</div>
+                    <div className="text-[9px] text-white/20 font-black uppercase tracking-widest mt-1">{item.sourceCount} Nodes • {item.date}</div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </aside>
+
+        </div>
+      </div>
+    </ProtectedRoute>
+  );
+}

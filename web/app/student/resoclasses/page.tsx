@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import UserDropdown from "../../components/UserDropdown";
 
 interface Resoclass {
@@ -17,20 +18,27 @@ const INITIAL_CLASSES: Resoclass[] = [
 ];
 
 export default function ResoclassesPage() {
+  const router = useRouter();
   const [activeMenu, setActiveMenu] = useState<string | number | null>(null);
   const [resoclasses, setResoclasses] = useState<Resoclass[]>(INITIAL_CLASSES);
+  const [selectedIds, setSelectedIds] = useState<(string | number)[]>([]);
 
   // Parallax effect and loading from localStorage
   useEffect(() => {
-    // Load custom classes
-    const saved = localStorage.getItem('reso_classes');
-    if (saved) {
+    // Load joined classes
+    const savedJoined = localStorage.getItem('student_joined_classes');
+    if (savedJoined) {
       try {
-        const customClasses = JSON.parse(saved);
-        setResoclasses([...INITIAL_CLASSES, ...customClasses]);
+        const joined = JSON.parse(savedJoined);
+        setResoclasses(joined);
       } catch (e) {
-        console.error("Failed to parse saved classes");
+        console.error("Failed to parse joined classes");
+        setResoclasses(INITIAL_CLASSES);
+        localStorage.setItem('student_joined_classes', JSON.stringify(INITIAL_CLASSES));
       }
+    } else {
+      setResoclasses(INITIAL_CLASSES);
+      localStorage.setItem('student_joined_classes', JSON.stringify(INITIAL_CLASSES));
     }
 
     const bg = document.querySelector('.bg-fixed-image') as HTMLElement;
@@ -41,33 +49,32 @@ export default function ResoclassesPage() {
     };
     document.addEventListener('mousemove', handleMouseMove);
 
-    // Close menu when clicking outside
-    const handleClickOutside = () => setActiveMenu(null);
-    document.addEventListener('click', handleClickOutside);
-
     return () => {
       document.removeEventListener('mousemove', handleMouseMove);
-      document.removeEventListener('click', handleClickOutside);
     };
   }, []);
 
+  const toggleSelect = (e: React.MouseEvent, id: string | number) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setSelectedIds(prev => 
+      prev.includes(id) ? prev.filter(selected => selected !== id) : [...prev, id]
+    );
+  };
+
   const toggleMenu = (e: React.MouseEvent, id: string | number) => {
+    e.preventDefault();
     e.stopPropagation();
     setActiveMenu(activeMenu === id ? null : id);
   };
 
-  const handleDelete = (id: string | number) => {
+  const handleUnjoin = (e: React.MouseEvent, id: string | number) => {
+    e.preventDefault();
+    e.stopPropagation();
     const updated = resoclasses.filter(c => c.id !== id);
     setResoclasses(updated);
-    // Also update localStorage if it was a custom one
-    const saved = localStorage.getItem('reso_classes');
-    if (saved) {
-      try {
-        const customClasses = JSON.parse(saved);
-        const filteredCustom = customClasses.filter((c: any) => c.id !== id);
-        localStorage.setItem('reso_classes', JSON.stringify(filteredCustom));
-      } catch (e) {}
-    }
+    localStorage.setItem('student_joined_classes', JSON.stringify(updated));
+    setActiveMenu(null);
   };
 
   return (
@@ -92,30 +99,14 @@ export default function ResoclassesPage() {
             <nav className="flex-1 space-y-1 px-6 overflow-y-auto custom-scrollbar">
               <Link className="flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-200 text-on-surface/60 hover:text-white hover:bg-white/5" href="/student">
                 <span className="material-symbols-outlined text-[20px]">biotech</span>
-                <span className="text-xs font-bold uppercase tracking-widest">Current Resoroom</span>
+                <span className="text-xs font-bold uppercase tracking-widest">Resorooms</span>
               </Link>
-              <Link className="flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-200 text-on-surface/60 hover:text-white hover:bg-white/5" href="/student/neural-map">
-                <span className="material-symbols-outlined text-[20px]">hub</span>
-                <span className="text-xs font-bold uppercase tracking-widest">Neural Maps</span>
-              </Link>
-              <span className="flex items-center gap-3 px-4 py-3 text-on-surface/30 rounded-xl transition-all duration-200 cursor-default">
-                <span className="material-symbols-outlined text-[20px]">public</span>
-                <span className="text-xs font-bold uppercase tracking-widest">Global Database</span>
-              </span>
+           
               <Link className="flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-200 text-primary bg-primary/10 border border-primary/20" href="/student/resoclasses">
                 <span className="material-symbols-outlined text-[20px]">school</span>
                 <span className="text-xs font-bold uppercase tracking-widest">Resoclasses</span>
               </Link>
 
-              <div className="pt-10 pb-4 px-4">
-                <p className="text-[10px] font-black text-white/30 uppercase tracking-[0.3em] mb-6">Categories</p>
-                <div className="space-y-4">
-                  <span className="flex items-center gap-3 text-on-surface/30 text-xs transition-colors font-bold uppercase tracking-wider cursor-default">
-                    <span className="w-1.5 h-1.5 rounded-full bg-primary/30"></span>
-                    All Sources
-                  </span>
-                </div>
-              </div>
             </nav>
 
             {/* Sidebar Profile */}
@@ -125,8 +116,8 @@ export default function ResoclassesPage() {
                   <span className="material-symbols-outlined text-primary text-xl">account_circle</span>
                 </div>
                 <div className="flex flex-col min-w-0">
-                  <span className="text-[11px] font-black text-white uppercase tracking-wider truncate">Dr. Aris Thorne</span>
-                  <span className="text-[9px] text-primary font-bold uppercase tracking-widest opacity-70">Lead Researcher</span>
+                  <span className="text-[11px] font-black text-white uppercase tracking-wider truncate">Research Candidate</span>
+                  <span className="text-[9px] text-primary font-bold uppercase tracking-widest opacity-70">Scholar</span>
                 </div>
                 <span className="material-symbols-outlined text-white/20 text-sm ml-auto group-hover:text-primary transition-colors">settings</span>
               </div>
@@ -187,7 +178,11 @@ export default function ResoclassesPage() {
               {/* Workspace Grid - Enlarged Cards */}
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-2 xl:grid-cols-3 gap-10">
                 {resoclasses.map((card) => (
-                  <div key={card.id} className="glass-panel glass-panel-hover rounded-[2.5rem] group cursor-pointer flex flex-col overflow-hidden aspect-square relative">
+                  <div 
+                    key={card.id} 
+                    onClick={() => router.push(`/student/resoclasses/${card.id}`)}
+                    className="glass-panel glass-panel-hover rounded-[2.5rem] group cursor-pointer flex flex-col overflow-hidden aspect-square relative"
+                  >
                     <div className="absolute inset-0 z-0">
                       <img 
                         alt={card.title}
@@ -197,32 +192,42 @@ export default function ResoclassesPage() {
                       <div className="absolute inset-0 bg-gradient-to-t from-[#08090a] via-[#08090a]/40 to-transparent"></div>
                     </div>
                     <div className="relative z-10 flex flex-col h-full p-12">
-                      <div className="flex justify-end items-start mb-auto relative">
+                      <div className="flex justify-between items-start mb-auto relative">
+                        {/* Checkbox for selection */}
                         <button 
-                          onClick={(e) => toggleMenu(e, card.id)}
-                          className="w-10 h-10 rounded-full flex items-center justify-center bg-white/5 hover:bg-white/20 transition-colors border border-white/10"
+                          onClick={(e) => toggleSelect(e, card.id)}
+                          className={`w-8 h-8 rounded-full border-2 flex items-center justify-center transition-all z-30 ${selectedIds.includes(card.id) ? 'bg-primary border-primary shadow-[0_0_15px_rgba(76,174,84,0.5)]' : 'bg-black/20 border-white/20 hover:border-white/50'}`}
+                        >
+                          {selectedIds.includes(card.id) && <span className="material-symbols-outlined text-[16px] text-black font-bold">check</span>}
+                        </button>
+
+                        <button 
+                          onClick={(e) => { e.preventDefault(); e.stopPropagation(); toggleMenu(e, card.id); }}
+                          className="w-10 h-10 rounded-full flex items-center justify-center bg-white/5 hover:bg-white/20 transition-colors border border-white/10 relative z-30"
                         >
                           <span className="material-symbols-outlined text-xl text-white/50">more_horiz</span>
                         </button>
                         
                         {activeMenu === card.id && (
-                          <div className="absolute top-12 right-0 w-48 glass-panel border-white/10 rounded-2xl overflow-hidden z-20 animate-in fade-in slide-in-from-top-2 duration-200">
+                          <div 
+                            className="absolute top-12 right-0 w-48 glass-panel border-white/10 rounded-2xl overflow-hidden z-40 animate-in fade-in slide-in-from-top-2 duration-200"
+                            onClick={(e) => e.stopPropagation()}
+                          >
                             <div className="p-2 space-y-1">
-                              <button className="w-full flex items-center gap-3 px-4 py-2.5 rounded-xl hover:bg-white/10 text-white/70 hover:text-white transition-all text-left">
-                                <span className="material-symbols-outlined text-sm">edit</span>
-                                <span className="text-[10px] font-black uppercase tracking-widest">Edit</span>
-                              </button>
-                              <button className="w-full flex items-center gap-3 px-4 py-2.5 rounded-xl hover:bg-white/10 text-white/70 hover:text-white transition-all text-left">
-                                <span className="material-symbols-outlined text-sm">add</span>
-                                <span className="text-[10px] font-black uppercase tracking-widest">Add Node</span>
+                              <button 
+                                onClick={(e) => { e.preventDefault(); e.stopPropagation(); router.push(`/student/resoclasses/${card.id}`); }}
+                                className="w-full flex items-center gap-3 px-4 py-2.5 rounded-xl hover:bg-white/10 text-white/70 hover:text-white transition-all text-left"
+                              >
+                                <span className="material-symbols-outlined text-sm">visibility</span>
+                                <span className="text-[10px] font-black uppercase tracking-widest">View Details</span>
                               </button>
                               <div className="h-px bg-white/10 my-1 mx-2"></div>
                               <button 
-                                onClick={() => handleDelete(card.id)}
-                                className="w-full flex items-center gap-3 px-4 py-2.5 rounded-xl hover:bg-red-500/20 text-red-500 transition-all text-left"
+                                onClick={(e) => { e.preventDefault(); e.stopPropagation(); handleUnjoin(e, card.id); }}
+                                className="w-full flex items-center gap-3 px-4 py-2.5 rounded-xl hover:bg-orange-500/20 text-orange-400 transition-all text-left"
                               >
-                                <span className="material-symbols-outlined text-sm">delete</span>
-                                <span className="text-[10px] font-black uppercase tracking-widest">Delete</span>
+                                <span className="material-symbols-outlined text-sm">exit_to_app</span>
+                                <span className="text-[10px] font-black uppercase tracking-widest">Unjoin</span>
                               </button>
                             </div>
                           </div>
@@ -237,6 +242,19 @@ export default function ResoclassesPage() {
               </div>
             </div>
           </div>
+
+          {/* Combined Map Generator Button */}
+          {selectedIds.length > 1 && (
+            <div className="fixed bottom-32 left-1/2 -translate-x-1/2 z-50 animate-in slide-in-from-bottom-8 duration-500">
+              <button 
+                onClick={() => router.push(`/student/resoclasses/combined-map?ids=${selectedIds.join(',')}`)}
+                className="px-10 py-5 bg-primary text-on-primary rounded-2xl font-black uppercase tracking-[0.2em] shadow-[0_0_40px_rgba(76,174,84,0.5)] hover:scale-105 active:scale-95 transition-all neo-button-glow flex items-center gap-4"
+              >
+                <span className="material-symbols-outlined text-2xl animate-pulse">hub</span>
+                Generate Combined Map ({selectedIds.length})
+              </button>
+            </div>
+          )}
 
           {/* Floating Action Button */}
           <Link href="/student/new-resoroom" className="fixed bottom-12 right-12 w-16 h-16 rounded-2xl bg-primary text-on-primary shadow-[0_0_30px_rgba(76,174,84,0.4)] hover:shadow-[0_0_50px_rgba(76,174,84,0.6)] flex items-center justify-center transition-all duration-300 z-50 group hover:scale-110 active:scale-95">

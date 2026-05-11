@@ -40,7 +40,7 @@ export default function StudentNeuralMapPage() {
   const [broadcastAlert, setBroadcastAlert] = useState<{label: string, teacher: string} | null>(null);
 
   const [status, setStatus] = useState({ online: false, nodes: 0, latency: 0.2 });
-  const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
+  const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000';
 
   const fetchStatus = async () => {
     try {
@@ -332,19 +332,7 @@ export default function StudentNeuralMapPage() {
                     }}
                   />
                 )}
-                
-                {/* LEGEND - EXACT FRONTEND DESIGN */}
-                <div className="absolute bottom-10 left-10 flex flex-col gap-3 z-10">
-                  <div className="flex items-center gap-3 bg-black/60 px-5 py-2.5 rounded-xl border border-[#39FF14]/30 backdrop-blur-xl">
-                    <span className="w-2.5 h-2.5 rounded-full bg-[#39FF14] shadow-[0_0_10px_#39FF14] animate-pulse"></span>
-                    <span className="text-[10px] font-black uppercase text-[#39FF14] tracking-[0.2em]">Active Resonance</span>
-                  </div>
-                  <div className="flex items-center gap-3 bg-black/60 px-5 py-2.5 rounded-xl border border-[#00E5FF]/30 backdrop-blur-xl">
-                    <span className="w-2.5 h-2.5 rounded-full bg-[#00E5FF] shadow-[0_0_10px_#00E5FF]"></span>
-                    <span className="text-[10px] font-black uppercase text-[#00E5FF] tracking-[0.2em]">Data Stream</span>
-                  </div>
-                </div>
-
+             
                 <div className="absolute top-6 right-6 flex gap-4 z-10">
                   <div className="bg-black/60 px-4 py-2 rounded-lg border border-white/10 backdrop-blur-xl">
                     <span className="text-[10px] font-black uppercase tracking-widest text-white/50">Nodes: </span>
@@ -407,19 +395,7 @@ export default function StudentNeuralMapPage() {
         </main>
       </div>
 
-      <div className="fixed bottom-8 left-1/2 -translate-x-1/2 glass-panel border-white/10 px-10 py-3.5 rounded-2xl flex items-center gap-8 z-40 bg-black/40">
-        <div className="flex items-center gap-3">
-          <div className={`w-2.5 h-2.5 rounded-full ${status.online ? 'bg-primary shadow-[0_0_10px_#4CAE54] animate-pulse' : 'bg-red-500 shadow-[0_0_10px_#ef4444]'}`}></div>
-          <span className={`text-[11px] uppercase tracking-[0.25em] font-black ${status.online ? 'text-primary' : 'text-red-500'}`}>
-            {status.online ? 'Engine Online' : 'Engine Offline'}
-          </span>
-        </div>
-        <div className="h-5 w-px bg-white/10"></div>
-        <div className="flex items-center gap-6">
-          <span className="text-[10px] uppercase tracking-[0.15em] text-white/50 font-bold">Active Nodes: {nodeCount}</span>
-          <span className="text-[10px] uppercase tracking-[0.15em] text-white/50 font-bold">Latency: 0.2ms</span>
-        </div>
-      </div>
+   
     </div>
   );
 }
