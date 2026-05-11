@@ -1,5 +1,5 @@
 {
-  "timestamp": "2026-05-11T12:17:57Z",
+  "timestamp": "2026-05-11T14:39:19Z",
   "config": {
     "api_base": "http://localhost:8000",
     "frontend_base": "http://localhost:3000",
@@ -23,8 +23,8 @@
       "test_id": "PF01",
       "name": "Backend Health Check",
       "status": "TestStatus.PASS",
-      "duration_ms": 2030,
-      "detail": "Engine=active, Nodes=5, Dim=768",
+      "duration_ms": 2058,
+      "detail": "Engine=active, Nodes=0, Dim=768",
       "error_trace": null,
       "request_info": null,
       "response_info": null
@@ -32,9 +32,9 @@
     {
       "test_id": "PF02",
       "name": "Frontend Reachability",
-      "status": "TestStatus.PASS",
-      "duration_ms": 49,
-      "detail": "HTTP 200",
+      "status": "TestStatus.FAIL",
+      "duration_ms": 22276,
+      "detail": "Frontend unreachable: HTTPConnectionPool(host='localhost', port=3000): Max retries exceeded with url: /login-student (Caused by NewConnectionError('<urllib3.connection.HTTPConnection object at 0x000001B2DD61F100>: Failed to establish a new connection: [WinError 10061] Aucune connexion n\u2019a pu \u00eatre \u00e9tablie car l\u2019ordinateur cible l\u2019a express\u00e9ment refus\u00e9e'))",
       "error_trace": null,
       "request_info": null,
       "response_info": null
@@ -43,8 +43,8 @@
       "test_id": "T04",
       "name": "File Ingestion (POST /upload)",
       "status": "TestStatus.PASS",
-      "duration_ms": 93,
-      "detail": "Node ID=5, Chars=5163",
+      "duration_ms": 2055,
+      "detail": "Node ID=0, Chars=5163",
       "error_trace": null,
       "request_info": null,
       "response_info": null
@@ -53,8 +53,8 @@
       "test_id": "T06",
       "name": "Graph Canvas Data (GET /graph)",
       "status": "TestStatus.PASS",
-      "duration_ms": 1,
-      "detail": "Nodes=6, Links=14, Label='ch01_introduction_to_ml.txt'",
+      "duration_ms": 2,
+      "detail": "Nodes=1, Links=0, Label='ch01_test.txt'",
       "error_trace": null,
       "request_info": null,
       "response_info": null
@@ -63,8 +63,8 @@
       "test_id": "S06",
       "name": "Quiz Generation (GET /quiz/{node})",
       "status": "TestStatus.PASS",
-      "duration_ms": 1,
-      "detail": "Questions=5, Q1='A data scientist has a large dataset of customer p...'",
+      "duration_ms": 48282,
+      "detail": "Questions=5, Q1='A company wants to group its customers based on pu...'",
       "error_trace": null,
       "request_info": null,
       "response_info": null
@@ -72,9 +72,9 @@
     {
       "test_id": "S07",
       "name": "Mastery Update + Readback",
-      "status": "TestStatus.FAIL",
-      "duration_ms": 1,
-      "detail": "Mastery update failed: 403 Client Error: Forbidden for url: http://localhost:8000/mastery/update",
+      "status": "TestStatus.PASS",
+      "duration_ms": 7922,
+      "detail": "POST=200, GET=200, Score verified=0.95",
       "error_trace": null,
       "request_info": null,
       "response_info": null
@@ -83,8 +83,8 @@
       "test_id": "X02",
       "name": "Teacher\u2192Student Content Sync",
       "status": "TestStatus.PASS",
-      "duration_ms": 117,
-      "detail": "Before=6, After=7, +1 node(s)",
+      "duration_ms": 26,
+      "detail": "Before=1, After=2, +1 node(s)",
       "error_trace": null,
       "request_info": null,
       "response_info": null

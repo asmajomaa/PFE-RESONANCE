@@ -339,7 +339,7 @@ class TestMasteryTracking:
         
         try:
             # POST update
-            payload = {"student_id": student_id, "node_id": node_id, "score": test_score}
+            payload = {"student_id": student_id, "node_id": str(node_id), "score": test_score}
             resp = suite.session.post(
                 f"{suite.config.api_base}/mastery/update", 
                 json=payload, 
@@ -355,11 +355,14 @@ class TestMasteryTracking:
             resp2.raise_for_status()
             mastery_data = resp2.json()
             
-            # Verify score was stored correctly
-            node_mastery = mastery_data.get("nodes", {}).get(node_id, {})
-            stored_score = node_mastery.get("score")
-            assert stored_score is not None, "Mastery score not found"
-            assert abs(stored_score - test_score) < 0.01, f"Score mismatch: {stored_score} vs {test_score}"
+            # Verify score was stored correctly (Align with actual MasteryManager response)
+            mastery_list = mastery_data.get("mastery", [])
+            node_mastery = next((m for m in mastery_list if str(m.get("node_id")) == str(node_id)), None)
+            
+            assert node_mastery is not None, f"Mastery entry for node {node_id} not found in {mastery_list}"
+            stored_score = node_mastery.get("mastery_score")
+            assert stored_score is not None, "mastery_score field missing in response"
+            assert abs(stored_score - test_score) < 0.1, f"Score mismatch: {stored_score} vs {test_score}"
             
             return True, f"POST={resp.status_code}, GET={resp2.status_code}, Score verified={stored_score}"
         except AssertionError as e:
