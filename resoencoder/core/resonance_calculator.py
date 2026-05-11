@@ -53,9 +53,10 @@ class ResonanceConfig(BaseModel):
     weights: Dict[str, float] = Field(default_factory=lambda: {
         "conceptual_similarity": 0.35,
         "harmonic_match": 0.30,
-        "temporal_proximity": 0.15,
+        "temporal_proximity": 0.10,
         "pedagogical_alignment": 0.10,
-        "content_compatibility": 0.10
+        "content_compatibility": 0.05,
+        "band_proximity": 0.10
     })
     min_weight: float = Field(default=0.01, ge=0.0, le=0.2)
     learning_rate: float = Field(default=0.05, ge=1e-4, le=0.5)
@@ -264,6 +265,28 @@ class PedagogicalScorer:
             return self.compatibility[t2][t1]
         return 0.5
 
+class BandProximityScorer:
+    """Computes proximity between cognitive bands."""
+    def __init__(self):
+        self.bands = ["Fundamental", "Procedural", "Analytical", "Evaluative", "Creative"]
+        
+    def compute(self, meta1: Dict, meta2: Dict) -> float:
+        b1 = meta1.get("resonance_band", "Unknown")
+        b2 = meta2.get("resonance_band", "Unknown")
+        if not b1 or not b2 or b1 == "Unknown" or b2 == "Unknown":
+            return 0.5
+        if b1 == b2:
+            return 1.0
+        try:
+            idx1 = self.bands.index(b1)
+            idx2 = self.bands.index(b2)
+            diff = abs(idx1 - idx2)
+            if diff == 1: return 0.5
+            elif diff == 2: return 0.25
+            else: return 0.0
+        except ValueError:
+            return 0.5
+
 # ------------------------------------------------------------------
 # Production Resonance Calculator
 # ------------------------------------------------------------------
@@ -281,6 +304,7 @@ class ResonanceCalculatorV2:
         self.harmonic = HarmonicScorer(self.cfg.harmonic_threshold, self.cfg.harmonic_ratios)
         self.temporal = TemporalScorer(self.cfg.temporal_decay_days, self.cfg.session_boost_hours)
         self.pedagogical = PedagogicalScorer(self.cfg.pedagogical_relationships, self.cfg.content_compatibility)
+        self.band_proximity = BandProximityScorer()
         
         self._weight_history: List[np.ndarray] = [self.weights.copy()]
         logger.info("ResonanceCalculatorV2 initialized | Weights: %s", dict(zip(self.weight_keys, self.weights)))
@@ -321,7 +345,8 @@ class ResonanceCalculatorV2:
             self.temporal.compute(self.temporal.parse_timestamp(meta1.get("timestamp")),
                                   self.temporal.parse_timestamp(meta2.get("timestamp"))),
             self.pedagogical.compute_alignment(meta1, meta2),
-            self.pedagogical.compute_compatibility(meta1, meta2)
+            self.pedagogical.compute_compatibility(meta1, meta2),
+            self.band_proximity.compute(meta1, meta2)
         ], dtype=np.float32)
         
         strength = float(np.dot(self.weights, comp))
@@ -344,7 +369,7 @@ class ResonanceCalculatorV2:
         freqs1 = np.vstack([self._to_array(s.get("frequencies", s.get("frequency_profile"))) for s in signatures1])
         freqs2 = np.vstack([self._to_array(s.get("frequencies", s.get("frequency_profile"))) for s in signatures2])
         
-        comp_matrix = np.zeros((n, 5), dtype=np.float32)
+        comp_matrix = np.zeros((n, 6), dtype=np.float32)
         comp_matrix[:, 0] = self.conceptual.compute(sigs1, sigs2)
         comp_matrix[:, 1] = self.harmonic.compute(freqs1, freqs2)
         
@@ -358,6 +383,7 @@ class ResonanceCalculatorV2:
             )
             comp_matrix[i, 3] = self.pedagogical.compute_alignment(meta1_list[i], meta2_list[i])
             comp_matrix[i, 4] = self.pedagogical.compute_compatibility(meta1_list[i], meta2_list[i])
+            comp_matrix[i, 5] = self.band_proximity.compute(meta1_list[i], meta2_list[i])
             
         strengths = self._smooth_scale(comp_matrix @ self.weights)
         
@@ -440,7 +466,8 @@ class ResonanceCalculatorV2:
         sem = components["conceptual_similarity"]
         freq = components["harmonic_match"]
         temp = components["temporal_proximity"]
-        content = components["content_compatibility"]
+        content = components.get("content_compatibility", 0.0)
+        band = components.get("band_proximity", 0.0)
         
         if strength >= 0.8 and sem >= 0.75 and freq >= 0.7: rtype = "reinforcement"
         elif sem >= 0.75 and content >= 0.7: rtype = "application"

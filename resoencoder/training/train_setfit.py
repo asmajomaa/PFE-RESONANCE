@@ -18,7 +18,7 @@ import logging
 try:
     from setfit import SetFitModel, Trainer, TrainingArguments
 except ImportError:
-    print("❌ setfit not installed. Please run: pip install setfit")
+    print("Error: setfit not installed. Please run: pip install setfit")
     exit(1)
 
 logging.basicConfig(level=logging.INFO)
@@ -75,7 +75,7 @@ def train_setfit_model():
         logger.error(f"Dataset not found at {csv_path}")
         return
         
-    dataset = load_and_format_data(csv_path, samples_per_class=100)
+    dataset = load_and_format_data(csv_path, samples_per_class=50)
     
     # Split into train and test
     train_test = dataset.train_test_split(test_size=0.2, seed=42)

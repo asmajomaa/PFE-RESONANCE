@@ -109,6 +109,9 @@ class VectorBackend(Protocol):
     async def create_index(self, **kwargs) -> bool: ...
     async def count(self) -> int: ...
     async def stats(self) -> Dict[str, Any]: ...
+    async def drop_table(self, table_name: str) -> None: ...
+    async def initialize_table(self) -> None: ...
+    async def get_by_id(self, record_id: str) -> Optional[Dict[str, Any]]: ...
     async def close(self) -> None: ...
 
 class LanceDBBackend:
@@ -133,18 +136,29 @@ class LanceDBBackend:
                 pa.field("id", pa.string()),
                 pa.field("vector", pa.list_(pa.float32(), self.dim)),
                 pa.field("text", pa.string()),
-                pa.field("created_at", pa.string()),
-                pa.field("meta_subject", pa.string()),
-                pa.field("meta_title", pa.string()),
-                pa.field("meta_type", pa.string()),
-                pa.field("meta_difficulty", pa.float32()),
-                pa.field("meta_source", pa.string()),
-                pa.field("meta_content_hash", pa.string()),
-                pa.field("resonance_signature", pa.string()),
-                pa.field("embedding_model_version", pa.string())
+                pa.field("fundamental", pa.float32()),
+                pa.field("procedural", pa.float32()),
+                pa.field("analytical", pa.float32()),
+                pa.field("applicative", pa.float32()),
+                pa.field("creative", pa.float32()),
+                pa.field("difficulty", pa.float32()),
+                pa.field("confidence", pa.float32()),
+                pa.field("source", pa.string()),
+                pa.field("metadata", pa.string())  # Will store stringified JSON
             ])
             self.table = self.db.create_table(self.table_name, schema=schema, mode="create")
             
+    async def drop_table(self, table_name: str):
+        """Drop a table if it exists."""
+        if table_name in self.db.table_names():
+            self.db.drop_table(table_name)
+            self.table = None
+            logger.info(f"Dropped table {table_name}")
+            
+    async def initialize_table(self):
+        """Load or create the table schema."""
+        self._load_or_create()
+
     async def add(self, records: List[Dict]) -> int:
         # LanceDB add is sync; wrap for async compatibility
         await asyncio.to_thread(self.table.add, records)
@@ -169,6 +183,18 @@ class LanceDBBackend:
         )
         return True
         
+    async def get_by_id(self, record_id: str) -> Optional[Dict[str, Any]]:
+        """Retrieve a single record by its string ID."""
+        try:
+            # LanceDB uses SQL-like filters
+            results = await asyncio.to_thread(
+                lambda: self.table.search().where(f"id = '{record_id}'").limit(1).to_list()
+            )
+            return results[0] if results else None
+        except Exception as e:
+            logger.error(f"Error fetching record {record_id} from LanceDB: {e}")
+            return None
+
     async def count(self) -> int:
         return await asyncio.to_thread(self.table.count_rows)
         
@@ -184,6 +210,7 @@ class LanceDBBackend:
             pa.field("applicative", pa.float32()),
             pa.field("creative", pa.float32()),
             pa.field("difficulty", pa.float32()),
+            pa.field("confidence", pa.float32()),
             pa.field("source", pa.string())
         ])
         
@@ -321,6 +348,7 @@ class VectorDBManager:
         
         self._backend: Optional[VectorBackend] = None
         self._write_queue: asyncio.Queue = asyncio.Queue(maxsize=5000)
+        self._write_buffer: List[Dict[str, Any]] = []
         self._flush_task: Optional[asyncio.Task] = None
         self._lock = asyncio.Lock()
         self._metrics = {"ingested": 0, "searches": 0, "errors": 0}
@@ -355,28 +383,28 @@ class VectorDBManager:
             self._backend = FAISSParquetBackend(self.db_path, self.table_name, self.dim)
         else:
             raise ValueError(f"Unsupported backend: {self.backend_type}")
-            
         self._flush_task = asyncio.create_task(self._coalesce_writes())
         logger.info("Backend resolved: %s", self.backend_type)
         
     async def _coalesce_writes(self):
-        """Batch coalescing loop to prevent version conflicts & write amplification."""
-        buffer = []
+        """Background task to batch writes to VectorDB."""
         last_flush = time.monotonic()
         while True:
             try:
                 record = await asyncio.wait_for(self._write_queue.get(), timeout=self.flush_interval)
-                buffer.append(record)
+                self._write_buffer.append(record)
             except asyncio.TimeoutError:
                 pass
                 
             now = time.monotonic()
-            if len(buffer) >= self.batch_size or (buffer and now - last_flush >= self.flush_interval):
+            if len(self._write_buffer) >= self.batch_size or (self._write_buffer and now - last_flush >= self.flush_interval):
                 async with self._lock:
+                    if not self._write_buffer:
+                        continue
                     try:
-                        await self._backend.add(buffer)
-                        self._metrics["ingested"] += len(buffer)
-                        buffer.clear()
+                        await self._backend.add(self._write_buffer)
+                        self._metrics["ingested"] += len(self._write_buffer)
+                        self._write_buffer.clear()
                         last_flush = now
                     except Exception as e:
                         self._metrics["errors"] += 1
@@ -413,6 +441,12 @@ class VectorDBManager:
         async with self._lock:
             return await self._backend.search(q, top_k, filter_str)
             
+    async def get_by_id(self, record_id: Union[int, str]) -> Optional[Dict[str, Any]]:
+        """Thread-safe retrieval of a single record by ID."""
+        rid = str(record_id)
+        async with self._lock:
+            return await self._backend.get_by_id(rid)
+
     async def create_index(self, **kwargs) -> bool:
         async with self._lock:
             return await self._backend.create_index(**kwargs)
@@ -422,6 +456,19 @@ class VectorDBManager:
             base = await self._backend.stats()
             base.update(self._metrics)
             return base
+            
+    async def drop_table(self, table_name: str):
+        """Drop a table and reset the backend."""
+        async with self._lock:
+            if self._backend:
+                await self._backend.drop_table(table_name)
+            logger.info("Table %s dropped from manager", table_name)
+            
+    async def initialize_table(self):
+        """Initialize the backend table."""
+        async with self._lock:
+            if self._backend:
+                await self._backend.initialize_table()
             
     async def create_rag_index(self, table_name: str, records: List[Dict[str, Any]]) -> int:
         """High-level method to initialize a pedagogical RAG reference index."""
@@ -438,18 +485,23 @@ class VectorDBManager:
         except Exception as e:
             return {"healthy": False, "error": str(e)}
             
+    async def flush(self):
+        """Flush the write queue and buffer to the backend."""
+        while not self._write_queue.empty():
+            self._write_buffer.append(self._write_queue.get_nowait())
+        async with self._lock:
+            if self._write_buffer:
+                await self._backend.add(self._write_buffer)
+                self._metrics["ingested"] += len(self._write_buffer)
+                self._write_buffer.clear()
+                
     async def close(self):
         if self._flush_task:
             self._flush_task.cancel()
             try: await self._flush_task
             except asyncio.CancelledError: pass
         # Flush remaining
-        buffer = []
-        while not self._write_queue.empty():
-            buffer.append(self._write_queue.get_nowait())
-        if buffer:
-            async with self._lock:
-                await self._backend.add(buffer)
+        await self.flush()
         if self._backend:
             await self._backend.close()
         logger.info("VectorDBManager closed gracefully")
@@ -464,6 +516,20 @@ class VectorDBManager:
             return len(records)
         except RuntimeError:
             return asyncio.run(self.ingest(records))
+
+    def get_by_id_sync(self, record_id: Union[int, str]) -> Optional[Dict[str, Any]]:
+        """Synchronous wrapper for ID retrieval."""
+        self._ensure_initialized()
+        try:
+            loop = asyncio.get_event_loop()
+            if loop.is_running():
+                # If we're in a running loop (like FastAPI), we need a thread
+                from concurrent.futures import ThreadPoolExecutor
+                with ThreadPoolExecutor() as executor:
+                    return executor.submit(lambda: asyncio.run(self.get_by_id(record_id))).result()
+            return loop.run_until_complete(self.get_by_id(record_id))
+        except RuntimeError:
+            return asyncio.run(self.get_by_id(record_id))
 
     def search(self, query_vector, top_k=10, filters=None):
         """Synchronous search wrapper that returns a pandas DataFrame."""

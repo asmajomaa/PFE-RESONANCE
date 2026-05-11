@@ -10,12 +10,31 @@ from datetime import datetime
 import numpy as np
 import pandas as pd
 import logging
+from pydantic import SecretStr
+
+logger = logging.getLogger("resonance_engine")
+
+def mask_key(key: str) -> str:
+    """Masks a secret key for safe logging."""
+    if not key or len(key) < 8: return "****"
+    if isinstance(key, SecretStr):
+        key = key.get_secret_value()
+    return f"{key[:4]}...{key[-4:]}"
 import torch
+import os
+from dotenv import load_dotenv
+
+# Load environment variables for API keys
+load_dotenv()
 
 from .encoder import ResonanceEncoder
 from .graph import ResonanceGraph
 from .tuner import ResonanceTuner
 from .vectordb_manager import VectorDBManager
+from .content_generator import ContentGenerator, CognitiveBand
+from .labeling import ActorCriticLabeler
+from .agent_orchestrator import PedagogicalOrchestrator
+from .mastery_manager import MasteryManager
 
 logger = logging.getLogger(__name__)
 
@@ -23,7 +42,7 @@ logger = logging.getLogger(__name__)
 def create_resonance_engine(
     model: Optional[str] = None,
     text_model: Optional[str] = None,
-    resonance_dim: int = 384,
+    resonance_dim: int = 768,
     frequency_bands: int = 64,
     resonance_threshold: float = 0.5,
     device: Optional[str] = None
@@ -42,7 +61,7 @@ def create_resonance_engine(
     Returns:
         ResonanceEngine: Configured engine instance
     """
-    effective_model = model or text_model or 'sentence-transformers/all-MiniLM-L6-v2'
+    effective_model = model or text_model or 'nomic-ai/nomic-embed-text-v1.5'
     return ResonanceEngine(
         text_model=effective_model,
         resonance_dim=resonance_dim,
@@ -66,8 +85,8 @@ class ResonanceEngine:
     
     def __init__(
         self,
-        text_model: str = 'sentence-transformers/all-MiniLM-L6-v2',
-        resonance_dim: int = 384,
+        text_model: str = 'nomic-ai/nomic-embed-text-v1.5',
+        resonance_dim: int = 768,
         frequency_dim: int = 64,
         graph_threshold: float = 0.5,
         device: Optional[str] = None
@@ -102,17 +121,64 @@ class ResonanceEngine:
             device=self.device
         )
         
+        # Load band anchors for zero-shot classification
+        anchors_path = Path(__file__).parent.parent.parent / ".encoder_cache" / "band_anchors.pkl"
+        if anchors_path.exists():
+            with open(anchors_path, "rb") as f:
+                import pickle
+                self.band_anchors = pickle.load(f)
+            logger.info("Cognitive Band Anchors loaded.")
+        else:
+            logger.warning("Band anchors not found. Cognitive Band Classifier will be disabled.")
+            self.band_anchors = None
+        
         print("\n2. Initializing Graph...")
-        self.graph = ResonanceGraph(threshold=graph_threshold, resonance_dim=resonance_dim)
+        self.graph = ResonanceGraph(threshold=graph_threshold, resonance_dim=self.encoder.embedding_dim)
         
         print("\n3. Initializing Tuner...")
         self.tuner = ResonanceTuner(encoder=self.encoder, graph=self.graph)
         
-        print("\n4. Initializing Vector Database...")
+        print(f"DEBUG: Passing embedding_dim={self.encoder.embedding_dim} to VectorDBManager")
         self.vector_db = VectorDBManager(
             db_path="./.resonance_vectors",
             embedding_dim=self.encoder.embedding_dim
         )
+        
+        # 5. Initialize Content Generator (LLM)
+        primary_provider = os.getenv("PRIMARY_PROVIDER", "cerebras")
+        logger.info(f"5. Initializing Content Generator (LLM) using {primary_provider}...")
+        
+        # Load keys securely
+        anthropic_key = os.getenv("ANTHROPIC_API_KEY", "")
+        cerebras_key = os.getenv("CEREBRAS_API_KEY", "")
+        
+        # Use SecretStr for transport
+        self.generator = ContentGenerator(
+            api_key=anthropic_key if primary_provider == "anthropic" else cerebras_key,
+            provider_type=primary_provider,
+            model_name=os.getenv("LLM_MODEL_NAME", "claude-sonnet-4-6" if primary_provider == "anthropic" else "llama-3.1-70b")
+        )
+        
+        # 6. Initialize Jules (System Maintenance Agent)
+        jules_key = os.getenv("JULES_API_KEY", "")
+        if jules_key:
+            logger.info(f"6. Linking Jules System Agent (Key: {mask_key(jules_key)})...")
+            self.jules_agent: Optional[Dict[str, str]] = {"api_key": jules_key, "status": "active", "role": "maintenance_sweep"}
+        else:
+            self.jules_agent = None
+            
+        # 7. Initialize Agentic Loop (Oracle)
+        print("\n7. Initializing Resonance Oracle (Agentic Reasoning)...")
+        self.labeler = ActorCriticLabeler(actor=self.encoder, critic=self.generator)
+        self.orchestrator = PedagogicalOrchestrator(labeler=self.labeler, generator=self.generator)
+        
+        # Link real engine tools to the orchestrator
+        self.orchestrator.tools["SearchGraph"].func = self._agent_tool_search_graph
+        self.orchestrator.tools["SynthesizeLesson"].func = self._agent_tool_synthesize_lesson
+        
+        # 8. Initialize Mastery Manager (Supabase Sync)
+        print("\n8. Initializing Mastery Sync...")
+        self.mastery = MasteryManager()
         
         print("\n" + "=" * 70)
         print("  ENGINE READY")
@@ -166,6 +232,36 @@ class ResonanceEngine:
             logger.error(f"Failed to process content: {e}")
             return {'success': False, 'error': str(e)}
     
+    def get_graph_data(self) -> Dict[str, Any]:
+        """
+        Export the current graph state for visualization.
+        Returns a dictionary with 'nodes' and 'links'.
+        """
+        import networkx as nx
+        G = self.graph.graph
+        
+        nodes = []
+        links = []
+        
+        for node_id in G.nodes():
+            node_attr = G.nodes[node_id]
+            meta = node_attr.get('metadata', {})
+            nodes.append({
+                "id": node_id,
+                "label": meta.get('title', meta.get('filename', f"Node {node_id}")),
+                "type": node_attr.get('type', 'theory'),
+                "metadata": meta
+            })
+            
+        for u, v, data in G.edges(data=True):
+            links.append({
+                "source": u,
+                "target": v,
+                "strength": data.get('strength', 0.5)
+            })
+            
+        return {"nodes": nodes, "links": links}
+
     def ingest_text(
         self, 
         text: str, 
@@ -183,6 +279,15 @@ class ResonanceEngine:
         """
         if metadata is None:
             metadata = {}
+            
+        # 0. Zero-shot classify cognitive band
+        band_info = self.classify_band(text)
+        metadata["resonance_band"] = band_info["band"]
+        metadata["band_confidence"] = band_info["confidence"]
+        metadata["band_source"] = band_info["source"]
+        
+        # Store raw text in metadata for direct retrieval (avoids async VectorDB bridge)
+        metadata["_raw_text"] = text
             
         # 1. Encode content with sentence-level analysis
         signature = self.encoder.encode_with_sentences(
@@ -238,6 +343,35 @@ class ResonanceEngine:
             logger.warning(f"Vector DB sync failed for node {node_id}: {e}")
             
         return node_id
+        
+    def classify_band(self, text: str) -> Dict[str, Any]:
+        """Classify cognitive band using anchor cosine similarity."""
+        if not hasattr(self, 'band_anchors') or not self.band_anchors:
+            return {"band": "Unknown", "confidence": 0.0, "source": "none"}
+        
+        # 1. Generate text embedding
+        if self.encoder.text_model is not None:
+            embedding = self.encoder.text_model.encode(text)
+        else:
+            embedding = self.encoder._hash_embed(text)
+        embedding = np.array(embedding).flatten()
+        
+        # L2 normalize
+        norm = np.linalg.norm(embedding)
+        if norm > 0:
+            embedding = embedding / norm
+        
+        # Compute cosine similarity
+        best_band = "Unknown"
+        best_score = -1.0
+        for band, anchor in self.band_anchors.items():
+            score = float(np.dot(embedding, anchor))
+            if score > best_score:
+                best_score = score
+                best_band = band
+                
+        source = "layer1_anchor" if best_score > 0.85 else "layer2_deberta"
+        return {"band": best_band, "confidence": best_score, "source": source}
         
     def ingest_batch(self, materials: List[Dict[str, Any]]) -> List[int]:
         """
@@ -393,8 +527,30 @@ class ResonanceEngine:
             return []
 
     def get_material(self, node_id: int) -> Dict[str, Any]:
-        """Return a node's full data from the graph."""
-        return self.graph.get_node(node_id)
+        """Return a node's full data from the graph (primary) with vector DB fallback."""
+        node_data = self.graph.get_node(node_id)
+        if not node_data:
+            return {}
+        
+        # Primary: pull raw text from graph metadata (stored during ingestion)
+        meta = node_data.get('metadata', {})
+        raw_text = meta.get('_raw_text', '')
+        
+        if raw_text:
+            node_data['content'] = raw_text
+        else:
+            # Fallback: try vector DB (may be empty due to async flush lag)
+            try:
+                vector_record = self.vector_db.get_by_id_sync(node_id)
+                if vector_record is not None:
+                    node_data['content'] = vector_record.get('text', '')
+                else:
+                    node_data['content'] = ''
+            except Exception as e:
+                logger.warning(f"Could not retrieve text for node {node_id} from vector DB: {e}")
+                node_data['content'] = ''
+            
+        return node_data
 
     # =========================================================================
     # LEARNING PATH & ROADMAP GENERATION
@@ -599,32 +755,121 @@ class ResonanceEngine:
         node_id: int, 
         num_sentences: int = 3
     ) -> Dict[str, Any]:
-        """Generate a concise summary for a node."""
-        summary = self.tuner.generate_summary(node_id, num_sentences)
-        return {'node_id': node_id, 'summary': summary}
+        """
+        Generate a concise summary for a node using ContentGenerator.
+        Aligned with Use Case: 'Consume AI Study Summaries'.
+        """
+        try:
+            node = self.get_material(node_id)
+            content = node.get('content', '')
+            if not content:
+                # Fallback to tuner extractive summary if content missing
+                summary = self.tuner.generate_summary(node_id, num_sentences)
+            else:
+                try:
+                    from concurrent.futures import ThreadPoolExecutor
+                    import asyncio
+                    with ThreadPoolExecutor() as executor:
+                        res = executor.submit(
+                            lambda: asyncio.run(self.generator.generate_summary(content, target_band="fundamental"))
+                        ).result(timeout=45)
+                    
+                    if hasattr(res, 'content') and hasattr(res.content, 'summary'):
+                        summary = res.content.summary
+                    else:
+                        summary = str(res.content)
+                except Exception as e:
+                    logger.error(f"Async summary generation bridge failed: {e}")
+                    summary = "Summary generation failed."
+            
+            return {'node_id': node_id, 'summary': summary, 'success': True}
+        except Exception as e:
+            logger.error(f"Summary generation failed for node {node_id}: {e}")
+            return {'node_id': node_id, 'summary': "Summary synthesis failed.", 'success': False}
 
     def generate_quiz(
         self, 
         node_id: int, 
         num_questions: int = 3
     ) -> Dict[str, Any]:
-        """Generate a quiz for a node."""
-        questions = self.tuner.generate_quiz(node_id, num_questions=num_questions)
-        node = self.get_material(node_id)
-        title = node.get('metadata', {}).get('title', f'Material {node_id}')
-        return {
-            'material_title': title, 
-            'questions': questions, 
-            'num_questions': len(questions)
-        }
+        """
+        Generate a validated quiz for a node using ContentGenerator.
+        Aligned with Use Case: 'Generate AI Assessments' & 'Complete Quizzes'.
+        """
+        try:
+            node = self.get_material(node_id)
+            content = node.get('content', '')
+            title = node.get('metadata', {}).get('title', f'Material {node_id}')
+            
+            if not content:
+                questions = self.tuner.generate_quiz(node_id, num_questions=num_questions)
+            else:
+                try:
+                    # Determine cognitive band from node metadata
+                    band = node.get('metadata', {}).get('resonance_band', 'fundamental')
+                    
+                    # Bridge async ContentGenerator to sync engine via thread
+                    from concurrent.futures import ThreadPoolExecutor
+                    import asyncio
+                    with ThreadPoolExecutor() as executor:
+                        res = executor.submit(
+                            lambda: asyncio.run(self.generator.generate_quiz(content, band, num_questions=num_questions))
+                        ).result(timeout=60)
+                    
+                    # Extract questions from the QuizContent object in GenerationResult
+                    if hasattr(res, 'content') and hasattr(res.content, 'questions'):
+                        questions = [q.dict() if hasattr(q, 'dict') else q.model_dump() for q in res.content.questions]
+                    else:
+                        questions = []
+                except Exception as e:
+                    logger.error(f"Async quiz generation bridge failed: {e}")
+                    questions = []
+            
+            return {
+                'material_title': title, 
+                'questions': questions, 
+                'num_questions': len(questions),
+                'success': True
+            }
+        except Exception as e:
+            logger.error(f"Quiz generation failed for node {node_id}: {e}")
+            return {'material_title': title, 'questions': [], 'num_questions': 0, 'success': False}
 
     def generate_exercises(
         self, 
         node_id: int, 
         num_exercises: int = 3
     ) -> List[Dict[str, Any]]:
-        """Generate practice exercises for a node."""
-        return self.tuner.generate_exercises(node_id, num_exercises=num_exercises)
+        """
+        Generate practice exercises for a node using ContentGenerator.
+        Aligned with Use Case: 'Complete Quizzes & Exercises'.
+        """
+        try:
+            node = self.get_material(node_id)
+            content = node.get('content', '')
+            if not content:
+                return self.tuner.generate_exercises(node_id, num_exercises=num_exercises)
+            
+            # Use PROCEDURAL band for standard exercises
+            try:
+                from concurrent.futures import ThreadPoolExecutor
+                import asyncio
+                band = node.get('metadata', {}).get('resonance_band', 'procedural')
+                with ThreadPoolExecutor() as executor:
+                    res = executor.submit(
+                        lambda: asyncio.run(self.generator.generate_exercise(content, band=band))
+                    ).result(timeout=60)
+                if hasattr(res, 'content') and hasattr(res.content, 'dict'):
+                    return [res.content.dict()]
+                elif hasattr(res, 'content') and hasattr(res.content, 'model_dump'):
+                    return [res.content.model_dump()]
+                return [res.content]
+            except Exception as e:
+                logger.error(f"Async exercise generation bridge failed: {e}")
+                return []
+        except Exception as e:
+            logger.error(f"Exercise generation failed for node {node_id}: {e}")
+            return []
 
     def generate_teacher_insights(
         self, 
@@ -905,3 +1150,141 @@ class ResonanceEngine:
     def get_graph_statistics(self) -> Dict[str, Any]:
         """Get graph-specific statistics."""
         return self.graph.get_statistics()
+
+    # =========================================================================
+    # AGENTIC CHAT & REASONING
+    # =========================================================================
+
+    async def chat(self, message: str, student_id: Optional[str] = None) -> Dict[str, Any]:
+        """
+        Interactive pedagogical chat using the ReAct orchestrator.
+        Automatically updates student mastery if student_id is provided.
+        """
+        try:
+            # We use a context capture to track which nodes the agent actually looked at
+            self.orchestrator.memory = [] # Reset memory for fresh reasoning
+            response = await self.orchestrator.reason(message)
+            
+            # Extract nodes from the agent's memory (where tool results are stored)
+            nodes_referenced = []
+            for item in self.orchestrator.memory:
+                if "GRAPH_RESULTS" in item.get("content", ""):
+                    # Parse node IDs from "Node X: ..."
+                    matches = re.findall(r"Node (\d+):", item["content"])
+                    nodes_referenced.extend([int(m) for m in matches])
+            
+            # Remove duplicates
+            nodes_referenced = list(set(nodes_referenced))
+            
+            # If student_id is provided, update mastery for the primary node found
+            mastery_update = None
+            if student_id and nodes_referenced:
+                # Use the first node as primary focus
+                primary_node = nodes_referenced[0]
+                # Calculate resonance of the student's message with this node
+                node_data = self.graph.get_node(primary_node)
+                if node_data:
+                    res = self.encoder.calculate_resonance(
+                        self.encoder.encode_text(message),
+                        node_data.get('signature', node_data)
+                    )
+                    mastery_update = self.mastery.update_student_progress(
+                        student_id, str(primary_node), res['strength']
+                    )
+
+            return {
+                "success": True,
+                "response": response.get("result", ""),
+                "nodes_referenced": nodes_referenced,
+                "mastery_update": mastery_update,
+                "timestamp": datetime.now().isoformat()
+            }
+        except Exception as e:
+            logger.error(f"Chat failed: {e}")
+            return {"success": False, "error": str(e)}
+
+    async def get_student_roadmap(self, student_id: str) -> Dict[str, Any]:
+        """
+        Generates a personalized roadmap for a student.
+        Merges graph nodes with student mastery levels.
+        """
+        try:
+            # 1. Fetch student mastery from Supabase
+            mastery_data = self.mastery.get_student_roadmap(student_id)
+            mastery_map = {
+                str(m['node_id']): m['mastery_score'] 
+                for m in mastery_data.get('mastery', [])
+            }
+            
+            # 2. Get all nodes from the graph
+            all_nodes = self.graph.graph.nodes(data=True)
+            
+            nodes = []
+            for node_id, data in all_nodes:
+                meta = data.get('metadata', {})
+                mastery = mastery_map.get(str(node_id), 0.0)
+                
+                # Assign status based on mastery
+                status = "unlocked"
+                if mastery > 0.8:
+                    status = "mastered"
+                elif mastery > 0.4:
+                    status = "in_progress"
+                
+                nodes.append({
+                    "id": str(node_id),
+                    "title": meta.get('title', f"Node {node_id}"),
+                    "type": data.get('type', 'theory'),
+                    "mastery": mastery,
+                    "status": status,
+                    "resonance_load": float(self.graph.graph.degree(node_id, weight='strength'))
+                })
+                
+            # 3. Get links (edges)
+            links = []
+            for u, v, d in self.graph.graph.edges(data=True):
+                links.append({
+                    "source": str(u),
+                    "target": str(v),
+                    "strength": float(d.get('strength', 0.0))
+                })
+                
+            return {
+                "success": True,
+                "student_id": student_id,
+                "roadmap": {
+                    "nodes": nodes,
+                    "links": links,
+                    "stats": {
+                        "total_concepts": len(nodes),
+                        "mastered": sum(1 for n in nodes if n['status'] == "mastered"),
+                        "in_progress": sum(1 for n in nodes if n['status'] == "in_progress")
+                    }
+                }
+            }
+        except Exception as e:
+            logger.error(f"Failed to generate student roadmap: {e}")
+            return {"success": False, "error": str(e)}
+
+    # --- Agent Tool Implementations ---
+    
+    async def _agent_tool_search_graph(self, query: str) -> str:
+        """Real tool for agent to search the graph."""
+        results = self.query(query, top_k=3)
+        if not results:
+            return "No relevant concepts found in the current graph."
+        
+        formatted = []
+        for r in results:
+            node_id = r.get('node_id')
+            connections = self.graph.get_node_connections(node_id)
+            formatted.append(f"Node {node_id}: {r.get('text', '')[:100]}... Connections: {len(connections)}")
+        
+        return "GRAPH_RESULTS: " + " | ".join(formatted)
+
+    async def _agent_tool_synthesize_lesson(self, concept: str, evidence: List[str]) -> Dict[str, Any]:
+        """Real tool for agent to generate a lesson."""
+        # Find best matching node for context
+        results = self.query(concept, top_k=1)
+        node_id = int(results[0]['node_id']) if results else 0
+        return self.generate_quiz(node_id, num_questions=3)

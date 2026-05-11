@@ -15,16 +15,18 @@ from __future__ import annotations
 import json
 import logging
 import os
+from pathlib import Path
+import heapq
 import threading
+import numpy as np
+import faiss
+import logging
 import tempfile
 import shutil
-from pydantic.dataclasses import dataclass
-from dataclasses import field, asdict
-from pathlib import Path
-from typing import Dict, List, Optional, Tuple, Any, Union
-
-import faiss
-import numpy as np
+from typing import List, Dict, Any, Optional, Tuple, Union
+from pydantic import BaseModel, Field, ConfigDict
+from .encoder import NodeSignature
+from .storage import storage # Hardened Binary Storage
 import torch
 from pydantic import BaseModel, Field, ConfigDict, field_validator
 
@@ -42,26 +44,27 @@ logger = logging.getLogger("resonance_graph_v4")
 
 class NodeSignature(BaseModel):
     """Validated node signature with safe concept handling."""
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="ignore", arbitrary_types_allowed=True)
     
-    """Production signature for a single material node."""
-    model_config = ConfigDict(arbitrary_types_allowed=True)
-    
+    id: Optional[Union[str, int]] = None
     embedding: Any  # ndarray or tensor
     frequency_profile: Any
     concept_distribution: Optional[Dict[str, float]] = None
+    primary_concept: Optional[str] = None
+    difficulty: float = 0.5
+    confidence: float = 1.0
     metadata: Dict[str, Any] = Field(default_factory=dict)
     
-    def to_numpy(self) -> Tuple[np.ndarray, np.ndarray, Optional[Dict[str, float]]]:
+    def to_numpy(self) -> Tuple[np.ndarray, np.ndarray, Optional[Dict[str, float]], float]:
         emb = np.array(self.embedding, dtype=np.float32)
         freq = np.array(self.frequency_profile, dtype=np.float32)
-        return emb, freq, self.concept_distribution
+        return emb, freq, self.concept_distribution, self.confidence
 
 class ResonanceGraphConfig(BaseModel):
     """Production configuration for resonance graph."""
     model_config = ConfigDict(extra="ignore")
     
-    embedding_dim: int = Field(default=128)
+    embedding_dim: int = Field(default=768)
     max_neighbors: int = Field(default=10)
     resonance_threshold: float = Field(default=0.3, ge=0.0, le=1.0)
     
@@ -124,17 +127,40 @@ class ResonanceScorer:
     
     def compute(self, emb1: np.ndarray, emb2: np.ndarray,
                 freq1: np.ndarray, freq2: np.ndarray,
-                conc1: Optional[Dict], conc2: Optional[Dict]) -> float:
-        """Compute weighted resonance score."""
+                conc1: Optional[Dict], conc2: Optional[Dict],
+                band1: Optional[str] = None, band2: Optional[str] = None,
+                conf1: float = 1.0, conf2: float = 1.0) -> float:
+        """Compute weighted resonance score with pedagogical band attraction/repulsion.
+        Hardened: Delta is weighted by the average confidence of both nodes.
+        """
         semantic = self._safe_cosine(emb1, emb2)
         frequency = self._safe_cosine(freq1, freq2)
         
         c1_aligned, c2_aligned = self._align_concepts(conc1, conc2)
         concept = self._safe_cosine(c1_aligned, c2_aligned) if len(c1_aligned) > 0 else 0.0
         
+        # Band-Aware Attraction/Repulsion (Delta logic)
+        delta = 0.0
+        if band1 and band2:
+            bands_order = ["fundamental", "procedural", "analytical", "applicative", "creative"]
+            try:
+                idx1 = bands_order.index(band1.lower())
+                idx2 = bands_order.index(band2.lower())
+                
+                # Confidence-Weighted Physics
+                avg_confidence = (conf1 + conf2) / 2.0
+                
+                if idx1 == idx2:
+                    delta = 0.2 * avg_confidence  # Attraction scaled by certainty
+                elif abs(idx1 - idx2) > 1:
+                    delta = -0.1 * avg_confidence # Repulsion scaled by certainty
+            except (ValueError, AttributeError):
+                pass
+        
         score = (self.alpha * semantic + 
                  self.beta * frequency + 
-                 self.gamma * concept)
+                 self.gamma * concept + 
+                 delta)
         
         return float(np.clip(score, 0.0, 1.0))
 
@@ -149,7 +175,7 @@ class ResonanceGraph:
         if config is None:
             config = ResonanceGraphConfig(
                 resonance_threshold=threshold or 0.3,
-                embedding_dim=resonance_dim or 128
+                embedding_dim=resonance_dim or 768
             )
         self.config = config
         # Support direct threshold override
@@ -167,17 +193,16 @@ class ResonanceGraph:
         self._lock = threading.RLock()
         
         # Storage (pre-allocated lists for dynamic growth)
-        self.embeddings: List[np.ndarray] = []
-        self.frequency_profiles: List[np.ndarray] = []
-        self.concept_distributions: List[Optional[Dict[str, float]]] = []
-        self.metadata: List[Dict[str, Any]] = []
-        
-        # Graph edges: node_id -> List[{"target": int, "weight": float}]
-        self.edges: Dict[int, List[Dict[str, Any]]] = {}
-        
-        # FAISS index
+        self.embeddings = []
+        self.frequency_profiles = []
+        self.concept_distributions = []
+        self.primary_concepts = []
+        self.confidences = []
+        self.metadata = []
+        self.edges = {}
         self.index = self._build_faiss_index()
         self._faiss_trained = False
+        self._lock = threading.Lock()
         
         logger.info(
             f"ResonanceGraph initialized | config: {self.config.model_dump()}"
@@ -224,12 +249,14 @@ class ResonanceGraph:
             new_embs = []
             
             for sig in signatures:
-                emb, freq, conc = sig.to_numpy()
+                emb, freq, conc, conf = sig.to_numpy()
                 emb_norm = self._normalize(emb)
                 
                 self.embeddings.append(emb_norm)
                 self.frequency_profiles.append(freq)
                 self.concept_distributions.append(conc)
+                self.primary_concepts.append(sig.primary_concept)
+                self.confidences.append(conf)
                 self.metadata.append(sig.metadata or {})
                 self.edges[start_id + len(new_embs)] = []
                 new_embs.append(emb_norm)
@@ -247,11 +274,21 @@ class ResonanceGraph:
                     
             self.index.add(emb_matrix)
             
+            # Binary Storage Sync (Hardened Phase 1)
+            storage.add_nodes([{
+                "id": sig.id,
+                "embedding": sig.embedding,
+                "primary_concept": sig.primary_concept,
+                "difficulty": sig.difficulty,
+                "confidence": sig.confidence,
+                "metadata": sig.metadata
+            } for sig in signatures])
+            
             # Connect new nodes to existing graph
             new_ids = list(range(start_id, start_id + len(signatures)))
             self._connect_batch(new_ids)
             
-            logger.info(f"Batch added {len(signatures)} nodes. Total: {len(self.embeddings)}")
+            logger.info(f"Batch added {len(signatures)} nodes to FAISS and LanceDB. Total: {len(self.embeddings)}")
             return new_ids
     
     def add_node(self, signature: Dict[str, Any], calculator: Optional[Any] = None, auto_connect: bool = True) -> int:
@@ -300,7 +337,9 @@ class ResonanceGraph:
                 resonance = self.scorer.compute(
                     self.embeddings[node_id], self.embeddings[neighbor_id],
                     self.frequency_profiles[node_id], self.frequency_profiles[neighbor_id],
-                    self.concept_distributions[node_id], self.concept_distributions[neighbor_id]
+                    self.concept_distributions[node_id], self.concept_distributions[neighbor_id],
+                    self.primary_concepts[node_id], self.primary_concepts[neighbor_id],
+                    self.confidences[node_id], self.confidences[neighbor_id]
                 )
                 
                 if resonance >= self.config.resonance_threshold:
@@ -337,7 +376,9 @@ class ResonanceGraph:
                 resonance = self.scorer.compute(
                     emb_norm.flatten(), self.embeddings[idx],
                     np.zeros_like(self.frequency_profiles[0]), self.frequency_profiles[idx], # Fallback freq
-                    None, self.concept_distributions[idx]
+                    None, self.concept_distributions[idx],
+                    None, self.primary_concepts[idx],
+                    1.0, self.confidences[idx]
                 )
                 results.append((int(idx), float(resonance)))
                 
@@ -347,6 +388,50 @@ class ResonanceGraph:
         """Get pre-computed resonant neighbors for a node."""
         with self._lock:
             return self.edges.get(node_id, [])
+
+    # =========================================================
+    # Phase 3: Scaling & Pathfinding (Hardened)
+    # =========================================================
+    
+    def get_band_centroids(self) -> Dict[str, np.ndarray]:
+        """Compute the centroid embedding for each pedagogical band."""
+        centroids = {}
+        bands = set(self.primary_concepts)
+        for band in bands:
+            if not band: continue
+            indices = [i for i, b in enumerate(self.primary_concepts) if b == band]
+            if indices:
+                embs = np.vstack([self.embeddings[i] for i in indices])
+                centroids[band] = np.mean(embs, axis=0)
+        return centroids
+
+    def find_path(self, start_id: int, end_id: int) -> List[int]:
+        """Weighted Dijkstra to find the most resonant pedagogical path."""
+        with self._lock:
+            if start_id >= len(self.embeddings) or end_id >= len(self.embeddings):
+                return []
+                
+            # cost, node, path
+            pq = [(0.0, start_id, [start_id])]
+            visited = {start_id: 0.0}
+            
+            while pq:
+                (cost, u, path) = heapq.heappop(pq)
+                
+                if u == end_id:
+                    return path
+                    
+                for edge in self.edges.get(u, []):
+                    v = edge["target"]
+                    # Edge weight is resonance (0-1). Distance is 1.0 - resonance.
+                    weight = 1.0 - edge["weight"]
+                    new_cost = cost + weight
+                    
+                    if v not in visited or new_cost < visited[v]:
+                        visited[v] = new_cost
+                        heapq.heappush(pq, (new_cost, v, path + [v]))
+            
+            return []
     
     # =========================================================
     # Persistence (Atomic Save/Load)

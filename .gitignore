@@ -29,6 +29,8 @@ data/
 .ingestion_checkpoints/
 .benchmark_baselines/
 .checkpoints/
+checkpoints/
+models/
 *.parquet
 *.pkl
 *.log

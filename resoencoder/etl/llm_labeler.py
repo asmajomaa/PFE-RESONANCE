@@ -115,18 +115,57 @@ class SecurityScanner:
         return True
 
 # ------------------------------------------------------------------
-# Provider Abstraction Layer
+# Exceptions & Protocols
 # ------------------------------------------------------------------
 
-class LLMProvider(Protocol):
-    """Abstract protocol for LLM providers."""
-    
-    async def generate(
-        self, 
-        messages: List[Dict[str, str]], 
-        **kwargs
-    ) -> Dict[str, Any]:
+class GenerationError(Exception):
+    """Base exception for LLM generation failures."""
+    def __init__(self, message: str, request_id: Optional[str] = None):
+        super().__init__(message)
+        self.request_id = request_id
+
+class RateLimitError(GenerationError):
+    """Raised when provider rate limits are exceeded."""
+    pass
+
+class KeyRotator:
+    """Rotates between multiple API keys for a provider to bypass per-key quotas."""
+    def __init__(self, keys: List[str]):
+        self.keys = [k for k in keys if k]
+        self._current_index = 0
+        self._exhausted_keys: set[int] = set()
+        self.logger = logging.getLogger("key_rotator")
+
+    @property
+    def current_key(self) -> str:
+        return self.keys[self._current_index] if self.keys else ""
+
+    def rotate(self) -> bool:
+        """Rotates to the next key. Returns False if all keys are exhausted."""
+        if not self.keys: return False
+        
+        self._exhausted_keys.add(self._current_index)
+        if len(self._exhausted_keys) >= len(self.keys):
+            self.logger.error("All available API keys for this provider have been exhausted.")
+            return False
+        
+        self._current_index = (self._current_index + 1) % len(self.keys)
+        while self._current_index in self._exhausted_keys:
+            self._current_index = (self._current_index + 1) % len(self.keys)
+            
+        self.logger.warning(f"Rotated to API key index {self._current_index} due to quota exhaustion.")
+        return True
+
+@runtime_checkable
+class BaseLLMProvider(Protocol):
+    """Protocol defining the interface for LLM providers."""
+    config: ProviderConfig
+    async def generate(self, messages: List[Dict[str, str]], **kwargs) -> Dict[str, Any]:
         ...
+
+# ------------------------------------------------------------------
+# Provider Abstraction Layer
+# ------------------------------------------------------------------
 
 @dataclass
 class ProviderConfig:
@@ -136,56 +175,81 @@ class ProviderConfig:
     temperature: float = 0.1
     max_tokens: int = 2048
     base_url: Optional[str] = None
+    timeout_seconds: int = 60
     
-class GeminiProvider:
-    """Production-ready Gemini provider with proper error handling."""
+class GeminiProvider(BaseLLMProvider):
+    """Production-ready Gemini provider with key rotation and async support."""
     
     def __init__(self, config: ProviderConfig):
         self.config = config
         self.logger = logging.getLogger("gemini_provider")
         
+        # Load extra keys from environment for rotation
+        extra_keys = []
+        for i in range(2, 11):  # Support up to 10 keys: GOOGLE_API_KEY_2 to 10
+            key = os.getenv(f"GOOGLE_API_KEY_{i}")
+            if key: extra_keys.append(key)
+            
+        primary_key = config.api_key.get_secret_value()
+        self.rotator = KeyRotator([primary_key] + extra_keys)
+        self._setup_model()
+
+    def _setup_model(self):
+        """Configure the Gemini client with the current key."""
         try:
-            import google.generativeai as genai
-            genai.configure(api_key=config.api_key.get_secret_value())
-            self.model = genai.GenerativeModel(
-                model_name=config.model_name,
-                generation_config=genai.types.GenerationConfig(
-                    temperature=config.temperature,
-                    max_output_tokens=config.max_tokens,
-                    response_mime_type="application/json",
-                )
-            )
-            self.logger.info(f"Gemini provider initialized: {config.model_name}")
+            from google import genai
+            self.client = genai.Client(api_key=self.rotator.current_key)
+            self.logger.info(f"Gemini v2 SDK initialized with model {self.config.model_name} (Key index: {self.rotator._current_index})")
         except Exception as e:
-            self.logger.error(f"Failed to initialize Gemini: {e}")
+            self.logger.error(f"Failed to initialize Gemini v2: {e}")
             raise
             
     async def generate(self, messages: List[Dict[str, str]], **kwargs) -> Dict[str, Any]:
-        try:
-            # Gemini uses different message format
-            user_content = messages[-1]['content'] if messages else ""
-            system_instruction = next((m['content'] for m in messages if m['role'] == 'system'), None)
-            
-            if system_instruction:
-                model_with_system = self.model.copy()
-                model_with_system._system_instruction = system_instruction
-                response = await model_with_system.generate_content_async(user_content)
-            else:
-                response = await self.model.generate_content_async(user_content)
+        for attempt in range(len(self.rotator.keys)):
+            try:
+                from google.genai import types
                 
-            return {
-                'content': response.text,
-                'usage': {
-                    'input_tokens': getattr(response.usage_metadata, 'prompt_token_count', 0),
-                    'output_tokens': getattr(response.usage_metadata, 'candidates_token_count', 0)
+                # Extract system instruction and user messages
+                system_instruction = next((m['content'] for m in messages if m['role'] == 'system'), None)
+                user_contents = [m['content'] for m in messages if m['role'] == 'user']
+                
+                config = types.GenerateContentConfig(
+                    temperature=self.config.temperature,
+                    max_output_tokens=self.config.max_tokens,
+                    system_instruction=system_instruction,
+                    response_mime_type="application/json" if kwargs.get('json_mode') else None
+                )
+                
+                response = await self.client.aio.models.generate_content(
+                    model=self.config.model_name,
+                    contents=user_contents,
+                    config=config
+                )
+                
+                return {
+                    'content': response.text,
+                    'usage': {
+                        'input_tokens': response.usage_metadata.prompt_token_count if response.usage_metadata else 0,
+                        'output_tokens': response.usage_metadata.candidates_token_count if response.usage_metadata else 0
+                    }
                 }
-            }
-            
-        except Exception as e:
-            self.logger.error(f"Gemini generation failed: {e}")
-            raise
+            except Exception as e:
+                # Check if it's a rate limit error (429)
+                error_msg = str(e).lower()
+                if any(x in error_msg for x in ["429", "quota", "resource_exhausted", "400", "invalid_key", "401", "503", "unavailable", "500", "internal_error", "404", "not_found"]):
+                    self.logger.warning(f"Gemini Key index {self.rotator._current_index} error: {e}. Attempting rotation...")
+                    if self.rotator.rotate():
+                        self._setup_model()
+                        continue
+                    else:
+                        raise RateLimitError(f"All Gemini API keys exhausted or invalid. Last error: {e}")
+                
+                self.logger.error(f"Gemini generation failed: {e}")
+                raise
+        
+        raise RateLimitError("All Gemini API keys exhausted after rotation attempts.")
 
-class GroqProvider:
+class GroqProvider(BaseLLMProvider):
     """Production-ready Groq provider with async support."""
     
     def __init__(self, config: ProviderConfig):
@@ -233,7 +297,7 @@ class LabelerConfig(BaseModel):
     model_config = ConfigDict(extra="ignore", protected_namespaces=())
 
     # Provider configuration
-    primary_provider: str = Field("gemini", pattern="^(gemini|groq|openai|xai|synthetic)$")
+    primary_provider: str = Field("gemini", pattern="^(gemini|groq|openai|xai|openrouter|synthetic)$")
     fallback_providers: List[str] = Field(default_factory=list)
     provider_configs: Dict[str, ProviderConfig] = Field(default_factory=dict)
     
@@ -333,7 +397,47 @@ class SyntheticProvider:
         # This will just be bypassed inside LLMLabeler's generate_content
         return None
 
-class XAIProvider:
+class CerebrasProvider(BaseLLMProvider):
+    """Production-ready Cerebras provider for ultra-low latency generation."""
+    
+    def __init__(self, config: ProviderConfig):
+        self.config = config
+        self.logger = logging.getLogger("cerebras_provider")
+        
+        try:
+            from openai import AsyncOpenAI
+            self.client = AsyncOpenAI(
+                api_key=config.api_key.get_secret_value(),
+                base_url="https://api.cerebras.ai/v1"
+            )
+            self.logger.info(f"Cerebras provider initialized: {config.model_name}")
+        except Exception as e:
+            self.logger.error(f"Failed to initialize Cerebras: {e}")
+            raise
+            
+    async def generate(self, messages: List[Dict[str, str]], **kwargs) -> Dict[str, Any]:
+        try:
+            response = await self.client.chat.completions.create(
+                model=self.config.model_name,
+                messages=messages,
+                temperature=self.config.temperature,
+                max_tokens=self.config.max_tokens,
+                response_format={"type": "json_object"} if kwargs.get('json_mode') else None
+            )
+            
+            return {
+                'content': response.choices[0].message.content or "",
+                'usage': {
+                    'input_tokens': response.usage.prompt_tokens if response.usage else 0,
+                    'output_tokens': response.usage.completion_tokens if response.usage else 0
+                }
+            }
+            
+        except Exception as e:
+            self.logger.error(f"Cerebras generation failed: {e}")
+            raise
+
+class XAIProvider(BaseLLMProvider):
     """Production-ready xAI (Grok) provider using OpenAI-compatible SDK."""
     
     def __init__(self, config: ProviderConfig):
@@ -373,6 +477,121 @@ class XAIProvider:
             self.logger.error(f"xAI generation failed: {e}")
             raise
 
+class OpenRouterProvider(BaseLLMProvider):
+    """Production-ready OpenRouter provider using OpenAI-compatible SDK with free model support."""
+    
+    def __init__(self, config: ProviderConfig):
+        self.config = config
+        self.logger = logging.getLogger("openrouter_provider")
+        
+        # Load extra keys from environment for rotation
+        extra_keys = []
+        for i in range(2, 6):  # Support up to 5 keys: OPENROUTER_API_KEY_2 to 5
+            key = os.getenv(f"OPENROUTER_API_KEY_{i}")
+            if key: extra_keys.append(key)
+            
+        primary_key = config.api_key.get_secret_value()
+        self.rotator = KeyRotator([primary_key] + extra_keys)
+        self._setup_client()
+
+    def _setup_client(self):
+        """Configure the OpenAI client for OpenRouter with the current key."""
+        try:
+            from openai import AsyncOpenAI
+            self.client = AsyncOpenAI(
+                api_key=self.rotator.current_key,
+                base_url="https://openrouter.ai/api/v1"
+            )
+            self.logger.info(f"OpenRouter initialized with model {self.config.model_name} (Key index: {self.rotator._current_index})")
+        except Exception as e:
+            self.logger.error(f"Failed to initialize OpenRouter: {e}")
+            raise
+
+    async def generate(self, messages: List[Dict[str, str]], **kwargs) -> Dict[str, Any]:
+        for attempt in range(len(self.rotator.keys)):
+            try:
+                response = await self.client.chat.completions.create(
+                    model=self.config.model_name,
+                    messages=messages,
+                    temperature=self.config.temperature,
+                    max_tokens=self.config.max_tokens,
+                    extra_headers={
+                        "HTTP-Referer": "https://github.com/resonance-engine/resonance-engin",
+                        "X-Title": "Resonance Engine Pedagogical Generator"
+                    }
+                )
+                
+                return {
+                    'content': response.choices[0].message.content or "",
+                    'usage': {
+                        'input_tokens': response.usage.prompt_tokens if response.usage else 0,
+                        'output_tokens': response.usage.completion_tokens if response.usage else 0
+                    }
+                }
+            except Exception as e:
+                error_msg = str(e).lower()
+                if "429" in error_msg or "quota" in error_msg or "rate limit" in error_msg:
+                    self.logger.warning(f"OpenRouter Key index {self.rotator._current_index} exhausted. Attempting rotation...")
+                    if self.rotator.rotate():
+                        self._setup_client()
+                        continue
+                    else:
+                        raise RateLimitError("All OpenRouter API keys exhausted.") from e
+                
+                self.logger.error(f"OpenRouter generation failed: {e}")
+                raise
+        
+        raise RateLimitError("All OpenRouter API keys exhausted after rotation attempts.")
+
+class AnthropicProvider(BaseLLMProvider):
+    """Production-ready Anthropic (Claude) provider with full security controls."""
+    
+    def __init__(self, config: ProviderConfig):
+        self.config = config
+        self.logger = logging.getLogger("anthropic_provider")
+        
+        try:
+            from anthropic import AsyncAnthropic
+            self.client = AsyncAnthropic(api_key=config.api_key.get_secret_value())
+            self.logger.info(f"Anthropic provider initialized: {config.model_name}")
+        except Exception as e:
+            self.logger.error(f"Failed to initialize Anthropic: {e}")
+            raise
+            
+    async def generate(self, messages: List[Dict[str, str]], **kwargs) -> Dict[str, Any]:
+        try:
+            # Anthropic expects a specific structure: system is separate
+            system = next((m['content'] for m in messages if m['role'] == 'system'), None)
+            user_msgs = [{"role": m['role'], "content": m['content']} for m in messages if m['role'] != 'system']
+            
+            # Map 'assistant' role correctly if it exists
+            for m in user_msgs:
+                if m['role'] not in ['user', 'assistant']:
+                    m['role'] = 'user' # Fallback for unexpected roles
+            
+            kwargs_anthropic = {
+                "model": self.config.model_name,
+                "messages": user_msgs,
+                "temperature": self.config.temperature,
+                "max_tokens": self.config.max_tokens,
+            }
+            if system:
+                kwargs_anthropic["system"] = system
+                
+            response = await self.client.messages.create(**kwargs_anthropic)
+            
+            return {
+                'content': response.content[0].text if response.content else "",
+                'usage': {
+                    'input_tokens': response.usage.input_tokens if response.usage else 0,
+                    'output_tokens': response.usage.output_tokens if response.usage else 0
+                }
+            }
+            
+        except Exception as e:
+            self.logger.error(f"Anthropic generation failed: {e}")
+            raise
+
 # ------------------------------------------------------------------
 # Main Multi-LLM Labeler
 # ------------------------------------------------------------------
@@ -396,6 +615,12 @@ class LLMLabeler:
                 self.providers[p_name] = GroqProvider(p_cfg)
             elif p_name == "xai":
                 self.providers[p_name] = XAIProvider(p_cfg)
+            elif p_name == "cerebras":
+                self.providers[p_name] = CerebrasProvider(p_cfg)
+            elif p_name == "openrouter":
+                self.providers[p_name] = OpenRouterProvider(p_cfg)
+            elif p_name == "anthropic":
+                self.providers[p_name] = AnthropicProvider(p_cfg)
                 
         self.logger.info(f"LLMLabeler initialized with {len(self.providers)} providers")
 

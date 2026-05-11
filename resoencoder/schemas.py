@@ -740,3 +740,30 @@ class LabeledRecordBatch(BaseModel):
             f"version={self.version}, "
             f"bands={self.band_distribution})"
         )
+
+
+# ============================================================================
+# Content Generation Schemas
+# ============================================================================
+
+class ContentMetadata(BaseModel):
+    """Metadata for generated pedagogical content."""
+    difficulty: float = Field(ge=1.0, le=10.0, default=5.0)
+    context_provided: bool = False
+    source_length: int = 0
+    estimated_time_minutes: Optional[int] = None
+    hints_included: bool = False
+    course_name: Optional[str] = None
+    num_concepts: Optional[int] = None
+    total_points: Optional[int] = None
+    concept_bands: List[str] = Field(default_factory=list)
+
+
+class QualityMetrics(BaseModel):
+    """Quality assessment metrics for generated content."""
+    band_alignment: float = Field(ge=0.0, le=1.0, default=0.0)
+    factuality: float = Field(ge=0.0, le=1.0, default=0.0)
+    readability: float = Field(ge=0.0, le=1.0, default=0.0)
+    overall_score: float = Field(ge=0.0, le=1.0, default=0.0)
+    structural_coherence: Optional[float] = None
+    difficulty_calibration: Optional[float] = None

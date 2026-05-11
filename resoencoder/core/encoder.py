@@ -34,7 +34,6 @@ from pydantic import BaseModel, Field, ConfigDict, field_validator
 from tqdm import tqdm
 
 from .resonance_calculator import ResonanceCalculatorV2, ResonanceConfig, create_resonance_calculator
-from .frequency_analyzer import EducationalFrequencyAnalyzerV2
 
 # Optional: SentenceTransformers / HuggingFace
 try:
@@ -48,6 +47,12 @@ try:
     HF_AVAILABLE = True
 except ImportError:
     HF_AVAILABLE = False
+
+try:
+    from setfit import SetFitModel
+    SETFIT_AVAILABLE = True
+except ImportError:
+    SETFIT_AVAILABLE = False
 
 # Configure structured logging
 logging.basicConfig(
@@ -84,25 +89,27 @@ class NodeSignature(BaseModel):
     concept_distribution: Dict[str, float]
     difficulty: float
     primary_concept: str
+    confidence: float
     metadata: Dict[str, Any]
     
     def to_dict(self) -> Dict[str, Any]:
         return self.model_dump()
         
-    def to_numpy(self) -> Tuple[np.ndarray, np.ndarray, Dict]:
+    def to_numpy(self) -> Tuple[np.ndarray, np.ndarray, Dict, float]:
         return (
             np.array(self.embedding, dtype=np.float32),
             np.array(self.frequency_profile, dtype=np.float32),
-            self.concept_distribution
+            self.concept_distribution,
+            float(self.confidence)
         )
 
 class EncoderConfig(BaseModel):
     """Production configuration for the resonance encoder."""
     model_config = ConfigDict(extra="ignore")
     
-    model_name: str = Field(default="all-MiniLM-L6-v2")
+    model_name: str = Field(default="nomic-ai/nomic-embed-text-v1.5")
     backend: str = Field(default="sentence_transformers")
-    device: str = Field(default="auto")
+    device: str = Field(default_factory=lambda: "cuda" if torch.cuda.is_available() else "cpu")
     batch_size: int = Field(default=32, ge=1, le=256)
     max_workers: int = Field(default=4, ge=1, le=16)
     cache_dir: str = Field(default=".encoder_cache")
@@ -193,14 +200,14 @@ class ResonanceEncoder:
         self, 
         config: Optional[EncoderConfig] = None,
         text_model_name: Optional[str] = None,
-        resonance_dim: int = 256,
+        resonance_dim: int = 768,
         num_frequency_bands: int = 64,
         device: Optional[str] = None,
         frequency_analyzer: Optional[torch.nn.Module] = None
     ):
         if config is None:
             config = EncoderConfig(
-                model_name=text_model_name or "all-MiniLM-L6-v2",
+                model_name=text_model_name or "nomic-ai/nomic-embed-text-v1.5",
                 device=device or "auto"
             )
         
@@ -236,16 +243,44 @@ class ResonanceEncoder:
         
         @retry(stop=stop_after_attempt(self.cfg.retry_attempts), wait=wait_exponential(multiplier=1, max=10))
         def _load():
+            # Check for Cognitive SetFit Model first
+            setfit_path = Path("models/setfit_resonance_v1")
+            self._setfit_model = None
+            if SETFIT_AVAILABLE and setfit_path.exists():
+                try:
+                    logger.info(f"Loading cognitive SetFit model from {setfit_path}...")
+                    self._setfit_model = SetFitModel.from_pretrained(str(setfit_path))
+                    self._setfit_model.to(self.cfg.device)
+                except Exception as e:
+                    logger.warning(f"Failed to load SetFit model: {e}. Falling back to baseline.")
+
             if self.cfg.backend == "sentence_transformers":
                 if not ST_AVAILABLE:
                     raise ImportError("sentence-transformers not installed. pip install sentence-transformers")
-                self._model = SentenceTransformer(self.cfg.model_name, device=self.cfg.device)
+                
+                # If setfit loaded, use its underlying model to ensure embedding consistency
+                if self._setfit_model is not None:
+                    self._model = self._setfit_model.model_body
+                else:
+                    self._model = SentenceTransformer(self.cfg.model_name, device=self.cfg.device, trust_remote_code=True)
+                
+                # Sync dimension
+                model_dim = self._model.get_sentence_embedding_dimension()
+                if model_dim != self.resonance_dim:
+                    logger.warning(f"Dimension mismatch: Config requested {self.resonance_dim}, but model has {model_dim}. Syncing.")
+                    self.resonance_dim = model_dim
             else:
                 if not HF_AVAILABLE:
                     raise ImportError("transformers not installed. pip install transformers torch")
                 self._tokenizer = AutoTokenizer.from_pretrained(self.cfg.model_name)
                 self._model = AutoModel.from_pretrained(self.cfg.model_name).to(self.cfg.device)
                 self._model.eval()
+                
+                # Sync dimension for HF
+                model_dim = self._model.config.hidden_size
+                if model_dim != self.resonance_dim:
+                    logger.warning(f"Dimension mismatch (HF): Config requested {self.resonance_dim}, but model has {model_dim}. Syncing.")
+                    self.resonance_dim = model_dim
                 
         try:
             _load()
@@ -353,10 +388,30 @@ class ResonanceEncoder:
             # Run through frequency analyzer if available
             freq_profile = np.zeros(64, dtype=np.float32)
             concept_dist = {k: 0.2 for k in ["fundamental", "procedural", "analytical", "applicative", "creative"]}
-            difficulty = 5.0
             primary_concept = "fundamental"
+            confidence = 0.5
+            difficulty = 3.0
             
-            if self.frequency_analyzer is not None:
+            # Priority 1: Cognitive SetFit Model (New v4 architecture)
+            if hasattr(self, "_setfit_model") and self._setfit_model is not None:
+                try:
+                    probs = self._setfit_model.predict_proba([doc.text])[0]
+                    keys = ["fundamental", "procedural", "analytical", "applicative", "creative"]
+                    # Ensure probs is a numpy array for calculation
+                    probs_np = np.array([float(p) for p in probs])
+                    concept_dist = dict(zip(keys, probs_np.tolist()))
+                    primary_concept = keys[np.argmax(probs_np)]
+                    
+                    # Calculate Confidence (based on entropy)
+                    # Lower entropy = higher confidence
+                    ent = -np.sum(probs_np * np.log2(np.clip(probs_np, 1e-10, 1.0)))
+                    max_ent = np.log2(len(keys))
+                    confidence = float(1.0 - (ent / max_ent))
+                except Exception as e:
+                    logger.warning(f"SetFit classification failed: {e}")
+            
+            # Priority 2: Legacy Frequency Analyzer
+            elif self.frequency_analyzer is not None:
                 try:
                     with torch.no_grad():
                         emb_tensor = torch.tensor(emb, dtype=torch.float32, device=self.frequency_analyzer.cfg.device).unsqueeze(0)
@@ -365,51 +420,16 @@ class ResonanceEncoder:
                         concept_dist = {k: float(v) for k, v in zip(self.frequency_analyzer.concept_names, out["concept_distribution"].squeeze(0).cpu().numpy())}
                         difficulty = float(out["difficulty"].item())
                         primary_concept = out["primary_concept"]
+                        confidence = 0.8  # Legacy baseline
                 except Exception as e:
                     logger.warning(f"Frequency analysis failed for doc {doc.id}: {e}")
+            
+            # Fallback: Equal distribution
             else:
-                # =========================================================================
-                # CALIBRATED SYNTHETIC PROJECTION (CSP) - Expert Edition
-                # =========================================================================
-                # Deterministic semantic folding: Project the 384D embedding into 5 pseudo-cognitive bands.
-                # This breaks the Catch-22 by providing high-contrast, reproducible labels for initial training.
-                
-                bands_count = 5
-                chunk_size = len(emb) // bands_count
-                
-                band_scores = []
-                for b_idx in range(bands_count):
-                    chunk = emb[b_idx * chunk_size : (b_idx + 1) * chunk_size]
-                    # Score calculation: Use L2 norm for robust magnitude capture
-                    score = np.linalg.norm(chunk)
-                    band_scores.append(float(score))
-                
-                # SHARPENING STEP 1: Extreme Power Transform
-                # Squaring the scores increases the gap between the dominant and secondary concepts.
-                band_arr = np.array(band_scores)
-                band_arr = np.power(band_arr, 8.0) # Extreme sharpening for high-contrast labels
-                
-                # SHARPENING STEP 2: Ultra-Low Temperature Softmax
-                # Lower temperature (0.05) forces the distribution to commit to the most resonant concept.
-                temp = 0.05
-                exp_bands = np.exp((band_arr - np.max(band_arr)) / temp) 
-                band_probs = exp_bands / np.sum(exp_bands)
-                
                 keys = ["fundamental", "procedural", "analytical", "applicative", "creative"]
-                concept_dist = dict(zip(keys, band_probs))
-                
-                # DIFFICULTY CALIBRATION: Cognitive Entropy Scaling
-                # We use the variance of the embedding (semantic complexity) and the vector magnitude.
-                vec_var = np.var(emb)
-                vec_norm = np.linalg.norm(emb)
-                
-                # Log-scaling the variance to handle the tight distribution of transformer embeddings
-                # Typical variance is ~0.001 to ~0.005. We scale this to a 1-10 range.
-                raw_difficulty = (np.log1p(vec_var * 1000) * 2.0) + (vec_norm * 0.5)
-                difficulty = min(max(raw_difficulty, 1.0), 10.0)
-                
-                primary_concept = keys[np.argmax(band_probs)]
-                # =========================================================================
+                concept_dist = {k: 0.2 for k in keys}
+                primary_concept = "fundamental"
+                confidence = 0.0
 
             sig = NodeSignature(
                 id=doc.id or hashlib.sha256(doc.text.encode()).hexdigest()[:12],
@@ -418,6 +438,7 @@ class ResonanceEncoder:
                 concept_distribution=concept_dist,
                 difficulty=difficulty,
                 primary_concept=primary_concept,
+                confidence=confidence,
                 metadata={**(doc.metadata or {}), "encoded_at": time.time(), "model": self.cfg.model_name}
             )
             signatures.append(sig)
