@@ -15,6 +15,17 @@ export default function ResoclassDetailPage() {
   const [files, setFiles] = useState<any[]>([]);
   const [isDragOver, setIsDragOver] = useState(false);
 
+  // Synthesis Mode States
+  const [isSynthesisMode, setIsSynthesisMode] = useState(false);
+  const [isGenerating, setIsGenerating] = useState(false);
+  const [generatedContent, setGeneratedContent] = useState<any>(null);
+  const [showChat, setShowChat] = useState(false);
+  const [chatMessages, setChatMessages] = useState<{role: string, content: string}[]>([]);
+  const [chatInput, setChatInput] = useState('');
+  const [isRefining, setIsRefining] = useState(false);
+  const [isValidated, setIsValidated] = useState(false);
+  const [mode, setMode] = useState<"quiz" | "exercises">("quiz");
+
   useEffect(() => {
     // Load class details
     const savedClasses = localStorage.getItem('reso_classes');
@@ -77,6 +88,61 @@ export default function ResoclassDetailPage() {
     e.preventDefault();
     setIsDragOver(false);
     if (e.dataTransfer.files) handleFileUpload(e.dataTransfer.files);
+  };
+
+  const handleGenerate = async () => {
+    setIsGenerating(true);
+    setGeneratedContent(null);
+    try {
+      const endpoint = mode === "quiz" 
+        ? `http://localhost:5000/quiz/1`
+        : `http://localhost:5000/exercises/1`;
+      
+      const res = await fetch(endpoint);
+      const data = await res.json();
+      setGeneratedContent(data);
+      setIsValidated(false);
+      setShowChat(false);
+      setChatMessages([]);
+    } catch (err) {
+      console.error("Generation failed:", err);
+      // Fallback mock content
+      setGeneratedContent({
+        questions: [
+          { question: "What is the primary function of the Resonance Engine?", options: ["Data Synthesis", "Energy Production", "Time Travel", "Acoustic Damping"], correct_answer: "Data Synthesis" },
+          { question: "How does neural plasticity affect learning?", options: ["It prevents it", "It creates new synaptic pathways", "It destroys memories", "It has no effect"], correct_answer: "It creates new synaptic pathways" }
+        ]
+      });
+      setIsValidated(false);
+      setShowChat(false);
+      setChatMessages([]);
+    } finally {
+      setIsGenerating(false);
+    }
+  };
+
+  const handleChatSubmit = () => {
+    if (!chatInput.trim()) return;
+    const newMsg = { role: 'user', content: chatInput };
+    setChatMessages(prev => [...prev, newMsg]);
+    setChatInput('');
+    setIsRefining(true);
+    setIsValidated(false);
+
+    setTimeout(() => {
+      setChatMessages(prev => [...prev, { role: 'system', content: 'I have regenerated the content based on your feedback. Please review the updated version above.' }]);
+      setIsRefining(false);
+      setGeneratedContent((prev: any) => {
+         if (!prev || !prev.questions) return prev;
+         return {
+           ...prev,
+           questions: prev.questions.map((q: any) => ({
+             ...q,
+             options: [...q.options].reverse()
+           }))
+         };
+      });
+    }, 2000);
   };
 
   if (!resoclass) return null;
@@ -203,7 +269,178 @@ export default function ResoclassDetailPage() {
                 <div className="glass-panel rounded-[2.5rem] border-white/10 overflow-hidden flex flex-col h-[700px] shadow-2xl relative">
                   {/* Subtle ambient lighting inside panel */}
                   <div className="absolute top-0 right-0 w-96 h-96 bg-primary/5 blur-[120px] rounded-full -translate-y-1/2 translate-x-1/2"></div>
-                  <div className="flex flex-1 overflow-hidden">
+                  
+                  {isSynthesisMode ? (
+                     // === SYNTHESIS MODE UI ===
+                     <div className="flex flex-1 flex-col overflow-y-auto custom-scrollbar p-8 md:p-12 bg-black/40 z-10">
+                        <div className="flex items-center justify-between mb-8">
+                           <div className="flex items-center gap-4">
+                             <div className="w-12 h-12 rounded-2xl bg-blue-500/10 flex items-center justify-center border border-blue-500/20 shadow-[0_0_20px_rgba(59,130,246,0.2)]">
+                               <span className="material-symbols-outlined text-blue-400">auto_awesome</span>
+                             </div>
+                             <div>
+                               <h2 className="text-2xl font-bold text-white tracking-tight">AI Content Synthesis</h2>
+                               <p className="text-[10px] text-blue-400 uppercase tracking-widest font-black opacity-80">Generating from {resoclass.title}</p>
+                             </div>
+                           </div>
+                           <button onClick={() => setIsSynthesisMode(false)} className="w-10 h-10 rounded-full bg-white/5 flex items-center justify-center hover:bg-white/10 transition-colors">
+                              <span className="material-symbols-outlined text-white/50">close</span>
+                           </button>
+                        </div>
+                        
+                        {!generatedContent && !isGenerating && (
+                           <div className="flex-1 flex flex-col items-center justify-center text-center max-w-lg mx-auto animate-in zoom-in-95 duration-500">
+                              <div className="w-24 h-24 rounded-full bg-blue-500/10 flex items-center justify-center border border-blue-500/20 mb-8 animate-pulse shadow-[0_0_30px_rgba(59,130,246,0.2)]">
+                                 <span className="material-symbols-outlined text-5xl text-blue-400">psychology</span>
+                              </div>
+                              <h3 className="text-3xl font-bold text-white mb-4">Initialize Synthesis Protocol</h3>
+                              <p className="text-white/40 mb-8 leading-relaxed">The Resonance Engine will analyze all ingested academic assets and neural maps to generate high-fidelity assessments.</p>
+                              
+                              <div className="flex bg-white/5 p-1.5 rounded-2xl border border-white/10 w-full mb-8">
+                                <button 
+                                  onClick={() => setMode("quiz")}
+                                  className={`flex-1 py-3 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${mode === "quiz" ? "bg-blue-500 text-white shadow-lg" : "text-white/40 hover:text-white"}`}
+                                >
+                                  Generate Quiz
+                                </button>
+                                <button 
+                                  onClick={() => setMode("exercises")}
+                                  className={`flex-1 py-3 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${mode === "exercises" ? "bg-blue-500 text-white shadow-lg" : "text-white/40 hover:text-white"}`}
+                                >
+                                  Generate Exercises
+                                </button>
+                              </div>
+
+                              <button 
+                                onClick={handleGenerate}
+                                className="w-full py-5 bg-blue-500 text-white rounded-2xl font-black uppercase tracking-widest text-xs hover:bg-blue-400 transition-all shadow-[0_0_30px_rgba(59,130,246,0.3)] flex items-center justify-center gap-3"
+                              >
+                                <span className="material-symbols-outlined text-xl">bolt</span>
+                                Execute Synthesis
+                              </button>
+                           </div>
+                        )}
+
+                        {isGenerating && (
+                          <div className="flex-1 flex flex-col items-center justify-center text-center">
+                            <div className="w-20 h-20 rounded-3xl bg-blue-500/10 border border-blue-500/20 flex items-center justify-center mx-auto mb-6 shadow-[0_0_30px_rgba(59,130,246,0.2)]">
+                              <span className="material-symbols-outlined text-4xl text-blue-400 animate-spin">sync</span>
+                            </div>
+                            <p className="text-blue-400 text-sm font-bold uppercase tracking-[0.3em] animate-pulse">Processing Neural Weights...</p>
+                          </div>
+                        )}
+
+                        {generatedContent && (
+                           <div className="flex-1 flex flex-col animate-in slide-in-from-bottom-4 duration-500">
+                             <div className="flex-1 space-y-6">
+                               {mode === "quiz" && generatedContent.questions?.map((q: any, idx: number) => (
+                                  <div key={idx} className="bg-white/5 rounded-3xl border border-white/10 p-8 shadow-lg">
+                                    <p className="text-xl text-white font-light leading-relaxed mb-6">
+                                      <span className="text-blue-400 font-bold mr-4 text-sm tracking-widest opacity-80">Q{idx + 1}</span>
+                                      {q.question}
+                                    </p>
+                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                      {q.options?.map((opt: string, oIdx: number) => (
+                                        <div key={oIdx} className={`px-6 py-4 rounded-2xl border transition-all text-sm ${opt === q.correct_answer ? 'border-primary/40 bg-primary/10 text-primary font-bold' : 'border-white/5 bg-black/40 text-white/60'}`}>
+                                          {opt}
+                                        </div>
+                                      ))}
+                                    </div>
+                                  </div>
+                                ))}
+                             </div>
+
+                             {/* Action Toolbar */}
+                             <div className="flex flex-col md:flex-row items-center gap-4 mt-8 pt-8 border-t border-white/10">
+                                <button 
+                                  onClick={() => { 
+                                     setIsValidated(true); 
+                                     setShowChat(false);
+                                     setTimeout(() => setIsSynthesisMode(false), 1500);
+                                  }}
+                                  className={`flex-1 w-full py-4 rounded-2xl font-black uppercase tracking-widest text-xs transition-all flex items-center justify-center gap-2 ${isValidated ? 'bg-primary text-on-primary shadow-[0_0_30px_rgba(76,174,84,0.3)]' : 'bg-white text-black hover:scale-[1.02] shadow-[0_0_20px_rgba(255,255,255,0.2)]'}`}
+                                >
+                                  <span className="material-symbols-outlined">{isValidated ? 'verified' : 'publish'}</span>
+                                  {isValidated ? 'Published successfully' : 'Validate & Publish'}
+                                </button>
+                                <div className="flex w-full md:w-auto gap-4">
+                                  <button 
+                                    onClick={handleGenerate}
+                                    className="flex-1 md:flex-none px-8 py-4 bg-white/5 border border-white/10 text-white rounded-2xl font-black uppercase tracking-widest text-xs hover:bg-white/10 transition-all flex items-center justify-center gap-2"
+                                  >
+                                    <span className="material-symbols-outlined">refresh</span>
+                                    Regenerate
+                                  </button>
+                                  <button 
+                                    onClick={() => setShowChat(!showChat)}
+                                    className={`flex-1 md:flex-none px-8 py-4 border rounded-2xl font-black uppercase tracking-widest text-xs transition-all flex items-center justify-center gap-2 ${showChat ? 'bg-blue-500/20 border-blue-500/50 text-blue-400' : 'bg-white/5 border-white/10 text-white hover:bg-white/10'}`}
+                                  >
+                                    <span className="material-symbols-outlined">chat</span>
+                                    Refine via Chat
+                                  </button>
+                                </div>
+                             </div>
+
+                             {/* Refinement Chat Interface */}
+                             {showChat && (
+                                <div className="mt-8 bg-blue-900/10 rounded-3xl border border-blue-500/30 p-6 md:p-8 animate-in slide-in-from-top-4 duration-300 flex flex-col h-[400px]">
+                                  <div className="flex items-center gap-3 mb-6 border-b border-white/10 pb-6">
+                                    <div className="w-10 h-10 rounded-full bg-blue-500/20 flex items-center justify-center border border-blue-500/40">
+                                      <span className="material-symbols-outlined text-blue-400">smart_toy</span>
+                                    </div>
+                                    <div>
+                                      <h3 className="text-blue-400 font-bold uppercase tracking-widest text-xs">AI Synthesis Assistant</h3>
+                                    </div>
+                                  </div>
+                                  
+                                  <div className="flex-1 overflow-y-auto custom-scrollbar flex flex-col gap-6 pr-4 mb-6">
+                                    <div className="flex justify-start">
+                                      <div className="max-w-[85%] bg-blue-500/10 border border-blue-500/20 text-white/80 p-5 rounded-2xl rounded-tl-none text-sm leading-relaxed">
+                                        How would you like to refine this generation? You can ask me to make it harder, focus on specific concepts, or change the overall structure.
+                                      </div>
+                                    </div>
+                                    {chatMessages.map((msg, idx) => (
+                                      <div key={idx} className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+                                        <div className={`max-w-[85%] p-5 rounded-2xl text-sm leading-relaxed ${msg.role === 'user' ? 'bg-blue-500 text-white rounded-tr-none' : 'bg-blue-500/10 border border-blue-500/20 text-white/80 rounded-tl-none'}`}>
+                                          {msg.content}
+                                        </div>
+                                      </div>
+                                    ))}
+                                    {isRefining && (
+                                       <div className="flex justify-start">
+                                         <div className="bg-blue-500/5 border border-blue-500/10 text-blue-400 p-5 rounded-2xl rounded-tl-none text-sm flex items-center gap-4">
+                                            <span className="material-symbols-outlined animate-spin text-xl">sync</span>
+                                            <span className="font-bold tracking-wider">Synthesizing refinements...</span>
+                                         </div>
+                                       </div>
+                                    )}
+                                  </div>
+
+                                  <div className="flex gap-4">
+                                    <input 
+                                      type="text" 
+                                      value={chatInput}
+                                      onChange={(e) => setChatInput(e.target.value)}
+                                      onKeyDown={(e) => e.key === 'Enter' && handleChatSubmit()}
+                                      placeholder="e.g. Make the second question more difficult..."
+                                      className="flex-1 bg-white/5 border border-white/10 rounded-2xl px-6 py-5 text-white text-sm outline-none focus:border-blue-500/50 transition-all"
+                                    />
+                                    <button 
+                                      onClick={handleChatSubmit}
+                                      disabled={!chatInput.trim() || isRefining}
+                                      className="w-16 h-16 bg-blue-500 text-white rounded-2xl flex items-center justify-center hover:bg-blue-400 transition-colors disabled:opacity-50"
+                                    >
+                                      <span className="material-symbols-outlined text-2xl">send</span>
+                                    </button>
+                                  </div>
+                                </div>
+                             )}
+                           </div>
+                        )}
+                     </div>
+                  ) : (
+                    <>
+                      <div className="flex flex-1 overflow-hidden z-10">
                     {/* Academic Assets Section */}
                     <div className="flex-1 border-r border-white/5 p-12 flex flex-col">
                       <div className="flex items-center gap-4 mb-10">
@@ -284,7 +521,7 @@ export default function ResoclassDetailPage() {
                     </div>
                   </div>
                   {/* Action Footer Area */}
-                  <div className="border-t border-white/5 p-8 bg-black/20 backdrop-blur-md flex items-center justify-between">
+                  <div className="border-t border-white/5 p-8 bg-black/20 backdrop-blur-md flex items-center justify-between z-10">
                     <div className="flex items-center gap-6">
                       <div className="flex -space-x-2">
                         <div className="w-8 h-8 rounded-full border-2 border-[#08090a] bg-primary/20 flex items-center justify-center overflow-hidden">
@@ -313,12 +550,21 @@ export default function ResoclassDetailPage() {
                       >
                         Add Resources
                       </button>
+                      <button 
+                        onClick={() => setIsSynthesisMode(true)}
+                        className="px-8 py-3.5 rounded-xl bg-blue-500 text-white font-black text-[11px] uppercase tracking-[0.2em] shadow-[0_0_20px_rgba(59,130,246,0.3)] transition-all flex items-center gap-3 hover:bg-blue-400"
+                      >
+                        <span className="material-symbols-outlined text-lg">auto_awesome</span>
+                        Generate AI Content
+                      </button>
                       <button onClick={() => router.push(`/teacher/resoclasses/${id}/neural-map`)} className="px-8 py-3.5 rounded-xl bg-primary text-on-primary font-black text-[11px] uppercase tracking-[0.2em] neo-button-glow transition-all flex items-center gap-3">
                         <span className="material-symbols-outlined text-lg">hub</span>
                         View Neural Map
                       </button>
                     </div>
                   </div>
+                </>
+              )}
                 </div>
               </div>
             </div>
