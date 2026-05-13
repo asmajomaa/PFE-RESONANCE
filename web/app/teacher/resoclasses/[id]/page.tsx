@@ -124,15 +124,13 @@ export default function ResoclassDetailPage() {
   };
 
   const handleDeleteFile = (fileId: number | string) => {
-    if (confirm("Are you sure you want to delete this file from the class?")) {
-      const updated = files.filter(f => String(f.id) !== String(fileId));
-      setFiles(updated);
-      localStorage.setItem(`reso_assets_${id}`, JSON.stringify(updated));
-      
-      // Remove from selected
-      const newSelected = new Set(Array.from(selectedNodeIds).filter(id => String(id) !== String(fileId)));
-      setSelectedNodeIds(newSelected as Set<any>);
-    }
+    const updated = files.filter(f => String(f.id) !== String(fileId));
+    setFiles(updated);
+    localStorage.setItem(`reso_assets_${id}`, JSON.stringify(updated));
+    
+    // Remove from selected
+    const newSelected = new Set(Array.from(selectedNodeIds).filter(id => String(id) !== String(fileId)));
+    setSelectedNodeIds(newSelected as Set<any>);
   };
 
   const toggleFileSelection = (fileId: number | string) => {
@@ -179,6 +177,11 @@ export default function ResoclassDetailPage() {
       
       const res = await fetch(endpoint);
       const data = await res.json();
+      
+      if (!res.ok || data.error || !data.questions || data.questions.length === 0) {
+        throw new Error(data.error || "Failed to generate valid content");
+      }
+      
       setGeneratedContent(data);
       setIsValidated(false);
       setShowChat(false);
@@ -222,6 +225,48 @@ export default function ResoclassDetailPage() {
          };
       });
     }, 2000);
+  };
+
+  const handlePublish = async () => {
+    if (selectedNodeIds.size === 0) {
+      alert("Please select at least one material to publish to the class graph.");
+      return;
+    }
+    
+    try {
+      // 1. Tag nodes for this room in the backend
+      const res = await fetch('http://localhost:8000/graph/publish', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ 
+          node_ids: Array.from(selectedNodeIds).map(id => Number(id)), 
+          room_id: id 
+        })
+      });
+      
+      if (res.ok) {
+        setIsValidated(true);
+        // 2. Send broadcast notification to students
+        await fetch('http://localhost:8000/broadcast', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            room_id: id,
+            message: `The teacher has published ${selectedNodeIds.size} new materials to the Neural Map.`,
+            type: 'publish'
+          })
+        });
+        
+        setShowChat(false);
+        setTimeout(() => setIsSynthesisMode(false), 1500);
+      } else {
+        const err = await res.json();
+        alert(`Publishing failed: ${err.detail || 'Unknown error'}`);
+      }
+    } catch (e) {
+      console.error("Publishing failed:", e);
+      alert("Network error while publishing. Please ensure the Resonance Engine is running.");
+    }
   };
 
   if (!resoclass) return null;
@@ -432,11 +477,7 @@ export default function ResoclassDetailPage() {
                              {/* Action Toolbar */}
                              <div className="flex flex-col md:flex-row items-center gap-4 mt-8 pt-8 border-t border-white/10">
                                 <button 
-                                  onClick={() => { 
-                                     setIsValidated(true); 
-                                     setShowChat(false);
-                                     setTimeout(() => setIsSynthesisMode(false), 1500);
-                                  }}
+                                  onClick={handlePublish}
                                   className={`flex-1 w-full py-4 rounded-2xl font-black uppercase tracking-widest text-xs transition-all flex items-center justify-center gap-2 ${isValidated ? 'bg-primary text-on-primary shadow-[0_0_30px_rgba(76,174,84,0.3)]' : 'bg-white text-black hover:scale-[1.02] shadow-[0_0_20px_rgba(255,255,255,0.2)]'}`}
                                 >
                                   <span className="material-symbols-outlined">{isValidated ? 'verified' : 'publish'}</span>

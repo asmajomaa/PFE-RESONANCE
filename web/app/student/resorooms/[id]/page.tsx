@@ -122,6 +122,34 @@ export default function StudentResoroomResonancePage() {
       .catch(e => console.error("Failed to load shared graph for room", e));
   }, [files, id, selectedFiles]);
 
+  // Poll for teacher broadcasts
+  useEffect(() => {
+    if (!id) return;
+    
+    const pollBroadcasts = async () => {
+      try {
+        const res = await fetch('http://localhost:8000/broadcasts');
+        const data = await res.json();
+        // Filter broadcasts for this room that we haven't seen
+        const roomBroadcasts = data.filter((b: any) => b.room_id === id);
+        if (roomBroadcasts.length > 0) {
+          const lastBroadcast = roomBroadcasts[roomBroadcasts.length - 1];
+          // Simple way to avoid duplicates: check last message content
+          setMessages(prev => {
+            const isDuplicate = prev.some(m => m.content === lastBroadcast.message && m.role === 'system');
+            if (isDuplicate) return prev;
+            return [...prev, { role: 'system', content: lastBroadcast.message }];
+          });
+        }
+      } catch (e) {
+        console.error("Failed to poll broadcasts", e);
+      }
+    };
+
+    const interval = setInterval(pollBroadcasts, 5000);
+    return () => clearInterval(interval);
+  }, [id]);
+
   const toggleFile = (idx: number) => {
     const next = new Set(selectedFiles);
     if (next.has(idx)) next.delete(idx);
@@ -204,7 +232,7 @@ export default function StudentResoroomResonancePage() {
       setGeneratedItems([newItem, ...generatedItems]);
       
       if (type === 'quiz') {
-        const nodesQuery = Array.from(selectedFiles).join(',');
+        const nodesQuery = Array.from(selectedFiles).map(idx => files[idx as number]?.id).filter(Boolean).join(',');
         router.push(`/student/quiz?node=${id}&node_ids=${nodesQuery}`);
       }
     }, 2000);
