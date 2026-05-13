@@ -13,6 +13,7 @@ export default function ResoclassDetailPage() {
   const pathname = usePathname();
   const [resoclass, setResoclass] = useState<any>(null);
   const [files, setFiles] = useState<any[]>([]);
+  const [selectedNodeIds, setSelectedNodeIds] = useState<Set<number>>(new Set());
   const [isDragOver, setIsDragOver] = useState(false);
 
   // Synthesis Mode States
@@ -52,13 +53,20 @@ export default function ResoclassDetailPage() {
       try {
         setFiles(JSON.parse(savedAssets));
       } catch (e) { console.error("Failed to load assets"); }
-    } else if (id === '1') {
       // Mock assets for the first initial class
       setFiles([
-        { name: "Neuro_Connect_Vol4.pdf", size: "14.2 MB", date: "Oct 24, 2023", type: "pdf" },
-        { name: "Synaptic_Response_Data.csv", size: "2.8 MB", date: "Nov 02, 2023", type: "csv" },
-        { name: "Abstract_Draft_Final.docx", size: "450 KB", date: "Yesterday", type: "docx" }
+        { id: 1, name: "Neuro_Connect_Vol4.pdf", size: "14.2 MB", date: "Oct 24, 2023", type: "pdf" },
+        { id: 2, name: "Synaptic_Response_Data.csv", size: "2.8 MB", date: "Nov 02, 2023", type: "csv" },
+        { id: 3, name: "Abstract_Draft_Final.docx", size: "450 KB", date: "Yesterday", type: "docx" }
       ]);
+    }
+
+    const savedSelection = localStorage.getItem(`reso_selected_${id}`);
+    if (savedSelection) {
+      try {
+        const parsed = JSON.parse(savedSelection);
+        setSelectedNodeIds(new Set(parsed));
+      } catch (e) { console.error("Failed to load selected nodes"); }
     }
 
     const bg = document.querySelector('.bg-fixed-image') as HTMLElement;
@@ -71,18 +79,83 @@ export default function ResoclassDetailPage() {
     return () => document.removeEventListener('mousemove', handleMouseMove);
   }, [id]);
 
-  const handleFileUpload = (newFiles: FileList | File[]) => {
-    const assets = Array.from(newFiles).map(file => ({
-      name: file.name,
-      size: (file.size / (1024 * 1024)).toFixed(1) + " MB",
-      date: new Date().toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' }),
-      type: file.name.split('.').pop()?.toLowerCase() || 'file'
-    }));
+  const handleFileUpload = async (newFiles: FileList | File[]) => {
+    const formData = new FormData();
+    const filesArray = Array.from(newFiles);
     
-    const updated = [...files, ...assets];
-    setFiles(updated);
-    localStorage.setItem(`reso_assets_${id}`, JSON.stringify(updated));
+    // Optimistically add files to state with loading status if needed, 
+    // but for simplicity we just upload then update state.
+    const uploadedAssets = [];
+    
+    for (const file of filesArray) {
+      const data = new FormData();
+      data.append('file', file);
+      data.append('content_type', 'theory');
+      
+      try {
+        const res = await fetch('http://localhost:8000/upload', {
+          method: 'POST',
+          body: data
+        });
+        
+        if (res.ok) {
+          const result = await res.json();
+          // Extract node_id and create asset object
+          uploadedAssets.push({
+            id: result.id, // the node_id
+            name: file.name,
+            size: (file.size / (1024 * 1024)).toFixed(1) + " MB",
+            date: new Date().toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' }),
+            type: file.name.split('.').pop()?.toLowerCase() || 'file'
+          });
+        } else {
+          console.error(`Failed to upload ${file.name}`);
+        }
+      } catch (e) {
+        console.error(`Upload error for ${file.name}:`, e);
+      }
+    }
+    
+    if (uploadedAssets.length > 0) {
+      const updated = [...files, ...uploadedAssets];
+      setFiles(updated);
+      localStorage.setItem(`reso_assets_${id}`, JSON.stringify(updated));
+    }
   };
+
+  const handleDeleteFile = (fileId: number | string) => {
+    if (confirm("Are you sure you want to delete this file from the class?")) {
+      const updated = files.filter(f => String(f.id) !== String(fileId));
+      setFiles(updated);
+      localStorage.setItem(`reso_assets_${id}`, JSON.stringify(updated));
+      
+      // Remove from selected
+      const newSelected = new Set(Array.from(selectedNodeIds).filter(id => String(id) !== String(fileId)));
+      setSelectedNodeIds(newSelected as Set<any>);
+    }
+  };
+
+  const toggleFileSelection = (fileId: number | string) => {
+    const newSelected = new Set(selectedNodeIds);
+    let found = false;
+    for (let item of newSelected) {
+      if (String(item) === String(fileId)) {
+        newSelected.delete(item);
+        found = true;
+        break;
+      }
+    }
+    if (!found) {
+      newSelected.add(fileId as any);
+    }
+    setSelectedNodeIds(newSelected);
+  };
+
+  useEffect(() => {
+    if (id) {
+      localStorage.setItem(`reso_selected_${id}`, JSON.stringify(Array.from(selectedNodeIds)));
+    }
+  }, [selectedNodeIds, id]);
 
   const onDrop = (e: React.DragEvent) => {
     e.preventDefault();
@@ -91,12 +164,18 @@ export default function ResoclassDetailPage() {
   };
 
   const handleGenerate = async () => {
+    if (selectedNodeIds.size === 0) {
+      alert("Please select at least one file to generate content from. The generation scope is strictly constrained to your selected files.");
+      return;
+    }
+    
     setIsGenerating(true);
     setGeneratedContent(null);
     try {
+      const nodesQuery = Array.from(selectedNodeIds).join(',');
       const endpoint = mode === "quiz" 
-        ? `http://localhost:5000/quiz/1`
-        : `http://localhost:5000/exercises/1`;
+        ? `http://localhost:8000/quiz/0?node_ids=${nodesQuery}`
+        : `http://localhost:8000/exercises/0?node_ids=${nodesQuery}`;
       
       const res = await fetch(endpoint);
       const data = await res.json();
@@ -462,15 +541,30 @@ export default function ResoclassDetailPage() {
                           files.map((file, idx) => {
                             const style = getIcon(file.type);
                             return (
-                              <div key={idx} className="glass-panel-hover p-4 rounded-2xl border border-white/5 flex items-center gap-4 group cursor-pointer animate-in fade-in slide-in-from-bottom-2 duration-300">
-                                <div className={`w-10 h-10 rounded-xl flex items-center justify-center border ${style.color}`}>
-                                  <span className="material-symbols-outlined text-xl">{style.icon}</span>
+                              <div 
+                                key={idx} 
+                                className={`group bg-white/5 rounded-2xl border p-4 flex items-center justify-between cursor-pointer transition-all duration-300
+                                  ${Array.from(selectedNodeIds).some(id => String(id) === String(file.id)) ? 'border-primary/50 shadow-[0_0_15px_rgba(76,174,84,0.15)] bg-white/10' : 'border-white/10 hover:bg-white/10'}`}
+                                onClick={() => toggleFileSelection(file.id)}
+                              >
+                                <div className="flex items-center gap-4">
+                                  <div className={`w-6 h-6 rounded border flex items-center justify-center transition-colors ${Array.from(selectedNodeIds).some(id => String(id) === String(file.id)) ? 'bg-primary border-primary text-white' : 'border-white/20'}`}>
+                                    {Array.from(selectedNodeIds).some(id => String(id) === String(file.id)) && <span className="material-symbols-outlined text-sm">check</span>}
+                                  </div>
+                                  <div className={`w-10 h-10 rounded-xl flex items-center justify-center border ${style.color}`}>
+                                    <span className="material-symbols-outlined text-xl">{style.icon}</span>
+                                  </div>
+                                  <div className="flex-1">
+                                    <div className="text-xs font-bold text-white mb-0.5 truncate max-w-[300px]">{file.name}</div>
+                                    <div className="text-[9px] text-white/40 uppercase tracking-widest font-bold">{file.size} • {file.date}</div>
+                                  </div>
                                 </div>
-                                <div className="flex-1">
-                                  <div className="text-xs font-bold text-white mb-0.5 truncate max-w-[300px]">{file.name}</div>
-                                  <div className="text-[9px] text-white/40 uppercase tracking-widest font-bold">{file.size} • {file.date}</div>
-                                </div>
-                                <span className="material-symbols-outlined text-white/20 group-hover:text-primary transition-colors">download</span>
+                                <button 
+                                  onClick={(e) => { e.stopPropagation(); handleDeleteFile(file.id); }}
+                                  className="w-8 h-8 rounded-lg flex items-center justify-center bg-red-500/10 text-red-400 opacity-0 group-hover:opacity-100 transition-opacity hover:bg-red-500 hover:text-white"
+                                >
+                                  <span className="material-symbols-outlined text-sm">delete</span>
+                                </button>
                               </div>
                             );
                           })

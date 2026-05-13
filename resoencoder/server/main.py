@@ -92,6 +92,8 @@ class MasteryUpdateRequest(BaseModel):
 class ChatRequest(BaseModel):
     message: str
     user_id: Optional[str] = None
+    room_id: Optional[str] = None
+    node_ids: Optional[str] = None
 
 class RoomCreateRequest(BaseModel):
     name: str
@@ -113,6 +115,10 @@ class FeedbackRequest(BaseModel):
     rating: int  # 1 (thumbs up) or -1 (thumbs down)
     user_id: str = "anonymous"
     comment: str = ""
+
+class GraphPublishRequest(BaseModel):
+    node_ids: List[int]
+    room_id: str
 
 # =============================================================================
 # In-Memory Stores (dev mode — production should use Supabase)
@@ -418,10 +424,11 @@ async def ingest_text(request: IngestRequest):
 # =============================================================================
 
 @app.get("/graph")
-async def get_graph():
+async def get_graph(room_id: Optional[str] = None, node_ids: Optional[str] = None):
     """
-    Return the entire graph structure for react-force-graph-3d.
-    Returns a demo structure if the graph is empty.
+    Return the graph structure.
+    If room_id is provided, filters for nodes shared with that room.
+    If node_ids is provided (comma-separated), filters for those specific nodes.
     """
     if not engine:
         raise HTTPException(status_code=503, detail="Engine not initialized")
@@ -431,34 +438,74 @@ async def get_graph():
     nodes = []
     links = []
     
+    # Track which nodes we're including to filter links
+    included_nodes = set()
+    
     for node_id in G.nodes():
         node_attr = G.nodes[node_id]
-        content_type = node_attr.get('type', 'theory')
+        metadata = node_attr.get('metadata', {})
         
+        # Room filtering logic
+        if room_id:
+            allowed_rooms = [r.strip() for r in room_id.split(',')]
+            shared_rooms = metadata.get('rooms', [])
+            if not any(r in shared_rooms for r in allowed_rooms):
+                continue
+                
+        # Specific nodes filtering logic
+        if node_ids:
+            allowed_ids = [str(n).strip() for n in node_ids.split(',')]
+            if str(node_id) not in allowed_ids:
+                continue
+        
+        content_type = node_attr.get('type', 'theory')
         group_map = {'theory': 1, 'exercise': 2, 'code': 3, 'example': 4}
         group = group_map.get(content_type, 1)
         
-        # Extract band info if available
-        band = node_attr.get('metadata', {}).get('resonance_band', 'unknown')
+        band = metadata.get('resonance_band', 'unknown')
         
         nodes.append({
             "id": int(node_id),
             "type": content_type,
             "group": group,
             "val": 15,
-            "label": node_attr.get('metadata', {}).get('filename',
-                     node_attr.get('metadata', {}).get('title', f"Node {node_id}")),
+            "label": metadata.get('filename',
+                     metadata.get('title', f"Node {node_id}")),
             "band": band
         })
+        included_nodes.add(node_id)
         
     for u, v, data in G.edges(data=True):
-        links.append({
-            "source": int(u),
-            "target": int(v),
-            "value": float(data.get('weight', 0.5))
-        })
+        if u in included_nodes and v in included_nodes:
+            links.append({
+                "source": int(u),
+                "target": int(v),
+                "value": float(data.get('weight', 0.5))
+            })
     
     return {"nodes": nodes, "links": links}
+
+@app.post("/graph/publish")
+async def publish_to_room(request: GraphPublishRequest):
+    """Tag specific nodes for a specific room."""
+    if not engine:
+        raise HTTPException(status_code=503, detail="Engine not initialized")
+    
+    try:
+        # Convert int IDs to strings for the engine
+        str_node_ids = [str(nid) for nid in request.node_ids]
+        success = engine.tag_nodes(str_node_ids, request.room_id)
+        
+        if success:
+            # Persist the change
+            engine.save_state()
+            return {"status": "success", "message": f"Nodes {request.node_ids} shared with room {request.room_id}"}
+        else:
+            raise HTTPException(status_code=400, detail="Failed to tag nodes. Some nodes may not exist.")
+            
+    except Exception as e:
+        logger.error(f"Publish failed: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
 
 @app.get("/stats")
 async def get_stats():
@@ -543,12 +590,26 @@ async def post_broadcast(payload: Dict[str, Any]):
 # =============================================================================
 
 @app.get("/quiz/{node_id}")
-async def get_quiz(node_id: int, num_questions: int = 5):
-    """Generate a quiz for a specific content node."""
+async def get_quiz(node_id: str, num_questions: int = 5, node_ids: Optional[str] = None):
+    """Generate a quiz for a specific content node or multiple nodes."""
     if not engine:
         raise HTTPException(status_code=503, detail="Engine not initialized")
     try:
-        quiz_data = await engine.generate_quiz(node_id, num_questions=num_questions)
+        if node_ids:
+            target_ids = []
+            for nid in node_ids.split(','):
+                nid = nid.strip()
+                try:
+                    target_ids.append(int(nid))
+                except ValueError:
+                    target_ids.append(nid)
+        else:
+            try:
+                target_ids = [int(node_id)]
+            except ValueError:
+                target_ids = [node_id]
+            
+        quiz_data = await engine.generate_quiz(target_ids if len(target_ids) > 1 else target_ids[0], num_questions=num_questions)
         return quiz_data
     except Exception as e:
         # Graceful fallback: return empty quiz instead of 500
@@ -565,12 +626,26 @@ async def get_qcm(node_id: int):
     return await get_quiz(node_id, num_questions=5)
 
 @app.get("/exercises/{node_id}")
-async def get_exercises(node_id: int, num_exercises: int = 3):
-    """Generate exercises for a specific content node."""
+async def get_exercises(node_id: str, num_exercises: int = 3, node_ids: Optional[str] = None):
+    """Generate exercises for a specific content node or multiple nodes."""
     if not engine:
         raise HTTPException(status_code=503, detail="Engine not initialized")
     try:
-        exercises = await engine.generate_exercises(node_id, num_exercises=num_exercises)
+        if node_ids:
+            target_ids = []
+            for nid in node_ids.split(','):
+                nid = nid.strip()
+                try:
+                    target_ids.append(int(nid))
+                except ValueError:
+                    target_ids.append(nid)
+        else:
+            try:
+                target_ids = [int(node_id)]
+            except ValueError:
+                target_ids = [node_id]
+            
+        exercises = await engine.generate_exercises(target_ids if len(target_ids) > 1 else target_ids[0], num_exercises=num_exercises)
         return {"id": node_id, "exercises": exercises}
     except Exception as e:
         print(f"Exercise generation failed for node {node_id}: {e}")
@@ -647,7 +722,7 @@ async def chat(request: ChatRequest):
         raise HTTPException(status_code=400, detail="Message is required")
         
     try:
-        response = await engine.chat(request.message, student_id=request.user_id)
+        response = await engine.chat(request.message, student_id=request.user_id, room_id=request.room_id, node_ids=request.node_ids)
         return response
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))

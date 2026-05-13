@@ -51,7 +51,7 @@ export default function CombinedNeuralMapPage() {
       try {
         // In a real application, you would pass the selected IDs to the backend
         // e.g. fetch(`${API_URL}/graph?classes=${selectedIds.join(',')}`)
-        const graphRes = await fetch(`${API_URL}/graph`);
+        const graphRes = await fetch(`${API_URL}/graph?room_id=${selectedIds.join(',')}`);
         let graph: GraphData = { nodes: [], links: [] };
         if (graphRes.ok) {
           const rawGraph = await graphRes.json();

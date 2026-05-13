@@ -29,7 +29,7 @@ export default function StudentDashboard() {
   const [status, setStatus] = useState({ online: false, nodes: 0, latency: 0 });
   const [isLoading, setIsLoading] = useState(true);
 
-  const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000';
+  const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
 
   // Auth Guard
   useEffect(() => {

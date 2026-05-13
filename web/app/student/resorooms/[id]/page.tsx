@@ -103,31 +103,24 @@ export default function StudentResoroomResonancePage() {
 
   // Update graph data when files change
   useEffect(() => {
-    // Generate local private graph data from unique files only
-    const uniqueFiles: any[] = [];
-    const seenNames = new Set();
-    
-    files.forEach(f => {
-      if (!seenNames.has(f.name)) {
-        seenNames.add(f.name);
-        uniqueFiles.push(f);
+    let url = `http://localhost:8000/graph?room_id=${id}`;
+    if (selectedFiles.size > 0) {
+      const selectedIds = Array.from(selectedFiles).map(idx => files[idx as number]?.id).filter(Boolean).join(',');
+      if (selectedIds) {
+        url += `&node_ids=${selectedIds}`;
       }
-    });
-
-    const localNodes = uniqueFiles.map((f, i) => ({
-      id: i,
-      label: f.name,
-      val: 15,
-      color: '#4cae54'
-    }));
+    }
     
-    const localLinks = uniqueFiles.length > 1 ? uniqueFiles.slice(1).map((_, i) => ({
-      source: 0,
-      target: i + 1
-    })) : [];
-
-    setGraphData({ nodes: localNodes as any, links: localLinks as any });
-  }, [files]);
+    // Fetch the shared graph from the backend using the room_id
+    fetch(url)
+      .then(res => res.json())
+      .then(data => {
+        if (data.nodes && data.links) {
+          setGraphData(data);
+        }
+      })
+      .catch(e => console.error("Failed to load shared graph for room", e));
+  }, [files, id, selectedFiles]);
 
   const toggleFile = (idx: number) => {
     const next = new Set(selectedFiles);
@@ -141,17 +134,54 @@ export default function StudentResoroomResonancePage() {
     else setSelectedFiles(new Set(files.map((_, i) => i)));
   };
 
-  const handleSendMessage = () => {
+  const handleSendMessage = async () => {
     if (!chatInput.trim()) return;
-    setMessages([...messages, { role: 'user', content: chatInput }]);
+    const newMessage = { role: 'user' as const, content: chatInput };
+    setMessages(prev => [...prev, newMessage]);
     setChatInput('');
-    setTimeout(() => {
-      setMessages(prev => [...prev, { role: 'assistant', content: 'Analyzing selected sources... Synthesis in progress.' }]);
-    }, 1000);
+    setIsGenerating(true);
+
+    try {
+      const selectedIds = Array.from(selectedFiles).map(idx => files[idx as number]?.id).filter(Boolean).join(',');
+
+      const res = await fetch('http://localhost:8000/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ 
+          message: chatInput, 
+          room_id: id,
+          ...(selectedIds ? { node_ids: selectedIds } : {})
+        })
+      });
+      const data = await res.json();
+      
+      let displayContent = data.response || "Synthesis failed to return an output.";
+      try {
+        const parsed = JSON.parse(displayContent);
+        if (parsed.answer) displayContent = parsed.answer;
+        else if (parsed.response) displayContent = parsed.response;
+        else if (parsed.content) displayContent = parsed.content;
+      } catch (e) {
+        // Not JSON, just display the text
+      }
+      
+      setMessages(prev => [...prev, { 
+        role: 'assistant', 
+        content: displayContent
+      }]);
+    } catch (e) {
+      console.error(e);
+      setMessages(prev => [...prev, { 
+        role: 'system', 
+        content: 'Error: Could not connect to Resonance Engine.' 
+      }]);
+    } finally {
+      setIsGenerating(false);
+    }
   };
 
-  const handleDeleteFile = (idx: number) => {
-    const updated = files.filter((_, i) => i !== idx);
+  const handleDeleteFile = (idx: number | string) => {
+    const updated = files.filter(f => String(f.id) !== String(idx));
     setFiles(updated);
     localStorage.setItem(`reso_assets_room_${id}`, JSON.stringify(updated));
     // Also remove from selection if it was there
@@ -172,7 +202,11 @@ export default function StudentResoroomResonancePage() {
         date: 'À l\'instant'
       };
       setGeneratedItems([newItem, ...generatedItems]);
-      if (type === 'quiz') router.push(`/student/quiz?node=${id}`);
+      
+      if (type === 'quiz') {
+        const nodesQuery = Array.from(selectedFiles).join(',');
+        router.push(`/student/quiz?node=${id}&node_ids=${nodesQuery}`);
+      }
     }, 2000);
   };
 
@@ -366,6 +400,7 @@ export default function StudentResoroomResonancePage() {
                         linkDirectionalParticles={3}
                         linkDirectionalParticleSpeed={0.005}
                         nodeLabel={(node: any) => node.label}
+                        linkLabel={(link: any) => `Resonance Score: ${Number(link.value || 0).toFixed(2)}`}
                       />
                       <div className="absolute bottom-8 right-8 glass-panel px-4 py-2 rounded-xl text-[9px] font-black uppercase tracking-widest text-primary border-primary/20">Spatial Map Active</div>
                     </>

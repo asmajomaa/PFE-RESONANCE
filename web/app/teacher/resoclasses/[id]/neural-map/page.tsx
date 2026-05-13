@@ -44,13 +44,24 @@ export default function TeacherClassNeuralMapPage() {
   const [isGenerated, setIsGenerated] = useState(false);
 
   const [status, setStatus] = useState({ online: true, nodes: 0, latency: 0.2 });
-  const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000';
+  const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
 
   const handleGenerateGraph = async () => {
     setLoading(true);
     setIsGenerated(true);
     try {
-      const graphRes = await fetch(`${API_URL}/graph`);
+      const savedSelection = localStorage.getItem(`reso_selected_${id}`);
+      let queryParams = "";
+      if (savedSelection) {
+        try {
+          const parsed = JSON.parse(savedSelection);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            queryParams = `?node_ids=${parsed.join(',')}`;
+          }
+        } catch (e) { console.error(e); }
+      }
+      
+      const graphRes = await fetch(`${API_URL}/graph${queryParams}`);
       let graph: GraphData = { nodes: [], links: [] };
       if (graphRes.ok) {
         const rawGraph = await graphRes.json();
@@ -130,6 +141,37 @@ export default function TeacherClassNeuralMapPage() {
     }
   };
 
+  const handleShareWithClass = async () => {
+    if (graphData.nodes.length === 0) {
+      alert("No nodes to share. Please generate the graph first.");
+      return;
+    }
+    
+    setLoading(true);
+    try {
+      const nodeIds = graphData.nodes.map(n => n.id);
+      const res = await fetch(`${API_URL}/graph/publish`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          node_ids: nodeIds,
+          room_id: id // This is the classroom ID from params
+        })
+      });
+      
+      if (res.ok) {
+        alert(`Successfully shared ${nodeIds.length} concepts with this class! Students can now access this neural map.`);
+      } else {
+        const errData = await res.json();
+        alert(`Sharing failed: ${errData.detail || 'Unknown error'}`);
+      }
+    } catch (err) {
+      alert("Failed to connect to Resonance Engine for sharing.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const nodeCount = graphData.nodes.length;
 
   return (
@@ -186,6 +228,17 @@ export default function TeacherClassNeuralMapPage() {
                   <span className="text-white/30 text-xs font-bold uppercase tracking-widest">ID: #SYN-{id?.toString().slice(-4) || '992-X'}</span>
                 </div>
                 <div className="flex items-center gap-4">
+                  <button 
+                    onClick={handleShareWithClass}
+                    disabled={loading || graphData.nodes.length === 0}
+                    className={`px-4 py-2 border rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${
+                      loading || graphData.nodes.length === 0 
+                      ? "opacity-50 cursor-not-allowed bg-white/5 border-white/10 text-white/40" 
+                      : "bg-primary/20 hover:bg-primary/30 border-primary/40 text-primary"
+                    }`}
+                  >
+                    {loading ? "Stitching..." : "Share with Class"}
+                  </button>
                   <UserDropdown />
                 </div>
               </div>

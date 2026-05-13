@@ -44,12 +44,12 @@ export default function StudentClassNeuralMapPage() {
   const [broadcastAlert, setBroadcastAlert] = useState<{label: string, teacher: string} | null>(null);
 
   const [status, setStatus] = useState({ online: true, nodes: 0, latency: 0.2 });
-  const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000';
+  const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
 
   useEffect(() => {
     const fetchData = async () => {
       try {
-        const graphRes = await fetch(`${API_URL}/graph`);
+        const graphRes = await fetch(`${API_URL}/graph?room_id=${id}`);
         let graph: GraphData = { nodes: [], links: [] };
         if (graphRes.ok) {
           const rawGraph = await graphRes.json();

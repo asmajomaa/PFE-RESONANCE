@@ -633,6 +633,7 @@ class ResonanceEngine:
                     'title': meta.get('title', f"Material {nid}"),
                     'type': meta.get('content_type', 'content'),
                     'description': meta.get('subject', 'Educational material'),
+                    'key_concepts': meta.get('tags', []),
                     'metadata': meta
                 })
             
@@ -644,11 +645,19 @@ class ResonanceEngine:
             ]
             path_strength = np.mean(edge_strengths) if edge_strengths else 0.0
             
+            # Estimate time (15 mins per theory node, 30 per exercise)
+            total_time = 0
+            for step in steps:
+                step_time = 30 if step['type'] == 'exercise' else 15
+                step['estimated_time'] = step_time
+                total_time += step_time
+
             return {
                 'success': True,
                 'learning_path': {
                     'path_length': len(path),
                     'path_strength': float(path_strength),
+                    'total_estimated_time': total_time,
                     'steps': steps
                 }
             }
@@ -669,6 +678,55 @@ class ResonanceEngine:
             max_steps
         )
 
+    def create_study_plan(
+        self,
+        starting_nodes: List[int],
+        learning_goals: List[str],
+        time_available: int = 60
+    ) -> Dict[str, Any]:
+        """
+        Create a multi-session study plan based on available time and goals.
+        Satisfies the interface expected by run_demo.py.
+        """
+        try:
+            # For the demo, we'll generate paths for each goal and group them into sessions
+            sessions = []
+            coverage = 0.0
+            total_nodes = len(self.graph.graph.nodes())
+            
+            if not starting_nodes:
+                return {"success": False, "error": "No starting nodes provided"}
+                
+            start_node = starting_nodes[0]
+            
+            for i, goal in enumerate(learning_goals):
+                path_res = self.generate_learning_path(start_node, [goal])
+                if path_res['success']:
+                    path = path_res['learning_path']
+                    sessions.append({
+                        'session_number': i + 1,
+                        'goal': f"Master {goal}",
+                        'estimated_time': path['total_estimated_time'],
+                        'steps': path['steps']
+                    })
+                    coverage += len(path['steps']) / max(1, total_nodes)
+            
+            # Cap coverage at 1.0
+            coverage = min(1.0, coverage)
+            
+            return {
+                'success': True,
+                'study_plan': {
+                    'sessions': sessions,
+                    'coverage': coverage,
+                    'confidence_score': 0.85, # Default confidence for the plan
+                    'total_estimated_time': sum(s['estimated_time'] for s in sessions)
+                }
+            }
+        except Exception as e:
+            logger.error(f"Failed to create study plan: {e}")
+            return {'success': False, 'error': str(e)}
+
     # =========================================================================
     # STUDENT ANALYSIS & ASSESSMENT
     # =========================================================================
@@ -676,7 +734,7 @@ class ResonanceEngine:
     def analyze_student_understanding(
         self, 
         answer: str, 
-        context_node_id: Optional[int] = None,
+        context: Optional[Union[int, str, Dict[str, Any]]] = None,
         context_text: Optional[str] = None
     ) -> Dict[str, Any]:
         """
@@ -704,12 +762,14 @@ class ResonanceEngine:
             answer_sig = self.encoder.encode_text(answer)
             
             # Get lesson signature
-            if context_node_id is not None and context_node_id in self.graph.graph.nodes():
-                lesson_node = self.graph.get_node(context_node_id)
+            lesson_sig = None
+            if isinstance(context, int):
+                lesson_node = self.graph.get_node(context)
                 lesson_sig = lesson_node.get('signature', lesson_node)
-            else:
-                # Fallback: search by topic text
-                lookup_text = context_text or "educational content"
+            elif isinstance(context, dict) and 'expected_answer' in context:
+                lesson_sig = self.encoder.encode_text(context['expected_answer'])
+            elif isinstance(context, str) or context_text:
+                lookup_text = context if isinstance(context, str) else context_text
                 if self.encoder.text_model is not None:
                     lookup_vector = self.encoder.text_model.encode(lookup_text)
                 else:
@@ -743,7 +803,9 @@ class ResonanceEngine:
                 'understanding_level': float(res['strength']),
                 'semantic_resonance': float(res.get('semantic_score', 0)),
                 'structural_resonance': float(res.get('frequency_score', 0)),
-                'feedback': feedback
+                'feedback': feedback,
+                'feedback_recommendations': [feedback],
+                'improvement_suggestions': []  # Could be populated from resonant nodes
             }
         except Exception as e:
             logger.error(f"Failed to analyze student understanding: {e}")
@@ -791,7 +853,7 @@ class ResonanceEngine:
 
     async def generate_quiz(
         self, 
-        node_id: int, 
+        node_id: Union[int, List[int]], 
         num_questions: int = 3
     ) -> Dict[str, Any]:
         """
@@ -800,15 +862,29 @@ class ResonanceEngine:
         """
         title = f'Material {node_id}'
         try:
-            node = self.get_material(node_id)
-            content = node.get('content', '')
-            title = node.get('metadata', {}).get('title', title)
+            if isinstance(node_id, list):
+                contents = []
+                titles = []
+                band = 'fundamental'
+                for nid in node_id:
+                    node = self.get_material(nid)
+                    if node and node.get('content'):
+                        contents.append(node.get('content', ''))
+                    node_title = node.get('metadata', {}).get('title') if node else None
+                    if node_title and node_title not in titles:
+                        titles.append(node_title)
+                content = "\n\n---\n\n".join(contents)
+                title = " & ".join(titles) if titles else f"Multi-source ({len(node_id)} materials)"
+            else:
+                node = self.get_material(node_id)
+                content = node.get('content', '') if node else ''
+                title = node.get('metadata', {}).get('title', title) if node else title
+                band = node.get('metadata', {}).get('resonance_band', 'fundamental') if node else 'fundamental'
             
             if not content:
-                questions = self.tuner.generate_quiz(node_id, num_questions=num_questions)
+                questions = self.tuner.generate_quiz(node_id[0] if isinstance(node_id, list) else node_id, num_questions=num_questions)
             else:
                 try:
-                    band = node.get('metadata', {}).get('resonance_band', 'fundamental')
                     res = await self.generator.generate_quiz(content, band, num_questions=num_questions)
                     
                     if hasattr(res, 'content') and hasattr(res.content, 'questions'):
@@ -831,7 +907,7 @@ class ResonanceEngine:
 
     async def generate_exercises(
         self, 
-        node_id: int, 
+        node_id: Union[int, List[int]], 
         num_exercises: int = 3
     ) -> List[Dict[str, Any]]:
         """
@@ -839,12 +915,22 @@ class ResonanceEngine:
         Aligned with Use Case: 'Complete Quizzes & Exercises'.
         """
         try:
-            node = self.get_material(node_id)
-            content = node.get('content', '')
+            if isinstance(node_id, list):
+                contents = []
+                band = 'procedural'
+                for nid in node_id:
+                    node = self.get_material(nid)
+                    if node and node.get('content'):
+                        contents.append(node.get('content', ''))
+                content = "\n\n---\n\n".join(contents)
+            else:
+                node = self.get_material(node_id)
+                content = node.get('content', '') if node else ''
+                band = node.get('metadata', {}).get('resonance_band', 'procedural') if node else 'procedural'
+                
             if not content:
-                return self.tuner.generate_exercises(node_id, num_exercises=num_exercises)
+                return self.tuner.generate_exercises(node_id[0] if isinstance(node_id, list) else node_id, num_exercises=num_exercises)
             
-            band = node.get('metadata', {}).get('resonance_band', 'procedural')
             exercises = []
             for i in range(num_exercises):
                 try:
@@ -979,14 +1065,15 @@ class ResonanceEngine:
             
             return {
                 "success": True,
-                "visualization_data": {
-                    "nodes": nodes,
-                    "links": links,
+                "data": {
+                    "field_nodes": nodes,
+                    "connections": links,
                     "center": str(center_node_id),
-                    "statistics": {
+                    "metrics": {
                         "nodes_count": len(nodes),
                         "links_count": len(links),
-                        "avg_resonance": avg_resonance
+                        "avg_strength": avg_resonance,
+                        "field_radius": hops
                     }
                 }
             }
@@ -1077,7 +1164,32 @@ class ResonanceEngine:
         except Exception as e:
             logger.error(f"Failed to save engine: {e}")
             return False
-     
+    def tag_nodes(self, node_ids: List[str], room_id: str) -> bool:
+        """
+        Tags specific nodes with a room ID for sharing.
+        
+        Args:
+            node_ids: List of node IDs to tag
+            room_id: The ID of the room to share with
+            
+        Returns:
+            bool: Success status
+        """
+        try:
+            for node_id in node_ids:
+                if node_id in self.graph.nodes:
+                    node_data = self.graph.nodes[node_id]
+                    if 'rooms' not in node_data.metadata:
+                        node_data.metadata['rooms'] = []
+                    if room_id not in node_data.metadata['rooms']:
+                        node_data.metadata['rooms'].append(room_id)
+            
+            logger.info(f"[OK] Tagged {len(node_ids)} nodes with room_id: {room_id}")
+            return True
+        except Exception as e:
+            logger.error(f"Failed to tag nodes: {e}")
+            return False
+
     def load(self, directory: str) -> bool:
         """
         Load engine state (graph) from directory.
@@ -1130,8 +1242,12 @@ class ResonanceEngine:
                 'graph_threshold': self.graph_threshold,
                 'device': self.device
             },
-            'statistics': {
-                **graph_stats,
+            'performance_metrics': {
+                'graph_nodes': graph_stats.get('nodes', 0),
+                'graph_edges': graph_stats.get('edges', 0),
+                'graph_density': graph_stats.get('density', 0.0),
+                'avg_resonance': graph_stats.get('avg_degree', 0.0),
+                'content_processed': graph_stats.get('nodes', 0),
                 'vector_db_size': getattr(self.vector_db, 'count', lambda: 0)()
             }
         }
@@ -1148,12 +1264,30 @@ class ResonanceEngine:
     # AGENTIC CHAT & REASONING
     # =========================================================================
 
-    async def chat(self, message: str, student_id: Optional[str] = None) -> Dict[str, Any]:
+    async def chat(self, message: str, student_id: Optional[str] = None, room_id: Optional[str] = None, node_ids: Optional[str] = None) -> Dict[str, Any]:
         """
         Interactive pedagogical chat using the ReAct orchestrator.
         Automatically updates student mastery if student_id is provided.
         """
         try:
+            self._active_room_id = room_id
+            
+            # Context ingestion from selected nodes
+            if node_ids:
+                allowed_ids = [str(n).strip() for n in node_ids.split(',') if n.strip()]
+                context_texts = []
+                for nid in allowed_ids:
+                    try:
+                        node_data = self.graph.get_node(int(nid))
+                        if node_data and 'content' in node_data:
+                            context_texts.append(node_data['content'])
+                    except ValueError:
+                        pass
+                
+                if context_texts:
+                    context_block = "\n\n---\n\n".join(context_texts)
+                    message = f"Please use the following context from the selected files to answer the user's question:\n\n{context_block}\n\nUser Question: {message}"
+                    
             # We use a context capture to track which nodes the agent actually looked at
             self.orchestrator.memory = [] # Reset memory for fresh reasoning
             response = await self.orchestrator.reason(message)
@@ -1263,19 +1397,36 @@ class ResonanceEngine:
     
     async def _agent_tool_search_graph(self, query: str) -> str:
         """Real tool for agent to search the graph."""
-        results = self.query(query, top_k=3)
+        results = self.query(query, top_k=10)
         if not results:
             return "No relevant concepts found in the current graph."
         
         formatted = []
+        active_room = getattr(self, '_active_room_id', None)
+        
         for r in results:
             node_id_raw = r.get('node_id')
             if node_id_raw is None:
                 continue
             node_id = int(node_id_raw)
+            
+            # Filter by room_id if set
+            if active_room:
+                node_data = self.graph.get_node(node_id)
+                meta = node_data.get('metadata', {}) if node_data else {}
+                shared_rooms = meta.get('rooms', [])
+                if active_room not in shared_rooms:
+                    continue
+                    
             connections = self.graph.get_node_connections(node_id)
             formatted.append(f"Node {node_id}: {r.get('text', '')[:100]}... Connections: {len(connections)}")
-        
+            
+            if len(formatted) >= 3:
+                break
+                
+        if not formatted:
+            return "No relevant concepts found accessible in this class."
+            
         return "GRAPH_RESULTS: " + " | ".join(formatted)
 
     async def _agent_tool_synthesize_lesson(self, concept: str, evidence: List[str]) -> Dict[str, Any]:

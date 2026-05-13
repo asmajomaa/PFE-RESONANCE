@@ -23,6 +23,7 @@ function QuizContent() {
   const { token, user } = useAuth();
   const searchParams = useSearchParams();
   const nodeId = searchParams.get('node') || '0';
+  const nodeIdsParam = searchParams.get('node_ids') || '';
 
   const [questions, setQuestions] = useState<QuizQuestion[]>([]);
   const [loading, setLoading] = useState(true);
@@ -57,7 +58,8 @@ function QuizContent() {
   useEffect(() => {
     const fetchQuiz = async () => {
       try {
-        const data = await api.get(`/quiz/${nodeId}`, { token });
+        const query = nodeIdsParam ? `?node_ids=${nodeIdsParam}` : '';
+        const data = await api.get(`/quiz/${nodeId}${query}`, { token });
         if (data.questions && data.questions.length > 0) {
           // Map backend response to our format
           const mapped: QuizQuestion[] = data.questions.map((q: any, idx: number) => {
