@@ -105,14 +105,12 @@ export default function FacultyLoginPage() {
 
       {/* Header: Consistent with Hero/Landing Page */}
       <header className="w-full p-6 md:px-12 flex justify-between items-center z-50 shrink-0 backdrop-blur-md bg-surface/10 border-b border-white/5">
-        <div className="flex items-center gap-2.5">
-          <Link href="/" className="flex items-center gap-4 cursor-pointer">
-            <img 
-              alt="Resonance Logo" 
-              className="h-12 w-auto object-contain" 
-              src="https://lh3.googleusercontent.com/aida/ADBb0ujPO1xV8U8fNtkLCpldjB6htjAn_tM2mVqsSxZdMWzkwI_P4wE-14VP7l6E0JPaAzYWcNjFIgbkMwqvk9fQBxQzHIrpmRNJM6uPQwO4v1_Ls-E0LQ_Od1NRkRHZBx3sASjVh5MMXigci0QkHWTMMM9HJ1K0mrPVTyk_1uP78WdEl7UehFR5F0azbFhHCz_aIMR5Xoo78uRQEEJB766HiXMRrfurVjlNpM-FjEir_wTzFikUokCpjBMnpSCaOtXZWjPemryrtJXkOQ" 
-            />
-            <span className="font-headline font-extrabold text-lg tracking-tight text-white">
+        <div className="flex items-center gap-4">
+          <Link href="/" className="flex items-center gap-4 cursor-pointer group">
+            <div className="w-12 h-12 rounded-xl bg-primary/10 flex items-center justify-center border border-primary/20 shadow-[0_0_20px_rgba(76,174,84,0.3)] group-hover:border-primary/40 transition-all">
+              <span className="material-symbols-outlined text-primary text-[28px] animate-spin-slow">hub</span>
+            </div>
+            <span className="font-headline font-extrabold text-xl tracking-tight text-white uppercase drop-shadow-[0_0_8px_rgba(76,174,84,0.4)]">
               Resonance <span className="text-primary text-glow-primary">Engine</span>
             </span>
           </Link>

@@ -43,6 +43,7 @@ export default function ClassStatisticsPage() {
   }, []);
 
   const handleDelete = (id: string | number) => {
+    if (!confirm('Delete this resoclass? This will remove it from all students\' dashboards.')) return;
     const updated = resoclasses.filter(c => c.id !== id);
     setResoclasses(updated);
     
@@ -53,6 +54,25 @@ export default function ClassStatisticsPage() {
       const filtered = classes.filter((c: any) => c.id !== id);
       localStorage.setItem('reso_classes', JSON.stringify(filtered));
     }
+
+    // FIX 4: Cascade cleanup — remove all published content for this class
+    const keysToClean = [
+      `reso_assets_${id}`,
+      `reso_selected_${id}`,
+      `reso_published_quiz_${id}`,
+      `reso_published_exercise_${id}`,
+      `graph_teacher_${id}`,
+      `graph_teacher_published_${id}`,
+    ];
+    keysToClean.forEach(k => localStorage.removeItem(k));
+
+    // Write deletion marker for student sync
+    const deletions = JSON.parse(localStorage.getItem('reso_deleted_classes') || '[]');
+    if (!deletions.includes(String(id))) {
+      deletions.push(String(id));
+      localStorage.setItem('reso_deleted_classes', JSON.stringify(deletions));
+    }
+
     setOpenMenuId(null);
   };
 
@@ -68,7 +88,10 @@ export default function ClassStatisticsPage() {
           students: Math.floor(Math.random() * 500),
           syncTrend: Math.floor(Math.random() * 100)
         }));
-        setResoclasses([...INITIAL_CLASSES, ...customClasses]);
+        // FIX: Deduplicate by ID to prevent "same key" warnings if initials are already in saved state
+        const all = [...customClasses];
+        const unique = Array.from(new Map(all.map(item => [item.id, item])).values());
+        setResoclasses(unique);
       } catch (e) {
         console.error("Failed to parse saved classes");
       }

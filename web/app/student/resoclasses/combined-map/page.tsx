@@ -1,12 +1,13 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, Suspense } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import dynamic from "next/dynamic";
 import { useAuth } from "../../../context/AuthContext";
 import UserDropdown from "../../../components/UserDropdown";
 import ProtectedRoute from "../../../components/Auth/ProtectedRoute";
+import StudentSidebar from "../../../components/StudentSidebar";
 
 const ForceGraph3D = dynamic(() => import('react-force-graph-3d'), { ssr: false });
 
@@ -31,7 +32,7 @@ interface GraphData {
   links: GraphLink[];
 }
 
-export default function CombinedNeuralMapPage() {
+function CombinedNeuralMapContent() {
   const searchParams = useSearchParams();
   const idsParam = searchParams.get('ids') || '';
   const selectedIds = idsParam.split(',').filter(Boolean);
@@ -39,72 +40,32 @@ export default function CombinedNeuralMapPage() {
   const { user } = useAuth();
   const [graphData, setGraphData] = useState<GraphData>({ nodes: [], links: [] });
   const [masteryData, setMasteryData] = useState<Record<string, number>>({});
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false); // Don't start loading automatically
+  const [isSynthesized, setIsSynthesized] = useState(false);
   const [error, setError] = useState('');
   const [selectedNode, setSelectedNode] = useState<GraphNode | null>(null);
 
   const [status, setStatus] = useState({ online: true, nodes: 0, latency: 0.2 });
-  const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000';
+  const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
 
   useEffect(() => {
-    const fetchData = async () => {
-      try {
-        // In a real application, you would pass the selected IDs to the backend
-        // e.g. fetch(`${API_URL}/graph?classes=${selectedIds.join(',')}`)
-        const graphRes = await fetch(`${API_URL}/graph?room_id=${selectedIds.join(',')}`);
-        let graph: GraphData = { nodes: [], links: [] };
-        if (graphRes.ok) {
-          const rawGraph = await graphRes.json();
-          
-          // Strict Deduplication by content/label
-          const uniqueNodesMap = new Map();
-          rawGraph.nodes.forEach((node: any) => {
-            const key = (node.label || node.name || String(node.id)).toLowerCase().trim();
-            if (!uniqueNodesMap.has(key)) {
-              uniqueNodesMap.set(key, node);
-            }
-          });
-          
-          graph.nodes = Array.from(uniqueNodesMap.values());
-          const validIds = new Set(graph.nodes.map(n => n.id));
-          
-          // To simulate multi-class complexity, we boost the connections 
-          // between disparate nodes based on the number of classes merged
-          const complexityMultiplier = Math.min(selectedIds.length, 5);
-          
-          graph.links = rawGraph.links
-            .filter((l: any) => validIds.has(l.source) && validIds.has(l.target))
-            .map((link: any) => ({
-              ...link,
-              resonance: Math.min(100, Math.floor((Math.random() * 40) + 50 + (complexityMultiplier * 2)))
-            }));
+    // 1. Check if we are loading a specific saved map
+    const mapId = searchParams.get('map_id');
+    if (mapId) {
+      const saved = localStorage.getItem(`student_saved_map_${mapId}`);
+      if (saved) {
+        try {
+          const parsed = JSON.parse(saved);
+          setGraphData(parsed.graph);
+          setIsSynthesized(true);
+          return;
+        } catch (e) {
+          setError('Failed to load saved multiresoclass connection.');
         }
-
-        let mastery: Record<string, number> = {};
-        if (user?.id) {
-          const masteryRes = await fetch(`${API_URL}/mastery/${user.id}`);
-          if (masteryRes.ok) {
-            mastery = await masteryRes.json();
-          }
-        }
-
-        setMasteryData(mastery);
-        setGraphData(graph);
-      } catch (err) {
-        setError('Resonance Engine Connection Offline');
-      } finally {
-        setLoading(false);
       }
-    };
-
-    if (selectedIds.length > 0) {
-      fetchData();
-    } else {
-      setError('No classes selected to merge.');
-      setLoading(false);
     }
 
-    // Parallax effect
+    // 2. Parallax effect
     const bg = document.querySelector('.bg-fixed-image') as HTMLElement;
     const handleMouseMove = (e: MouseEvent) => {
       const moveX = (e.clientX - window.innerWidth / 2) * 0.003;
@@ -113,7 +74,113 @@ export default function CombinedNeuralMapPage() {
     };
     document.addEventListener('mousemove', handleMouseMove);
     return () => document.removeEventListener('mousemove', handleMouseMove);
-  }, [idsParam, user, API_URL]);
+  }, [searchParams]);
+
+  const handleSynthesize = async () => {
+    if (selectedIds.length < 2) {
+      setError('Select at least 2 classes to synthesize cross-resonance.');
+      return;
+    }
+
+    setLoading(true);
+    setError('');
+
+    try {
+      // STEP 1: Extract node IDs from each selected class's assets
+      // This mirrors the teacher flow: teacher stores file node IDs in reso_assets_{classId}
+      const allNodeIds: (string | number)[] = [];
+      const classAssetMap: Record<string, any[]> = {};
+
+      selectedIds.forEach(classId => {
+        const assetsRaw = localStorage.getItem(`reso_assets_${classId}`);
+        if (assetsRaw) {
+          try {
+            const assets = JSON.parse(assetsRaw);
+            if (Array.isArray(assets)) {
+              classAssetMap[classId] = assets;
+              assets.forEach((asset: any) => {
+                if (asset.id !== undefined && asset.id !== null) {
+                  allNodeIds.push(asset.id);
+                }
+              });
+            }
+          } catch (e) { /* skip corrupt entries */ }
+        }
+
+        // Also check if teacher had specific selections for this class
+        const selectedRaw = localStorage.getItem(`reso_selected_${classId}`);
+        if (selectedRaw) {
+          try {
+            const selected = JSON.parse(selectedRaw);
+            if (Array.isArray(selected)) {
+              selected.forEach((nid: any) => {
+                if (!allNodeIds.includes(nid)) allNodeIds.push(nid);
+              });
+            }
+          } catch (e) { /* skip */ }
+        }
+      });
+
+      // STEP 2: Call the EXACT SAME graph endpoint the teacher uses
+      // GET /graph?node_ids=... — identical pipeline, zero divergence
+      let queryParams = '';
+      if (allNodeIds.length > 0) {
+        queryParams = `?node_ids=${allNodeIds.join(',')}`;
+      } else {
+        // Fallback: if no specific node IDs found, fetch full graph
+        // This matches teacher behavior when no files are selected
+        queryParams = '';
+      }
+
+      const graphRes = await fetch(`${API_URL}/graph${queryParams}`);
+      if (!graphRes.ok) throw new Error('Engine Synthesis Failed');
+      
+      const rawGraph = await graphRes.json();
+      
+      // STEP 3: Deduplication — same logic as teacher neural-map page
+      const uniqueNodesMap = new Map();
+      rawGraph.nodes.forEach((node: any) => {
+        const key = (node.label || node.name || String(node.id)).toLowerCase().trim();
+        if (!uniqueNodesMap.has(key)) uniqueNodesMap.set(key, node);
+      });
+      
+      const nodes = Array.from(uniqueNodesMap.values());
+      const validIds = new Set(nodes.map((n: any) => n.id));
+      
+      // STEP 4: Use engine-generated links as-is — NO artificial cross-links
+      const links = rawGraph.links.filter((l: any) => 
+        validIds.has(l.source) && validIds.has(l.target)
+      );
+
+      const finalGraph = { nodes, links };
+      setGraphData(finalGraph);
+      setIsSynthesized(true);
+
+      // STEP 5: Persist — same storage format as teacher graphs
+      const mapId = Date.now().toString();
+      
+      const joinedClasses = JSON.parse(localStorage.getItem('student_joined_classes') || '[]');
+      const selectedClassNames = joinedClasses
+        .filter((c: any) => selectedIds.includes(String(c.id)))
+        .map((c: any) => c.title);
+
+      const savedMap = {
+        id: mapId,
+        name: `Connection Network: ${selectedClassNames.slice(0, 2).join(' & ')}${selectedClassNames.length > 2 ? '...' : ''}`,
+        classes: selectedClassNames,
+        classIds: selectedIds,
+        graph: finalGraph,
+        timestamp: Date.now()
+      };
+
+      localStorage.setItem(`student_saved_map_${mapId}`, JSON.stringify(savedMap));
+      
+    } catch (err) {
+      setError('Synthesis Engine timed out. Please retry.');
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const nodeCount = graphData.nodes.length;
 
@@ -124,44 +191,7 @@ export default function CombinedNeuralMapPage() {
         <div className="fixed inset-0 bg-[radial-gradient(circle_at_50%_50%,rgba(76,174,84,0.1),transparent_70%)] pointer-events-none -z-10 animate-pulse-slow"></div>
 
         <div className="flex h-screen overflow-hidden">
-          {/* SideNavBar */}
-          <aside className="hidden md:flex flex-col w-72 bg-black/20 border-r border-white/5 relative z-20 backdrop-blur-xl h-full">
-            <div className="flex flex-col h-full py-8">
-              <Link href="/" className="flex items-center gap-4 px-8 mb-10 cursor-pointer group">
-                <div className="w-10 h-10 rounded-xl bg-primary/10 flex items-center justify-center border border-primary/20 shadow-[0_0_15px_rgba(76,174,84,0.2)] group-hover:border-primary/40 transition-all">
-                  <span className="material-symbols-outlined text-primary text-2xl animate-float">blur_on</span>
-                </div>
-                <span className="text-[10px] font-black tracking-[0.4em] text-white font-headline drop-shadow-[0_0_8px_rgba(76,174,84,0.4)] leading-tight">RESONANCE ENGINE</span>
-              </Link>
-
-              <nav className="flex-1 space-y-1 px-6 overflow-y-auto custom-scrollbar">
-                <Link className="flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-200 text-on-surface/60 hover:text-white hover:bg-white/5" href="/student">
-                  <span className="material-symbols-outlined text-[20px]">biotech</span>
-                  <span className="text-xs font-bold uppercase tracking-widest">Dashboard</span>
-                </Link>
-                <div className="flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-200 text-primary bg-primary/10 border border-primary/20">
-                  <span className="material-symbols-outlined text-[20px]">hub</span>
-                  <span className="text-xs font-bold uppercase tracking-widest">Combined Map</span>
-                </div>
-                <Link className="flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-200 text-on-surface/60 hover:text-white hover:bg-white/5" href={`/student/resoclasses`}>
-                  <span className="material-symbols-outlined text-[20px]">school</span>
-                  <span className="text-xs font-bold uppercase tracking-widest">Back to Classes</span>
-                </Link>
-              </nav>
-
-              <div className="px-6 absolute bottom-0 left-0 w-full p-6">
-                <div className="glass-panel p-4 rounded-xl border-white/10 flex items-center gap-4 hover:bg-white/5 transition-all duration-300 cursor-pointer group">
-                  <div className="w-10 h-10 rounded-full bg-primary/10 flex items-center justify-center border border-primary/20">
-                    <span className="material-symbols-outlined text-primary text-xl">account_circle</span>
-                  </div>
-                  <div className="flex flex-col min-w-0">
-                    <span className="text-[11px] font-black text-white uppercase tracking-wider truncate">Research Candidate</span>
-                    <span className="text-[9px] text-primary font-bold uppercase tracking-widest opacity-70">Scholar</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </aside>
+          <StudentSidebar />
 
           <main className="flex-1 flex flex-col min-w-0 relative h-full">
             <header className="sticky top-0 w-full z-50 header-glass">
@@ -171,12 +201,37 @@ export default function CombinedNeuralMapPage() {
                   <span className="text-white/30 text-xs font-bold uppercase tracking-widest">MERGING {selectedIds.length} CLUSTERS</span>
                 </div>
                 <div className="flex items-center gap-4">
+                  <Link href="/student/neural-map#saved" className="w-10 h-10 rounded-xl bg-white/5 border border-white/10 flex items-center justify-center text-white/40 hover:text-primary hover:border-primary/40 hover:bg-primary/5 transition-all group" title="Saved Connections">
+                    <span className="material-symbols-outlined text-[20px] group-hover:animate-pulse">inventory_2</span>
+                  </Link>
                   <UserDropdown />
                 </div>
               </div>
             </header>
 
             <div className="flex-1 relative">
+              {/* REQUIREMENT 4: Explicit Student Request Trigger */}
+              {!isSynthesized && !loading && !error && (
+                <div className="absolute inset-0 flex items-center justify-center bg-black/40 backdrop-blur-md z-40">
+                  <div className="glass-panel p-16 rounded-[3rem] border-primary/20 text-center max-w-2xl mx-auto shadow-2xl">
+                    <div className="w-24 h-24 rounded-3xl bg-primary/10 flex items-center justify-center mx-auto mb-10 shadow-[0_0_40px_rgba(76,174,84,0.2)]">
+                      <span className="material-symbols-outlined text-5xl text-primary animate-pulse">hub</span>
+                    </div>
+                    <h2 className="text-3xl font-bold text-white mb-6 uppercase tracking-tighter">Initialize Neural Synthesis</h2>
+                    <p className="text-on-surface-variant mb-10 leading-relaxed font-light">
+                      The Resonance Engine will aggregate published concepts and shared resonance patterns across <span className="text-primary font-bold">{selectedIds.length} resoclasses</span> to build a unified cross-resonance 3D map.
+                    </p>
+                    <button 
+                      onClick={handleSynthesize}
+                      className="px-12 py-5 bg-primary text-on-primary rounded-2xl font-black uppercase tracking-[0.2em] shadow-[0_0_50px_rgba(76,174,84,0.4)] hover:scale-105 active:scale-95 transition-all neo-button-glow flex items-center gap-4 mx-auto"
+                    >
+                      <span className="material-symbols-outlined text-2xl">bolt</span>
+                      Trigger Synthesis
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {/* LIVE 3D GRAPH */}
               {loading ? (
                 <div className="absolute inset-0 flex items-center justify-center bg-black/20 backdrop-blur-sm z-40">
@@ -192,7 +247,7 @@ export default function CombinedNeuralMapPage() {
                     <span className="text-sm font-bold text-red-400 uppercase tracking-widest">{error}</span>
                   </div>
                 </div>
-              ) : (
+              ) : isSynthesized ? (
                 <ForceGraph3D
                   graphData={graphData}
                   nodeLabel={(node: any) => {
@@ -228,7 +283,7 @@ export default function CombinedNeuralMapPage() {
                     setSelectedNode(node);
                   }}
                 />
-              )}
+              ) : null}
               
               {/* LEGEND Overlay */}
               <div className="absolute bottom-10 left-10 flex flex-col gap-3 z-10">
@@ -295,5 +350,13 @@ export default function CombinedNeuralMapPage() {
         </div>
       </div>
     </ProtectedRoute>
+  );
+}
+
+export default function CombinedNeuralMapPage() {
+  return (
+    <Suspense fallback={<div className="h-screen w-screen bg-black flex items-center justify-center text-white">Loading map...</div>}>
+      <CombinedNeuralMapContent />
+    </Suspense>
   );
 }

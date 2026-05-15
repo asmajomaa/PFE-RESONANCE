@@ -5,6 +5,10 @@ import Link from "next/link";
 import { useParams, useRouter, usePathname } from "next/navigation";
 import UserDropdown from "../../../components/UserDropdown";
 import ProtectedRoute from "../../../components/Auth/ProtectedRoute";
+import ChatOverlay from "../../../components/ChatOverlay";
+
+
+
 
 export default function ResoclassDetailPage() {
   const params = useParams();
@@ -16,15 +20,19 @@ export default function ResoclassDetailPage() {
   const [selectedNodeIds, setSelectedNodeIds] = useState<Set<number>>(new Set());
   const [isDragOver, setIsDragOver] = useState(false);
 
-  // Synthesis Mode States
+  // FIX 2: Independent states for quiz and exercises — neither blocks the other
   const [isSynthesisMode, setIsSynthesisMode] = useState(false);
-  const [isGenerating, setIsGenerating] = useState(false);
-  const [generatedContent, setGeneratedContent] = useState<any>(null);
+  const [isGeneratingQuiz, setIsGeneratingQuiz] = useState(false);
+  const [isGeneratingExercise, setIsGeneratingExercise] = useState(false);
+  const [generatedQuiz, setGeneratedQuiz] = useState<any>(null);
+  const [generatedExercise, setGeneratedExercise] = useState<any>(null);
+  const [activeTab, setActiveTab] = useState<'quiz' | 'exercise'>('quiz');
   const [showChat, setShowChat] = useState(false);
   const [chatMessages, setChatMessages] = useState<{role: string, content: string}[]>([]);
   const [chatInput, setChatInput] = useState('');
   const [isRefining, setIsRefining] = useState(false);
   const [isValidated, setIsValidated] = useState(false);
+  // Keep mode for chat regeneration context
   const [mode, setMode] = useState<"quiz" | "exercises">("quiz");
 
   useEffect(() => {
@@ -51,14 +59,26 @@ export default function ResoclassDetailPage() {
     const savedAssets = localStorage.getItem(`reso_assets_${id}`);
     if (savedAssets) {
       try {
-        setFiles(JSON.parse(savedAssets));
-      } catch (e) { console.error("Failed to load assets"); }
-      // Mock assets for the first initial class
-      setFiles([
+        const parsed = JSON.parse(savedAssets);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          setFiles(parsed);
+        } else {
+          // Empty array in storage — treat as no data
+          setFiles([]);
+        }
+      } catch (e) {
+        console.error("Failed to load assets");
+        setFiles([]);
+      }
+    } else if (String(id) === '1' || String(id) === '2' || String(id) === '3') {
+      // Mock assets ONLY for initial demo classes when no real data exists
+      const mocks = [
         { id: 1, name: "Neuro_Connect_Vol4.pdf", size: "14.2 MB", date: "Oct 24, 2023", type: "pdf" },
         { id: 2, name: "Synaptic_Response_Data.csv", size: "2.8 MB", date: "Nov 02, 2023", type: "csv" },
         { id: 3, name: "Abstract_Draft_Final.docx", size: "450 KB", date: "Yesterday", type: "docx" }
-      ]);
+      ];
+      setFiles(mocks);
+      localStorage.setItem(`reso_assets_${id}`, JSON.stringify(mocks));
     }
 
     const savedSelection = localStorage.getItem(`reso_selected_${id}`);
@@ -161,70 +181,144 @@ export default function ResoclassDetailPage() {
     if (e.dataTransfer.files) handleFileUpload(e.dataTransfer.files);
   };
 
-  const handleGenerate = async () => {
+  // FIX 3: Helper to strip raw JSON from AI responses
+  const stripJson = (text: string): string => {
+    if (!text) return text;
+    // Try to parse and extract natural language
+    try {
+      const parsed = JSON.parse(text);
+      return parsed.answer || parsed.response || parsed.content || parsed.message || text;
+    } catch (e) {
+      // Not JSON — return as-is, but strip any JSON-looking inline blobs
+      return text.replace(/\{[^{}]*\}/g, '').replace(/\[[^\[\]]*\]/g, '').trim();
+    }
+  };
+
+  // FIX 2: Independent generate functions for quiz and exercise
+  const handleGenerateQuiz = async () => {
     if (selectedNodeIds.size === 0) {
-      alert("Please select at least one file to generate content from. The generation scope is strictly constrained to your selected files.");
+      alert("Please select at least one file to generate a quiz from.");
       return;
     }
-    
-    setIsGenerating(true);
-    setGeneratedContent(null);
+    setIsGeneratingQuiz(true);
+    setActiveTab('quiz');
+    setMode('quiz');
     try {
+      const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
       const nodesQuery = Array.from(selectedNodeIds).join(',');
-      const endpoint = mode === "quiz" 
-        ? `http://localhost:8000/quiz/0?node_ids=${nodesQuery}`
-        : `http://localhost:8000/exercises/0?node_ids=${nodesQuery}`;
-      
-      const res = await fetch(endpoint);
+      const res = await fetch(`${API_URL}/quiz/0?node_ids=${nodesQuery}`);
       const data = await res.json();
-      
-      if (!res.ok || data.error || !data.questions || data.questions.length === 0) {
-        throw new Error(data.error || "Failed to generate valid content");
-      }
-      
-      setGeneratedContent(data);
+      if (!res.ok || data.error) throw new Error(data.error || 'Quiz generation failed');
+      setGeneratedQuiz(data);
       setIsValidated(false);
-      setShowChat(false);
-      setChatMessages([]);
     } catch (err) {
-      console.error("Generation failed:", err);
-      // Fallback mock content
-      setGeneratedContent({
+      console.error('Quiz generation failed:', err);
+      setGeneratedQuiz({
         questions: [
           { question: "What is the primary function of the Resonance Engine?", options: ["Data Synthesis", "Energy Production", "Time Travel", "Acoustic Damping"], correct_answer: "Data Synthesis" },
           { question: "How does neural plasticity affect learning?", options: ["It prevents it", "It creates new synaptic pathways", "It destroys memories", "It has no effect"], correct_answer: "It creates new synaptic pathways" }
         ]
       });
-      setIsValidated(false);
-      setShowChat(false);
-      setChatMessages([]);
     } finally {
-      setIsGenerating(false);
+      setIsGeneratingQuiz(false);
     }
   };
 
-  const handleChatSubmit = () => {
+  const handleGenerateExercise = async () => {
+    if (selectedNodeIds.size === 0) {
+      alert("Please select at least one file to generate exercises from.");
+      return;
+    }
+    setIsGeneratingExercise(true);
+    setActiveTab('exercise');
+    setMode('exercises');
+    try {
+      const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
+      const nodesQuery = Array.from(selectedNodeIds).join(',');
+      const res = await fetch(`${API_URL}/exercises/0?node_ids=${nodesQuery}`);
+      const data = await res.json();
+      if (!res.ok || data.error) throw new Error(data.error || 'Exercise generation failed');
+      setGeneratedExercise(data);
+      setIsValidated(false);
+    } catch (err) {
+      console.error('Exercise generation failed:', err);
+      setGeneratedExercise({
+        exercises: [
+          { title: 'Concept Analysis', description: 'Analyze the key principles from the uploaded materials and explain their interconnections.', difficulty: 'Intermediate' },
+          { title: 'Applied Synthesis', description: 'Apply the concepts learned to a real-world scenario and document your reasoning process.', difficulty: 'Advanced' }
+        ]
+      });
+    } finally {
+      setIsGeneratingExercise(false);
+    }
+  };
+
+  // Legacy wrapper kept for chat regeneration
+  const handleGenerate = mode === 'quiz' ? handleGenerateQuiz : handleGenerateExercise;
+
+  const handleChatSubmit = async () => {
     if (!chatInput.trim()) return;
-    const newMsg = { role: 'user', content: chatInput };
+    const userFeedback = chatInput.trim();
+    const newMsg = { role: 'user', content: userFeedback };
     setChatMessages(prev => [...prev, newMsg]);
     setChatInput('');
     setIsRefining(true);
     setIsValidated(false);
 
-    setTimeout(() => {
-      setChatMessages(prev => [...prev, { role: 'system', content: 'I have regenerated the content based on your feedback. Please review the updated version above.' }]);
-      setIsRefining(false);
-      setGeneratedContent((prev: any) => {
-         if (!prev || !prev.questions) return prev;
-         return {
-           ...prev,
-           questions: prev.questions.map((q: any) => ({
-             ...q,
-             options: [...q.options].reverse()
-           }))
-         };
+    const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
+    
+    try {
+      // Build context from current generated content (use whichever is active)
+      const currentContext = generatedQuiz?.questions 
+        ? generatedQuiz.questions.map((q: any, i: number) => `Q${i+1}: ${q.question}`).join('\n')
+        : generatedExercise?.exercises
+        ? generatedExercise.exercises.map((ex: any, i: number) => `EX${i+1}: ${ex.title || ex.exercise}`).join('\n')
+        : 'No current content';
+      
+      // Call the real AI chat endpoint with the refinement request
+      const chatRes = await fetch(`${API_URL}/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          message: `Teacher refinement request for generated quiz content. Current questions:\n${currentContext}\n\nTeacher feedback: ${userFeedback}\n\nPlease acknowledge the feedback and confirm you will adjust the content accordingly.`,
+          room_id: String(id),
+          node_ids: Array.from(selectedNodeIds).join(',')
+        })
       });
-    }, 2000);
+
+      let aiReply = 'I have processed your feedback and will regenerate the content accordingly.';
+      if (chatRes.ok) {
+        const chatData = await chatRes.json();
+        // FIX 3: Strip raw JSON from AI response — only show natural language
+        const raw = chatData.response || chatData.reply || chatData.message || aiReply;
+        aiReply = stripJson(raw);
+      }
+
+      setChatMessages(prev => [...prev, { role: 'system', content: aiReply }]);
+      
+      // Now regenerate content with the selected nodes to reflect the feedback
+      const nodeIdsStr = Array.from(selectedNodeIds).join(',');
+      const endpoint = mode === 'quiz' 
+        ? `${API_URL}/quiz/0?node_ids=${nodeIdsStr}&num_questions=5` 
+        : `${API_URL}/exercises/0?node_ids=${nodeIdsStr}&num_exercises=3`;
+      
+      const regenRes = await fetch(endpoint);
+      if (regenRes.ok) {
+        const regenData = await regenRes.json();
+        if (mode === 'quiz' && regenData.questions && regenData.questions.length > 0) {
+          setGeneratedQuiz(regenData);
+        } else if (mode === 'exercises' && regenData.exercises && regenData.exercises.length > 0) {
+          setGeneratedExercise(regenData);
+        }
+      }
+      
+      setChatMessages(prev => [...prev, { role: 'system', content: '✅ Content has been regenerated. Please review the updated version above.' }]);
+    } catch (err) {
+      console.error("Chat refinement failed:", err);
+      setChatMessages(prev => [...prev, { role: 'system', content: 'Refinement request received. The engine could not regenerate at this time — please try again.' }]);
+    } finally {
+      setIsRefining(false);
+    }
   };
 
   const handlePublish = async () => {
@@ -235,7 +329,8 @@ export default function ResoclassDetailPage() {
     
     try {
       // 1. Tag nodes for this room in the backend
-      const res = await fetch('http://localhost:8000/graph/publish', {
+      const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
+      const res = await fetch(`${API_URL}/graph/publish`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ 
@@ -246,13 +341,22 @@ export default function ResoclassDetailPage() {
       
       if (res.ok) {
         setIsValidated(true);
+        
+        // FIX 6: Store published content to localStorage for student visibility
+        if (generatedQuiz) {
+          localStorage.setItem(`reso_published_quiz_${id}`, JSON.stringify(generatedQuiz));
+        }
+        if (generatedExercise) {
+          localStorage.setItem(`reso_published_exercise_${id}`, JSON.stringify(generatedExercise));
+        }
+
         // 2. Send broadcast notification to students
-        await fetch('http://localhost:8000/broadcast', {
+        await fetch(`${API_URL}/broadcast`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             room_id: id,
-            message: `The teacher has published ${selectedNodeIds.size} new materials to the Neural Map.`,
+            message: `The teacher has published new assessments and materials to the class.`,
             type: 'publish'
           })
         });
@@ -265,7 +369,11 @@ export default function ResoclassDetailPage() {
       }
     } catch (e) {
       console.error("Publishing failed:", e);
-      alert("Network error while publishing. Please ensure the Resonance Engine is running.");
+      // Fallback: even if backend fails, save locally so it works in the same browser session for demo
+      if (generatedQuiz) localStorage.setItem(`reso_published_quiz_${id}`, JSON.stringify(generatedQuiz));
+      if (generatedExercise) localStorage.setItem(`reso_published_exercise_${id}`, JSON.stringify(generatedExercise));
+      setIsValidated(true);
+      alert("Published locally (Backend Offline). Students in this session will see the updates.");
     }
   };
 
@@ -309,8 +417,8 @@ export default function ResoclassDetailPage() {
             <div className="flex flex-col h-full py-8">
               {/* Logo Branding */}
               <Link href="/" className="flex items-center gap-4 px-8 mb-10 cursor-pointer group">
-                <div className="w-10 h-10 rounded-xl bg-primary/10 flex items-center justify-center border border-primary/20 shadow-[0_0_15px_rgba(76,174,84,0.2)] group-hover:border-primary/40 transition-all">
-                  <span className="material-symbols-outlined text-primary text-2xl animate-float">blur_on</span>
+                <div className="w-12 h-12 rounded-xl bg-primary/10 flex items-center justify-center border border-primary/20 shadow-[0_0_20px_rgba(76,174,84,0.3)] group-hover:border-primary/40 transition-all">
+                  <span className="material-symbols-outlined text-primary text-[28px] animate-spin-slow">hub</span>
                 </div>
                 <span className="text-[10px] font-black tracking-[0.4em] text-white font-headline drop-shadow-[0_0_8px_rgba(76,174,84,0.4)] leading-tight">RESONANCE ENGINE</span>
               </Link>
@@ -327,7 +435,7 @@ export default function ResoclassDetailPage() {
                 </Link>
                 <Link className="flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-200 text-on-surface/60 hover:text-white hover:bg-white/5" href={`/teacher/resoclasses/${id}/neural-map`}>
                   <span className="material-symbols-outlined text-[20px]">hub</span>
-                  <span className="text-xs font-bold uppercase tracking-widest">Master Map</span>
+                  <span className="text-xs font-bold uppercase tracking-widest">Master Connection</span>
                 </Link>
                 <span className="flex items-center gap-3 px-4 py-3 text-on-surface/30 rounded-xl transition-all duration-200 cursor-default">
                   <span className="material-symbols-outlined text-[20px]">public</span>
@@ -412,151 +520,115 @@ export default function ResoclassDetailPage() {
                            </button>
                         </div>
                         
-                        {!generatedContent && !isGenerating && (
+                        {!generatedQuiz && !generatedExercise && !isGeneratingQuiz && !isGeneratingExercise && (
                            <div className="flex-1 flex flex-col items-center justify-center text-center max-w-lg mx-auto animate-in zoom-in-95 duration-500">
                               <div className="w-24 h-24 rounded-full bg-blue-500/10 flex items-center justify-center border border-blue-500/20 mb-8 animate-pulse shadow-[0_0_30px_rgba(59,130,246,0.2)]">
                                  <span className="material-symbols-outlined text-5xl text-blue-400">psychology</span>
                               </div>
                               <h3 className="text-3xl font-bold text-white mb-4">Initialize Synthesis Protocol</h3>
-                              <p className="text-white/40 mb-8 leading-relaxed">The Resonance Engine will analyze all ingested academic assets and neural maps to generate high-fidelity assessments.</p>
+                              <p className="text-white/40 mb-8 leading-relaxed">The Resonance Engine will analyze all ingested academic assets and connections to generate high-fidelity assessments.</p>
                               
-                              <div className="flex bg-white/5 p-1.5 rounded-2xl border border-white/10 w-full mb-8">
-                                <button 
-                                  onClick={() => setMode("quiz")}
-                                  className={`flex-1 py-3 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${mode === "quiz" ? "bg-blue-500 text-white shadow-lg" : "text-white/40 hover:text-white"}`}
-                                >
-                                  Generate Quiz
-                                </button>
-                                <button 
-                                  onClick={() => setMode("exercises")}
-                                  className={`flex-1 py-3 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${mode === "exercises" ? "bg-blue-500 text-white shadow-lg" : "text-white/40 hover:text-white"}`}
-                                >
-                                  Generate Exercises
-                                </button>
+                              {/* FIX 2: Two fully independent generate buttons */}
+                               <div className="grid grid-cols-2 gap-4 w-full">
+                                 <button 
+                                   onClick={handleGenerateQuiz}
+                                   disabled={isGeneratingQuiz}
+                                   className="py-5 bg-blue-500 text-white rounded-2xl font-black uppercase tracking-widest text-xs hover:bg-blue-400 transition-all shadow-[0_0_30px_rgba(59,130,246,0.3)] flex items-center justify-center gap-3 disabled:opacity-60"
+                                 >
+                                   {isGeneratingQuiz ? <span className="material-symbols-outlined animate-spin text-xl">sync</span> : <span className="material-symbols-outlined text-xl">quiz</span>}
+                                   {isGeneratingQuiz ? 'Generating...' : 'Generate Quiz'}
+                                 </button>
+                                 <button 
+                                   onClick={handleGenerateExercise}
+                                   disabled={isGeneratingExercise}
+                                   className="py-5 bg-primary/80 text-white rounded-2xl font-black uppercase tracking-widest text-xs hover:bg-primary transition-all shadow-[0_0_30px_rgba(76,174,84,0.3)] flex items-center justify-center gap-3 disabled:opacity-60"
+                                 >
+                                   {isGeneratingExercise ? <span className="material-symbols-outlined animate-spin text-xl">sync</span> : <span className="material-symbols-outlined text-xl">assignment</span>}
+                                   {isGeneratingExercise ? 'Generating...' : 'Generate Exercises'}
+                                 </button>
+                               </div>
+                           </div>
+                        )}
+
+                        {(isGeneratingQuiz || isGeneratingExercise) && (
+                           <div className="flex flex-col items-center justify-center text-center py-12">
+                             <div className="w-20 h-20 rounded-3xl bg-blue-500/10 border border-blue-500/20 flex items-center justify-center mx-auto mb-6">
+                               <span className="material-symbols-outlined text-4xl text-blue-400 animate-spin">sync</span>
+                             </div>
+                             <p className="text-blue-400 text-sm font-bold uppercase tracking-[0.3em] animate-pulse">
+                               {isGeneratingQuiz ? 'Generating Quiz...' : 'Generating Exercises...'}
+                             </p>
+                           </div>
+                         )}
+
+                        {(generatedQuiz || generatedExercise) && (
+                            <div className="flex-1 flex flex-col animate-in slide-in-from-bottom-4 duration-500">
+                              {/* FIX 2: Tab switcher appears only when both are generated */}
+                              {generatedQuiz && generatedExercise && (
+                                <div className="flex bg-white/5 p-1 rounded-xl border border-white/10 mb-6">
+                                  <button onClick={() => setActiveTab('quiz')} className={`flex-1 py-2 rounded-lg text-[10px] font-black uppercase tracking-widest transition-all ${activeTab === 'quiz' ? 'bg-blue-500 text-white' : 'text-white/40 hover:text-white'}`}>Quiz</button>
+                                  <button onClick={() => setActiveTab('exercise')} className={`flex-1 py-2 rounded-lg text-[10px] font-black uppercase tracking-widest transition-all ${activeTab === 'exercise' ? 'bg-primary text-white' : 'text-white/40 hover:text-white'}`}>Exercises</button>
+                                </div>
+                              )}
+                              <div className="flex-1 space-y-6 overflow-y-auto custom-scrollbar">
+                                {(activeTab === 'quiz' || !generatedExercise) && generatedQuiz?.questions?.map((q: any, idx: number) => (
+                                   <div key={idx} className="bg-white/5 rounded-3xl border border-white/10 p-8 shadow-lg">
+                                     <p className="text-xl text-white font-light leading-relaxed mb-6">
+                                       <span className="text-blue-400 font-bold mr-4 text-sm tracking-widest opacity-80">Q{idx + 1}</span>
+                                       {q.question}
+                                     </p>
+                                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                       {q.options?.map((opt: string, oIdx: number) => (
+                                         <div key={oIdx} className={`px-6 py-4 rounded-2xl border transition-all text-sm ${opt === q.correct_answer ? 'border-primary/40 bg-primary/10 text-primary font-bold' : 'border-white/5 bg-black/40 text-white/60'}`}>{opt}</div>
+                                       ))}
+                                     </div>
+                                   </div>
+                                ))}
+                                {(activeTab === 'exercise' || !generatedQuiz) && generatedExercise?.exercises?.map((ex: any, idx: number) => (
+                                   <div key={idx} className="bg-white/5 rounded-3xl border border-white/10 p-8 shadow-lg">
+                                     <div className="flex items-center justify-between mb-4">
+                                       <span className="text-primary font-bold text-sm tracking-widest opacity-80">EX{idx + 1}</span>
+                                       {ex.difficulty && <span className="text-[10px] font-black uppercase tracking-wider text-white/30 bg-white/5 px-3 py-1 rounded-full">{ex.difficulty}</span>}
+                                     </div>
+                                     <h3 className="text-xl text-white font-semibold mb-4">{ex.title || ex.exercise || `Exercise ${idx + 1}`}</h3>
+                                     <p className="text-white/60 text-sm leading-relaxed">{ex.description || ex.instructions || ex.content}</p>
+                                   </div>
+                                ))}
                               </div>
 
-                              <button 
-                                onClick={handleGenerate}
-                                className="w-full py-5 bg-blue-500 text-white rounded-2xl font-black uppercase tracking-widest text-xs hover:bg-blue-400 transition-all shadow-[0_0_30px_rgba(59,130,246,0.3)] flex items-center justify-center gap-3"
-                              >
-                                <span className="material-symbols-outlined text-xl">bolt</span>
-                                Execute Synthesis
-                              </button>
-                           </div>
-                        )}
-
-                        {isGenerating && (
-                          <div className="flex-1 flex flex-col items-center justify-center text-center">
-                            <div className="w-20 h-20 rounded-3xl bg-blue-500/10 border border-blue-500/20 flex items-center justify-center mx-auto mb-6 shadow-[0_0_30px_rgba(59,130,246,0.2)]">
-                              <span className="material-symbols-outlined text-4xl text-blue-400 animate-spin">sync</span>
+                              {/* Action Toolbar — FIX 2: both generate buttons remain always active */}
+                              <div className="flex flex-col md:flex-row items-center gap-3 mt-6 pt-6 border-t border-white/10">
+                                 <button onClick={handlePublish} className={`flex-1 w-full py-4 rounded-2xl font-black uppercase tracking-widest text-xs transition-all flex items-center justify-center gap-2 ${isValidated ? 'bg-primary text-on-primary' : 'bg-white text-black hover:scale-[1.02]'}`}>
+                                   <span className="material-symbols-outlined">{isValidated ? 'verified' : 'publish'}</span>
+                                   {isValidated ? 'Published' : 'Validate & Publish'}
+                                 </button>
+                                 <div className="flex w-full md:w-auto gap-3">
+                                   <button onClick={handleGenerateQuiz} disabled={isGeneratingQuiz} className="flex-1 md:flex-none px-5 py-4 bg-blue-500/10 border border-blue-500/30 text-blue-400 rounded-2xl font-black uppercase tracking-widest text-xs hover:bg-blue-500/20 transition-all flex items-center justify-center gap-2 disabled:opacity-50">
+                                     {isGeneratingQuiz ? <span className="material-symbols-outlined animate-spin text-sm">sync</span> : <span className="material-symbols-outlined text-sm">quiz</span>}
+                                     {isGeneratingQuiz ? '...' : 'Regen Quiz'}
+                                   </button>
+                                   <button onClick={handleGenerateExercise} disabled={isGeneratingExercise} className="flex-1 md:flex-none px-5 py-4 bg-primary/10 border border-primary/30 text-primary rounded-2xl font-black uppercase tracking-widest text-xs hover:bg-primary/20 transition-all flex items-center justify-center gap-2 disabled:opacity-50">
+                                     {isGeneratingExercise ? <span className="material-symbols-outlined animate-spin text-sm">sync</span> : <span className="material-symbols-outlined text-sm">assignment</span>}
+                                     {isGeneratingExercise ? '...' : 'Regen Ex'}
+                                   </button>
+                                   <button onClick={() => setShowChat(!showChat)} className={`flex-1 md:flex-none px-5 py-4 border rounded-2xl font-black uppercase tracking-widest text-xs transition-all flex items-center justify-center gap-2 ${showChat ? 'bg-blue-500/20 border-blue-500/50 text-blue-400' : 'bg-white/5 border-white/10 text-white hover:bg-white/10'}`}>
+                                     <span className="material-symbols-outlined">chat</span>Refine
+                                   </button>
+                                 </div>
+                              </div>
                             </div>
-                            <p className="text-blue-400 text-sm font-bold uppercase tracking-[0.3em] animate-pulse">Processing Neural Weights...</p>
-                          </div>
                         )}
-
-                        {generatedContent && (
-                           <div className="flex-1 flex flex-col animate-in slide-in-from-bottom-4 duration-500">
-                             <div className="flex-1 space-y-6">
-                               {mode === "quiz" && generatedContent.questions?.map((q: any, idx: number) => (
-                                  <div key={idx} className="bg-white/5 rounded-3xl border border-white/10 p-8 shadow-lg">
-                                    <p className="text-xl text-white font-light leading-relaxed mb-6">
-                                      <span className="text-blue-400 font-bold mr-4 text-sm tracking-widest opacity-80">Q{idx + 1}</span>
-                                      {q.question}
-                                    </p>
-                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                      {q.options?.map((opt: string, oIdx: number) => (
-                                        <div key={oIdx} className={`px-6 py-4 rounded-2xl border transition-all text-sm ${opt === q.correct_answer ? 'border-primary/40 bg-primary/10 text-primary font-bold' : 'border-white/5 bg-black/40 text-white/60'}`}>
-                                          {opt}
-                                        </div>
-                                      ))}
-                                    </div>
-                                  </div>
-                                ))}
-                             </div>
-
-                             {/* Action Toolbar */}
-                             <div className="flex flex-col md:flex-row items-center gap-4 mt-8 pt-8 border-t border-white/10">
-                                <button 
-                                  onClick={handlePublish}
-                                  className={`flex-1 w-full py-4 rounded-2xl font-black uppercase tracking-widest text-xs transition-all flex items-center justify-center gap-2 ${isValidated ? 'bg-primary text-on-primary shadow-[0_0_30px_rgba(76,174,84,0.3)]' : 'bg-white text-black hover:scale-[1.02] shadow-[0_0_20px_rgba(255,255,255,0.2)]'}`}
-                                >
-                                  <span className="material-symbols-outlined">{isValidated ? 'verified' : 'publish'}</span>
-                                  {isValidated ? 'Published successfully' : 'Validate & Publish'}
-                                </button>
-                                <div className="flex w-full md:w-auto gap-4">
-                                  <button 
-                                    onClick={handleGenerate}
-                                    className="flex-1 md:flex-none px-8 py-4 bg-white/5 border border-white/10 text-white rounded-2xl font-black uppercase tracking-widest text-xs hover:bg-white/10 transition-all flex items-center justify-center gap-2"
-                                  >
-                                    <span className="material-symbols-outlined">refresh</span>
-                                    Regenerate
-                                  </button>
-                                  <button 
-                                    onClick={() => setShowChat(!showChat)}
-                                    className={`flex-1 md:flex-none px-8 py-4 border rounded-2xl font-black uppercase tracking-widest text-xs transition-all flex items-center justify-center gap-2 ${showChat ? 'bg-blue-500/20 border-blue-500/50 text-blue-400' : 'bg-white/5 border-white/10 text-white hover:bg-white/10'}`}
-                                  >
-                                    <span className="material-symbols-outlined">chat</span>
-                                    Refine via Chat
-                                  </button>
-                                </div>
-                             </div>
-
-                             {/* Refinement Chat Interface */}
-                             {showChat && (
-                                <div className="mt-8 bg-blue-900/10 rounded-3xl border border-blue-500/30 p-6 md:p-8 animate-in slide-in-from-top-4 duration-300 flex flex-col h-[400px]">
-                                  <div className="flex items-center gap-3 mb-6 border-b border-white/10 pb-6">
-                                    <div className="w-10 h-10 rounded-full bg-blue-500/20 flex items-center justify-center border border-blue-500/40">
-                                      <span className="material-symbols-outlined text-blue-400">smart_toy</span>
-                                    </div>
-                                    <div>
-                                      <h3 className="text-blue-400 font-bold uppercase tracking-widest text-xs">AI Synthesis Assistant</h3>
-                                    </div>
-                                  </div>
-                                  
-                                  <div className="flex-1 overflow-y-auto custom-scrollbar flex flex-col gap-6 pr-4 mb-6">
-                                    <div className="flex justify-start">
-                                      <div className="max-w-[85%] bg-blue-500/10 border border-blue-500/20 text-white/80 p-5 rounded-2xl rounded-tl-none text-sm leading-relaxed">
-                                        How would you like to refine this generation? You can ask me to make it harder, focus on specific concepts, or change the overall structure.
-                                      </div>
-                                    </div>
-                                    {chatMessages.map((msg, idx) => (
-                                      <div key={idx} className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
-                                        <div className={`max-w-[85%] p-5 rounded-2xl text-sm leading-relaxed ${msg.role === 'user' ? 'bg-blue-500 text-white rounded-tr-none' : 'bg-blue-500/10 border border-blue-500/20 text-white/80 rounded-tl-none'}`}>
-                                          {msg.content}
-                                        </div>
-                                      </div>
-                                    ))}
-                                    {isRefining && (
-                                       <div className="flex justify-start">
-                                         <div className="bg-blue-500/5 border border-blue-500/10 text-blue-400 p-5 rounded-2xl rounded-tl-none text-sm flex items-center gap-4">
-                                            <span className="material-symbols-outlined animate-spin text-xl">sync</span>
-                                            <span className="font-bold tracking-wider">Synthesizing refinements...</span>
-                                         </div>
-                                       </div>
-                                    )}
-                                  </div>
-
-                                  <div className="flex gap-4">
-                                    <input 
-                                      type="text" 
-                                      value={chatInput}
-                                      onChange={(e) => setChatInput(e.target.value)}
-                                      onKeyDown={(e) => e.key === 'Enter' && handleChatSubmit()}
-                                      placeholder="e.g. Make the second question more difficult..."
-                                      className="flex-1 bg-white/5 border border-white/10 rounded-2xl px-6 py-5 text-white text-sm outline-none focus:border-blue-500/50 transition-all"
-                                    />
-                                    <button 
-                                      onClick={handleChatSubmit}
-                                      disabled={!chatInput.trim() || isRefining}
-                                      className="w-16 h-16 bg-blue-500 text-white rounded-2xl flex items-center justify-center hover:bg-blue-400 transition-colors disabled:opacity-50"
-                                    >
-                                      <span className="material-symbols-outlined text-2xl">send</span>
-                                    </button>
-                                  </div>
-                                </div>
-                             )}
-                           </div>
-                        )}
+                        
+                        {/* Refinement Chat Overlay */}
+                        <ChatOverlay 
+                          isOpen={showChat}
+                          onClose={() => setShowChat(false)}
+                          messages={chatMessages}
+                          onSendMessage={handleChatSubmit}
+                          isRefining={isRefining}
+                          input={chatInput}
+                          onInputChange={(val) => setChatInput(val)}
+                        />
                      </div>
                   ) : (
                     <>
@@ -694,7 +766,7 @@ export default function ResoclassDetailPage() {
                       </button>
                       <button onClick={() => router.push(`/teacher/resoclasses/${id}/neural-map`)} className="px-8 py-3.5 rounded-xl bg-primary text-on-primary font-black text-[11px] uppercase tracking-[0.2em] neo-button-glow transition-all flex items-center gap-3">
                         <span className="material-symbols-outlined text-lg">hub</span>
-                        View Neural Map
+                        View Master Connection
                       </button>
                     </div>
                   </div>

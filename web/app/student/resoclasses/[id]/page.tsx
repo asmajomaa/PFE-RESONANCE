@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useParams, useRouter, usePathname } from "next/navigation";
 import UserDropdown from "../../../components/UserDropdown";
 import ProtectedRoute from "../../../components/Auth/ProtectedRoute";
+import StudentSidebar from "../../../components/StudentSidebar";
 
 export default function StudentResoclassDetailPage() {
   const params = useParams();
@@ -14,6 +15,11 @@ export default function StudentResoclassDetailPage() {
   
   const [resoclass, setResoclass] = useState<any>(null);
   const [files, setFiles] = useState<any[]>([]);
+  const [mastery, setMastery] = useState<number>(0);
+  const [engagement, setEngagement] = useState<number>(0);
+  const [publishedQuiz, setPublishedQuiz] = useState<any>(null);
+  const [publishedExercise, setPublishedExercise] = useState<any>(null);
+  const [activeView, setActiveView] = useState<'assets' | 'assessments'>('assets');
 
   useEffect(() => {
     // Load class details
@@ -52,6 +58,33 @@ export default function StudentResoclassDetailPage() {
       ]);
     }
 
+    // Compute mastery from quiz history stored in localStorage
+    try {
+      const quizHistory = localStorage.getItem(`quiz_results_class_${id}`);
+      if (quizHistory) {
+        const results = JSON.parse(quizHistory);
+        if (Array.isArray(results) && results.length > 0) {
+          const avgScore = results.reduce((sum: number, r: any) => sum + (r.score || 0), 0) / results.length;
+          setMastery(Math.round(avgScore));
+        }
+      }
+    } catch (e) { /* no quiz data yet */ }
+
+    // Compute engagement from file count + graph generation status
+    const hasGraph = !!localStorage.getItem(`graph_student_class_${id}`);
+    const fileCount = files.length || 0;
+    const engagementScore = Math.min(100, (fileCount > 0 ? 30 : 0) + (hasGraph ? 40 : 0) + (fileCount * 5));
+    setEngagement(engagementScore);
+
+    // Load published content from teacher
+    const loadPublished = () => {
+      const q = localStorage.getItem(`reso_published_quiz_${id}`);
+      const e = localStorage.getItem(`reso_published_exercise_${id}`);
+      if (q) setPublishedQuiz(JSON.parse(q));
+      if (e) setPublishedExercise(JSON.parse(e));
+    };
+    loadPublished();
+
     const bg = document.querySelector('.bg-fixed-image') as HTMLElement;
     const handleMouseMove = (e: MouseEvent) => {
       const moveX = (e.clientX - window.innerWidth / 2) * 0.003;
@@ -59,7 +92,14 @@ export default function StudentResoclassDetailPage() {
       if (bg) bg.style.transform = `translate(${moveX}px, ${moveY}px)`;
     };
     document.addEventListener('mousemove', handleMouseMove);
-    return () => document.removeEventListener('mousemove', handleMouseMove);
+    
+    // Poll for new published content every 10 seconds (FIX 5)
+    const interval = setInterval(loadPublished, 10000);
+
+    return () => {
+      document.removeEventListener('mousemove', handleMouseMove);
+      clearInterval(interval);
+    };
   }, [id]);
 
 
@@ -88,54 +128,17 @@ export default function StudentResoclassDetailPage() {
 
         <div className="flex min-h-screen">
           {/* SideNavBar */}
-          <aside className="hidden md:flex flex-col w-72 bg-black/20 border-r border-white/5 relative z-20 backdrop-blur-xl sticky top-0 h-screen">
-            <div className="flex flex-col h-full py-8">
-              {/* Logo Branding */}
-              <Link href="/" className="flex items-center gap-4 px-8 mb-10 cursor-pointer group">
-                <div className="w-10 h-10 rounded-xl bg-primary/10 flex items-center justify-center border border-primary/20 shadow-[0_0_15px_rgba(76,174,84,0.2)] group-hover:border-primary/40 transition-all">
-                  <span className="material-symbols-outlined text-primary text-2xl animate-float">blur_on</span>
-                </div>
-                <span className="text-[10px] font-black tracking-[0.4em] text-white font-headline drop-shadow-[0_0_8px_rgba(76,174,84,0.4)] leading-tight">RESONANCE ENGINE</span>
-              </Link>
-
-              {/* Navigation */}
-              <nav className="flex-1 space-y-1 px-6 overflow-y-auto custom-scrollbar">
-                <Link className="flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-200 text-on-surface/60 hover:text-white hover:bg-white/5" href="/student">
-                  <span className="material-symbols-outlined text-[20px]">biotech</span>
-                  <span className="text-xs font-bold uppercase tracking-widest">Current Resoroom</span>
-                </Link>
-                <Link className="flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-200 text-on-surface/60 hover:text-white hover:bg-white/5" href={`/student/resoclasses/${id}/neural-map`}>
-                  <span className="material-symbols-outlined text-[20px]">hub</span>
-                  <span className="text-xs font-bold uppercase tracking-widest">Neural Map</span>
-                </Link>
-                <Link className={`flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-200 ${pathname.includes('/student/resoclasses') ? 'text-primary bg-primary/10 border border-primary/20' : 'text-on-surface/60 hover:text-white hover:bg-white/5'}`} href="/student/resoclasses">
-                  <span className="material-symbols-outlined text-[20px]">school</span>
-                  <span className="text-xs font-bold uppercase tracking-widest">Resoclasses</span>
-                </Link>
-              </nav>
-
-              {/* Sidebar Profile */}
-              <div className="px-6 absolute bottom-0 left-0 w-full p-6">
-                <div className="glass-panel p-4 rounded-xl border-white/10 flex items-center gap-4 hover:bg-white/5 transition-all duration-300 cursor-pointer group">
-                  <div className="w-10 h-10 rounded-full bg-primary/10 flex items-center justify-center border border-primary/20">
-                    <span className="material-symbols-outlined text-primary text-xl">account_circle</span>
-                  </div>
-                  <div className="flex flex-col min-w-0">
-                    <span className="text-[11px] font-black text-white uppercase tracking-wider truncate">Research Candidate</span>
-                    <span className="text-[9px] text-primary font-bold uppercase tracking-widest opacity-70">Scholar</span>
-                  </div>
-                  <span className="material-symbols-outlined text-white/20 text-sm ml-auto group-hover:text-primary transition-colors">settings</span>
-                </div>
-              </div>
-            </div>
-          </aside>
+          <StudentSidebar />
 
           {/* Main Workspace */}
           <main className="flex-1 flex flex-col min-w-0 min-h-screen relative">
             {/* TopAppBar */}
             <header className="sticky top-0 w-full z-50 header-glass">
-              <div className="flex items-center px-8 md:px-16 py-6 max-w-[1920px] mx-auto w-full justify-center">
+              <div className="flex items-center px-8 md:px-16 py-6 max-w-[1920px] mx-auto w-full justify-center relative">
                 <div className="absolute right-8 md:right-16 flex items-center gap-4">
+                  <Link href="/student/neural-map#saved" className="w-10 h-10 rounded-xl bg-white/5 border border-white/10 flex items-center justify-center text-white/40 hover:text-primary hover:border-primary/40 hover:bg-primary/5 transition-all group" title="Saved Connections">
+                    <span className="material-symbols-outlined text-[20px] group-hover:animate-pulse">inventory_2</span>
+                  </Link>
                   <UserDropdown />
                 </div>
               </div>
@@ -167,37 +170,105 @@ export default function StudentResoclassDetailPage() {
                   <div className="flex flex-1 overflow-hidden">
                     {/* Academic Assets Section */}
                     <div className="flex-1 border-r border-white/5 p-12 flex flex-col">
-                      <div className="flex items-center gap-4 mb-10">
-                        <div className="w-12 h-12 rounded-2xl bg-white/5 flex items-center justify-center border border-white/10">
-                          <span className="material-symbols-outlined text-primary">folder_open</span>
+                      <div className="flex items-center justify-between mb-10">
+                        <div className="flex items-center gap-4">
+                          <div className="w-12 h-12 rounded-2xl bg-white/5 flex items-center justify-center border border-white/10">
+                            <span className="material-symbols-outlined text-primary">{activeView === 'assets' ? 'folder_open' : 'assignment'}</span>
+                          </div>
+                          <div>
+                            <h2 className="text-xl font-bold text-white tracking-tight">{activeView === 'assets' ? 'Source Data & Research' : 'Teacher Assessments'}</h2>
+                            <p className="text-[10px] text-on-surface-variant uppercase tracking-widest font-black opacity-60">
+                              {activeView === 'assets' ? `Academic Assets (${files.length})` : 'Published Content'}
+                            </p>
+                          </div>
                         </div>
-                        <div>
-                          <h2 className="text-xl font-bold text-white tracking-tight">Source Data & Research</h2>
-                          <p className="text-[10px] text-on-surface-variant uppercase tracking-widest font-black opacity-60">Academic Assets ({files.length})</p>
+                        <div className="flex bg-white/5 p-1 rounded-xl border border-white/10">
+                          <button 
+                            onClick={() => setActiveView('assets')}
+                            className={`px-4 py-1.5 rounded-lg text-[9px] font-black uppercase tracking-widest transition-all ${activeView === 'assets' ? 'bg-primary text-white' : 'text-white/40 hover:text-white'}`}
+                          >
+                            Assets
+                          </button>
+                          <button 
+                            onClick={() => setActiveView('assessments')}
+                            className={`px-4 py-1.5 rounded-lg text-[9px] font-black uppercase tracking-widest transition-all ${activeView === 'assessments' ? 'bg-primary text-white' : 'text-white/40 hover:text-white'}`}
+                          >
+                            Assessments
+                          </button>
                         </div>
                       </div>
                       <div className="flex-1 space-y-4 overflow-y-auto custom-scrollbar pr-4">
-                        {files.length === 0 ? (
-                          <div className="h-full flex flex-col items-center justify-center text-white/20 border-2 border-dashed border-white/5 rounded-3xl">
-                            <span className="material-symbols-outlined text-6xl mb-4">upload_file</span>
-                            <p className="text-xs font-bold uppercase tracking-widest">No assets ingested yet</p>
-                          </div>
+                        {activeView === 'assets' ? (
+                          files.length === 0 ? (
+                            <div className="h-full flex flex-col items-center justify-center text-white/20 border-2 border-dashed border-white/5 rounded-3xl">
+                              <span className="material-symbols-outlined text-6xl mb-4">upload_file</span>
+                              <p className="text-xs font-bold uppercase tracking-widest">No assets ingested yet</p>
+                            </div>
+                          ) : (
+                            files.map((file, idx) => {
+                              const style = getIcon(file.type);
+                              return (
+                                <div key={idx} className="glass-panel-hover p-4 rounded-2xl border border-white/5 flex items-center gap-4 group cursor-pointer animate-in fade-in slide-in-from-bottom-2 duration-300">
+                                  <div className={`w-10 h-10 rounded-xl flex items-center justify-center border ${style.color}`}>
+                                    <span className="material-symbols-outlined text-xl">{style.icon}</span>
+                                  </div>
+                                  <div className="flex-1">
+                                    <div className="text-xs font-bold text-white mb-0.5 truncate max-w-[300px]">{file.name}</div>
+                                    <div className="text-[9px] text-white/40 uppercase tracking-widest font-bold">{file.size} • {file.date}</div>
+                                  </div>
+                                  <span className="material-symbols-outlined text-white/20 group-hover:text-primary transition-colors">download</span>
+                                </div>
+                              );
+                            })
+                          )
                         ) : (
-                          files.map((file, idx) => {
-                            const style = getIcon(file.type);
-                            return (
-                              <div key={idx} className="glass-panel-hover p-4 rounded-2xl border border-white/5 flex items-center gap-4 group cursor-pointer animate-in fade-in slide-in-from-bottom-2 duration-300">
-                                <div className={`w-10 h-10 rounded-xl flex items-center justify-center border ${style.color}`}>
-                                  <span className="material-symbols-outlined text-xl">{style.icon}</span>
-                                </div>
-                                <div className="flex-1">
-                                  <div className="text-xs font-bold text-white mb-0.5 truncate max-w-[300px]">{file.name}</div>
-                                  <div className="text-[9px] text-white/40 uppercase tracking-widest font-bold">{file.size} • {file.date}</div>
-                                </div>
-                                <span className="material-symbols-outlined text-white/20 group-hover:text-primary transition-colors">download</span>
+                          <div className="space-y-6">
+                            {!publishedQuiz && !publishedExercise && (
+                              <div className="h-full py-20 flex flex-col items-center justify-center text-white/20 border-2 border-dashed border-white/5 rounded-3xl">
+                                <span className="material-symbols-outlined text-6xl mb-4">pending_actions</span>
+                                <p className="text-xs font-bold uppercase tracking-widest">Waiting for teacher to publish...</p>
                               </div>
-                            );
-                          })
+                            )}
+                            
+                            {publishedQuiz && (
+                              <div className="bg-blue-500/5 rounded-3xl border border-blue-500/20 p-8">
+                                <div className="flex items-center justify-between mb-6">
+                                  <div className="flex items-center gap-3">
+                                    <span className="material-symbols-outlined text-blue-400">quiz</span>
+                                    <h3 className="text-lg font-bold text-white">Neural Synchrony Quiz</h3>
+                                  </div>
+                                  <Link href={`/student/quiz?id=${id}&source=published`}>
+                                    <button className="px-6 py-2 bg-blue-500 text-white rounded-xl text-[10px] font-black uppercase tracking-widest hover:bg-blue-400 transition-all shadow-[0_0_15px_rgba(59,130,246,0.3)]">
+                                      Attempt Now
+                                    </button>
+                                  </Link>
+                                </div>
+                                <p className="text-white/40 text-xs mb-4">{publishedQuiz.questions?.length || 0} Questions analyzed from multiresoclass connections.</p>
+                              </div>
+                            )}
+
+                            {publishedExercise && (
+                              <div className="bg-primary/5 rounded-3xl border border-primary/20 p-8">
+                                <div className="flex items-center justify-between mb-6">
+                                  <div className="flex items-center gap-3">
+                                    <span className="material-symbols-outlined text-primary">assignment</span>
+                                    <h3 className="text-lg font-bold text-white">Conceptual Exercises</h3>
+                                  </div>
+                                  <button className="px-6 py-2 bg-primary text-white rounded-xl text-[10px] font-black uppercase tracking-widest hover:opacity-80 transition-all shadow-[0_0_15px_rgba(76,174,84,0.3)]">
+                                    View Workbook
+                                  </button>
+                                </div>
+                                <div className="space-y-4">
+                                  {publishedExercise.exercises?.slice(0, 2).map((ex: any, i: number) => (
+                                    <div key={i} className="bg-black/20 p-4 rounded-xl border border-white/5">
+                                      <p className="text-white font-bold text-xs mb-1">{ex.title}</p>
+                                      <p className="text-white/40 text-[10px] truncate">{ex.description || ex.content}</p>
+                                    </div>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
+                          </div>
                         )}
                       </div>
                     </div>
@@ -217,20 +288,20 @@ export default function StudentResoclassDetailPage() {
                         <div>
                           <div className="flex justify-between items-center mb-3">
                             <span className="text-xs font-bold text-white/80">Concept Mastery</span>
-                            <span className="text-[10px] font-black text-primary uppercase tracking-tighter">72%</span>
+                            <span className="text-[10px] font-black text-primary uppercase tracking-tighter">{mastery > 0 ? `${mastery}%` : 'No data yet'}</span>
                           </div>
                           <div className="h-1.5 w-full bg-white/5 rounded-full overflow-hidden">
-                            <div className="h-full bg-primary rounded-full shadow-[0_0_8px_#4CAE54]" style={{ width: '72%' }}></div>
+                            <div className="h-full bg-primary rounded-full shadow-[0_0_8px_#4CAE54] transition-all duration-700" style={{ width: `${mastery}%` }}></div>
                           </div>
                         </div>
                         {/* Progress Item 2 */}
                         <div>
                           <div className="flex justify-between items-center mb-3">
                             <span className="text-xs font-bold text-white/80">Resource Engagement</span>
-                            <span className="text-[10px] font-black text-white/40 uppercase tracking-tighter">Medium</span>
+                            <span className="text-[10px] font-black text-white/40 uppercase tracking-tighter">{engagement > 60 ? 'High' : engagement > 30 ? 'Medium' : engagement > 0 ? 'Low' : 'None'}</span>
                           </div>
                           <div className="h-1.5 w-full bg-white/5 rounded-full overflow-hidden">
-                            <div className="h-full bg-white/20 rounded-full" style={{ width: '45%' }}></div>
+                            <div className="h-full bg-white/20 rounded-full transition-all duration-700" style={{ width: `${engagement}%` }}></div>
                           </div>
                         </div>
                       </div>
@@ -260,7 +331,7 @@ export default function StudentResoclassDetailPage() {
                     <div className="flex items-center gap-4">
                       <button onClick={() => router.push(`/student/resoclasses/${id}/neural-map`)} className="px-8 py-3.5 rounded-xl bg-primary text-on-primary font-black text-[11px] uppercase tracking-[0.2em] neo-button-glow transition-all flex items-center gap-3">
                         <span className="material-symbols-outlined text-lg">hub</span>
-                        View Neural Map
+                        View Multiresoclass Connection
                       </button>
                     </div>
                   </div>

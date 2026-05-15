@@ -46,7 +46,7 @@ export default function JoinResoclassPage() {
         setSuccess(`Decryption Successful: Initializing ${found.title}`);
         setTimeout(() => router.push("/student/resoclasses"), 2000);
       } else {
-        setError("Neural Key Mismatch: Intelligence node not found.");
+        setError("Authentication Key Mismatch: Intelligence node not found.");
       }
     } catch (err: any) {
       setError("Synchronization Error: Engine resonance unstable.");
@@ -79,8 +79,8 @@ export default function JoinResoclassPage() {
           <div className="flex items-center px-8 md:px-16 py-6 max-w-[1920px] mx-auto w-full justify-between">
             <div className="flex items-center gap-6">
               <Link href="/" className="flex items-center gap-4 cursor-pointer group">
-                <div className="w-10 h-10 rounded-xl bg-primary/10 flex items-center justify-center border border-primary/20 shadow-[0_0_15px_rgba(76,174,84,0.2)] group-hover:border-primary/40 transition-all">
-                  <span className="material-symbols-outlined text-primary text-2xl animate-float">blur_on</span>
+                <div className="w-12 h-12 rounded-xl bg-primary/10 flex items-center justify-center border border-primary/20 shadow-[0_0_20px_rgba(76,174,84,0.3)] group-hover:border-primary/40 transition-all">
+                  <span className="material-symbols-outlined text-primary text-[28px] animate-spin-slow">hub</span>
                 </div>
                 <span className="text-[10px] font-black tracking-[0.4em] text-white font-headline drop-shadow-[0_0_8px_rgba(76,174,84,0.4)] leading-tight">RESONANCE ENGINE</span>
               </Link>
@@ -90,7 +90,12 @@ export default function JoinResoclassPage() {
                 <Link href="/student" className="text-[10px] font-black uppercase tracking-widest text-white/40 hover:text-white transition-colors">Resorooms</Link>
                 <Link href="/student/resoclasses" className="text-[10px] font-black uppercase tracking-widest text-white hover:text-primary transition-colors">Resoclasses</Link>
               </nav>
-              <UserDropdown />
+              <div className="flex items-center gap-6">
+                <Link href="/student/neural-map#saved" className="w-10 h-10 rounded-xl bg-white/5 border border-white/10 flex items-center justify-center text-white/40 hover:text-primary hover:border-primary/40 hover:bg-primary/5 transition-all group" title="Saved Connections">
+                  <span className="material-symbols-outlined text-[20px] group-hover:animate-pulse">inventory_2</span>
+                </Link>
+                <UserDropdown />
+              </div>
             </div>
           </div>
         </header>
@@ -106,7 +111,7 @@ export default function JoinResoclassPage() {
               Access <span className="text-primary font-bold">Resoclass</span>
             </h1>
             <p className="text-on-surface-variant text-lg font-light tracking-wide max-w-md mx-auto opacity-80 leading-relaxed">
-              Enter your unique neural resonance key to decrypt and initialize the learning sequence.
+              Enter your unique resonance key to decrypt and initialize the learning sequence.
             </p>
           </div>
 
@@ -114,7 +119,7 @@ export default function JoinResoclassPage() {
           <div className="glass-panel rounded-[3rem] p-1 border-white/10 shadow-2xl w-full max-w-xl animate-in slide-in-from-bottom-8 duration-700">
             <div className="bg-black/40 rounded-[2.8rem] p-10 md:p-14 space-y-10">
               <div className="space-y-4 text-left">
-                <label className="text-[10px] font-black text-primary uppercase tracking-[0.3em] block ml-4 opacity-60">Neural Authentication Key</label>
+                <label className="text-[10px] font-black text-primary uppercase tracking-[0.3em] block ml-4 opacity-60">Resonance Authentication Key</label>
                 <div className="relative group">
                   <span className="material-symbols-outlined absolute left-8 top-1/2 -translate-y-1/2 text-white/20 group-focus-within:text-primary transition-colors">fingerprint</span>
                   <input 

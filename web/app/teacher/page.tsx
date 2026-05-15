@@ -275,7 +275,7 @@ export default function TeacherDashboard() {
               </div>
             </header>
 
-          <div className="flex-1 relative">
+          <div className="flex-1 relative overflow-hidden" style={{ height: 'calc(100vh - 88px)' }}>
             <ForceGraph3D
               graphData={filteredGraphData}
               nodeLabel={(node: any) => node.label || node.name || `Node ${node.id}`}
@@ -292,6 +292,7 @@ export default function TeacherDashboard() {
               linkDirectionalParticleColor={() => '#4cae54'}
               onNodeClick={(node: any) => setSelectedNode(node)}
               width={typeof window !== 'undefined' ? window.innerWidth - 288 : 800}
+              height={typeof window !== 'undefined' ? window.innerHeight - 88 : 700}
             />
 
             {/* Floating Selection Panel */}
@@ -343,7 +344,7 @@ export default function TeacherDashboard() {
             </div>
 
             {/* Bottom Global Actions */}
-            <div className="absolute bottom-12 left-1/2 -translate-x-1/2 flex items-center gap-3 p-2.5 bg-black/40 backdrop-blur-3xl border border-white/10 rounded-3xl shadow-2xl z-20">
+            <div className="absolute bottom-8 left-1/2 -translate-x-1/2 flex items-center gap-3 p-2.5 bg-black/40 backdrop-blur-3xl border border-white/10 rounded-3xl shadow-2xl z-30">
               <button 
                 onClick={() => setShowUploadPanel(!showUploadPanel)}
                 className="flex items-center gap-3 px-8 py-4 bg-primary hover:bg-primary/90 text-on-primary rounded-2xl transition-all group shadow-[0_0_30px_rgba(76,174,84,0.2)]"

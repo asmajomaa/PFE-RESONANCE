@@ -63,9 +63,29 @@ export default function ResoclassesPage() {
   };
 
   const handleDelete = (id: string | number) => {
+    if (!confirm('Delete this resoclass? This will remove it from all students\' dashboards.')) return;
     const updated = resoclasses.filter(c => c.id !== id);
     setResoclasses(updated);
     localStorage.setItem('reso_classes', JSON.stringify(updated));
+
+    // FIX 4: Cascade cleanup — remove all published content for this class
+    const keysToClean = [
+      `reso_assets_${id}`,
+      `reso_selected_${id}`,
+      `reso_published_quiz_${id}`,
+      `reso_published_exercise_${id}`,
+      `graph_teacher_${id}`,
+      `graph_teacher_published_${id}`,
+    ];
+    keysToClean.forEach(k => localStorage.removeItem(k));
+
+    // Write a deletion marker so student sessions can detect the removal
+    const deletions = JSON.parse(localStorage.getItem('reso_deleted_classes') || '[]');
+    if (!deletions.includes(String(id))) {
+      deletions.push(String(id));
+      localStorage.setItem('reso_deleted_classes', JSON.stringify(deletions));
+    }
+
     setActiveMenu(null);
   };
 

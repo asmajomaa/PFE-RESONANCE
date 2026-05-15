@@ -5,6 +5,7 @@ import Link from "next/link";
 import dynamic from "next/dynamic";
 import { useAuth } from "../../context/AuthContext";
 import UserDropdown from "../../components/UserDropdown";
+import StudentSidebar from "../../components/StudentSidebar";
 import { supabase } from "../../../lib/supabase";
 
 const ForceGraph3D = dynamic(() => import('react-force-graph-3d'), { ssr: false });
@@ -29,6 +30,16 @@ interface GraphData {
   links: GraphLink[];
 }
 
+interface SavedMap {
+  id: string;
+  name: string;
+  classes: string[];
+  classIds: string[];
+  graph: GraphData;
+  timestamp: number;
+  orphaned?: boolean;
+}
+
 export default function StudentNeuralMapPage() {
   const { user, token } = useAuth();
   const [graphData, setGraphData] = useState<GraphData>({ nodes: [], links: [] });
@@ -38,9 +49,11 @@ export default function StudentNeuralMapPage() {
   const [selectedNode, setSelectedNode] = useState<GraphNode | null>(null);
   const [filter, setFilter] = useState('all');
   const [broadcastAlert, setBroadcastAlert] = useState<{label: string, teacher: string} | null>(null);
+  const [savedMaps, setSavedMaps] = useState<SavedMap[]>([]);
+  const [activeMapId, setActiveMapId] = useState<string | null>(null);
 
   const [status, setStatus] = useState({ online: false, nodes: 0, latency: 0.2 });
-  const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000';
+  const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
 
   const fetchStatus = async () => {
     try {
@@ -61,11 +74,8 @@ export default function StudentNeuralMapPage() {
   useEffect(() => {
     const fetchData = async () => {
       try {
-        const graphRes = await fetch(`${API_URL}/graph`);
+        // Removed fetch to global teacher graph to ensure student view isolation
         let graph = { nodes: [], links: [] };
-        if (graphRes.ok) {
-          graph = await graphRes.json();
-        }
 
         let mastery: Record<string, number> = {};
         if (user?.id) {
@@ -86,6 +96,27 @@ export default function StudentNeuralMapPage() {
     };
     fetchData();
     fetchStatus();
+
+    // FIX 3: Load saved personal maps from localStorage
+    const deletedIds = JSON.parse(localStorage.getItem('reso_deleted_classes') || '[]');
+    const joinedClasses = JSON.parse(localStorage.getItem('student_joined_classes') || '[]');
+    const joinedIds = new Set(joinedClasses.map((c: any) => String(c.id)));
+    const maps: SavedMap[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (key && key.startsWith('student_saved_map_')) {
+        try {
+          const raw = JSON.parse(localStorage.getItem(key) || '');
+          // FIX 4: Flag maps whose source classes were deleted
+          const orphaned = raw.classIds?.some((cid: string) => 
+            deletedIds.includes(cid) || (joinedIds.size > 0 && !joinedIds.has(cid))
+          ) || false;
+          maps.push({ ...raw, orphaned });
+        } catch (e) { /* skip corrupt entries */ }
+      }
+    }
+    maps.sort((a, b) => b.timestamp - a.timestamp);
+    setSavedMaps(maps);
     
     // Poll status every 30s
     const statusInterval = setInterval(fetchStatus, 30000);
@@ -189,6 +220,28 @@ export default function StudentNeuralMapPage() {
     return () => document.removeEventListener('mousemove', handleMouseMove);
   }, []);
 
+  // FIX 3: Load a saved personal map into the viewer
+  const handleLoadSavedMap = (map: SavedMap) => {
+    setGraphData(map.graph);
+    setActiveMapId(map.id);
+    setError('');
+    setLoading(false);
+  };
+
+  // FIX: Delete a saved personal map
+  const handleDeleteMap = (e: React.MouseEvent, mapId: string) => {
+    e.preventDefault();
+    e.stopPropagation();
+    
+    if (confirm('Are you sure you want to delete this synthesized map?')) {
+      localStorage.removeItem(`student_saved_map_${mapId}`);
+      setSavedMaps(prev => prev.filter(m => m.id !== mapId));
+      if (activeMapId === mapId) {
+        setActiveMapId(null);
+      }
+    }
+  };
+
   const nodeCount = graphData.nodes.length;
   const linkCount = graphData.links.length;
 
@@ -198,44 +251,7 @@ export default function StudentNeuralMapPage() {
       <div className="fixed inset-0 bg-[radial-gradient(circle_at_50%_50%,rgba(76,174,84,0.1),transparent_70%)] pointer-events-none -z-10 animate-pulse-slow"></div>
 
       <div className="flex min-h-screen">
-        <aside className="hidden md:flex flex-col w-72 bg-black/20 border-r border-white/5 relative z-20 backdrop-blur-xl sticky top-0 h-screen">
-          <div className="flex flex-col h-full py-8">
-            <Link href="/" className="flex items-center gap-4 px-8 mb-10 cursor-pointer group">
-              <div className="w-10 h-10 rounded-xl bg-primary/10 flex items-center justify-center border border-primary/20 shadow-[0_0_15px_rgba(76,174,84,0.2)] group-hover:border-primary/40 transition-all">
-                <span className="material-symbols-outlined text-primary text-2xl animate-float">blur_on</span>
-              </div>
-              <span className="text-[10px] font-black tracking-[0.4em] text-white font-headline drop-shadow-[0_0_8px_rgba(76,174,84,0.4)] leading-tight">RESONANCE ENGINE</span>
-            </Link>
-
-            <nav className="flex-1 space-y-1 px-6 overflow-y-auto custom-scrollbar">
-              <Link className="flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-200 text-on-surface/60 hover:text-white hover:bg-white/5" href="/student">
-                <span className="material-symbols-outlined text-[20px]">biotech</span>
-                <span className="text-xs font-bold uppercase tracking-widest">Current Resoroom</span>
-              </Link>
-              <Link className="flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-200 text-primary bg-primary/10 border border-primary/20" href="/student/neural-map">
-                <span className="material-symbols-outlined text-[20px]">hub</span>
-                <span className="text-xs font-bold uppercase tracking-widest">Neural Maps</span>
-              </Link>
-              <Link className="flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-200 text-on-surface/60 hover:text-white hover:bg-white/5" href="/student/resoclasses">
-                <span className="material-symbols-outlined text-[20px]">school</span>
-                <span className="text-xs font-bold uppercase tracking-widest">Resoclasses</span>
-              </Link>
-            </nav>
-
-            <div className="px-6 absolute bottom-0 left-0 w-full p-6">
-              <div className="glass-panel p-4 rounded-xl border-white/10 flex items-center gap-4 hover:bg-white/5 transition-all duration-300 cursor-pointer group">
-                <div className="w-10 h-10 rounded-full bg-primary/10 flex items-center justify-center border border-primary/20">
-                  <span className="material-symbols-outlined text-primary text-xl">account_circle</span>
-                </div>
-                <div className="flex flex-col min-w-0">
-                  <span className="text-[11px] font-black text-white uppercase tracking-wider truncate">{user?.full_name || 'Dr. Aris Thorne'}</span>
-                  <span className="text-[9px] text-primary font-bold uppercase tracking-widest opacity-70">Research Candidate</span>
-                </div>
-                <span className="material-symbols-outlined text-white/20 text-sm ml-auto group-hover:text-primary transition-colors">settings</span>
-              </div>
-            </div>
-          </div>
-        </aside>
+        <StudentSidebar />
 
         <main className="flex-1 flex flex-col min-w-0 min-h-screen relative">
           {/* Realtime Broadcast Alert */}
@@ -261,8 +277,11 @@ export default function StudentNeuralMapPage() {
           )}
 
           <header className="sticky top-0 w-full z-50 header-glass">
-            <div className="flex items-center px-8 md:px-16 py-6 max-w-[1920px] mx-auto w-full justify-end">
-              <div className="flex items-center gap-4">
+            <div className="flex items-center px-8 md:px-16 py-6 max-w-[1920px] mx-auto w-full justify-end relative">
+              <div className="flex items-center gap-6">
+                <Link href="/student/neural-map#saved" className="w-10 h-10 rounded-xl bg-white/5 border border-white/10 flex items-center justify-center text-white/40 hover:text-primary hover:border-primary/40 hover:bg-primary/5 transition-all group" title="Saved Connections">
+                  <span className="material-symbols-outlined text-[20px] group-hover:animate-pulse">inventory_2</span>
+                </Link>
                 <UserDropdown />
               </div>
             </div>
@@ -273,7 +292,7 @@ export default function StudentNeuralMapPage() {
               <div className="flex justify-between items-start mb-10 flex-wrap gap-6">
                 <div>
                   <h1 className="text-5xl font-headline font-extralight tracking-tighter text-white mb-3">
-                    Neural <span className="text-primary font-bold">Resonance Map</span>
+                    Multiresoclass <span className="text-primary font-bold">Connection Network</span>
                   </h1>
                   <p className="text-on-surface-variant text-lg font-light tracking-wide opacity-80">
                     High-fidelity interaction graph — nodes & links with electric pulse visualization
@@ -282,7 +301,8 @@ export default function StudentNeuralMapPage() {
               </div>
 
               {/* LIVE 3D GRAPH - RE-SKINNED FOR NEON DESIGN */}
-              <div className="glass-panel rounded-[2.5rem] p-4 relative overflow-hidden border-white/10 shadow-3xl bg-black/40 h-[600px]">
+              {activeMapId ? (
+                <div className="glass-panel rounded-[2.5rem] p-4 relative overflow-hidden border-white/10 shadow-3xl bg-black/40 h-[600px]">
                 {loading ? (
                   <div className="absolute inset-0 flex items-center justify-center">
                     <div className="text-center">
@@ -304,8 +324,11 @@ export default function StudentNeuralMapPage() {
                       const score = masteryData[String(node.id)] || 0;
                       return `${node.name || node.label || `Node ${node.id}`} — Progress: ${Math.round(score * 100)}%`;
                     }}
+                    linkLabel={(link: any) => {
+                      return `Resonance: <span style="color: #39FF14; font-weight: bold;">${link.resonance || 0}%</span>`;
+                    }}
                     nodeColor={(node: any) => {
-                      if (selectedNode && node.id === selectedNode.id) return '#FFFFFF'; // Highlight selected
+                      if (selectedNode && node.id === selectedNode.id) return '#FFFFFF';
                       const score = masteryData[String(node.id)] || 0;
                       if (score >= 0.8) return '#39FF14'; 
                       if (score > 0) return '#00E5FF';   
@@ -313,21 +336,20 @@ export default function StudentNeuralMapPage() {
                     }}
                     nodeVal={(node: any) => {
                       const score = masteryData[String(node.id)] || 0;
-                      return 10 + (score * 20); 
+                      return 12 + (score * 24); 
                     }}
                     nodeOpacity={0.9}
                     linkColor={() => '#39FF14'}
-                    linkOpacity={0.2}
-                    linkWidth={1.5}
+                    linkOpacity={0.15}
+                    linkWidth={2}
                     linkDirectionalParticles={4}
                     linkDirectionalParticleSpeed={0.005}
-                    linkDirectionalParticleWidth={2}
+                    linkDirectionalParticleWidth={3}
                     linkDirectionalParticleColor={() => '#00E5FF'}
                     backgroundColor="rgba(0,0,0,0)"
-                    width={typeof window !== 'undefined' ? Math.min(window.innerWidth - 400, 1200) : 800}
-                    height={560}
+                    width={typeof window !== 'undefined' ? window.innerWidth - (window.innerWidth > 768 ? 288 : 0) : 1000}
+                    height={typeof window !== 'undefined' ? window.innerHeight - 80 : 800}
                     onNodeClick={(node: any) => {
-                      console.log('Node clicked:', node);
                       setSelectedNode(node);
                     }}
                   />
@@ -339,9 +361,8 @@ export default function StudentNeuralMapPage() {
                     <span className="text-[10px] font-black text-[#39FF14]">{nodeCount}</span>
                   </div>
                 </div>
-              </div>
 
-                {/* FLOATING NODE DETAIL PANEL */}
+                {/* FLOATING NODE DETAIL PANEL - inside graph container for proper absolute positioning */}
                 {selectedNode && (
                   <div className="absolute top-24 right-8 w-80 bg-black/80 backdrop-blur-2xl border border-[#39FF14]/30 rounded-3xl p-6 z-30 shadow-2xl animate-in fade-in slide-in-from-right-4 duration-300">
                     <div className="flex items-center justify-between mb-6">
@@ -390,6 +411,96 @@ export default function StudentNeuralMapPage() {
                     </div>
                   </div>
                 )}
+                </div>
+              ) : (
+                <div className="glass-panel rounded-[2.5rem] p-12 flex flex-col items-center justify-center border-white/10 shadow-3xl bg-black/20 min-h-[400px]">
+                  <div className="w-20 h-20 rounded-full bg-primary/10 flex items-center justify-center mb-6 border border-primary/20">
+                    <span className="material-symbols-outlined text-4xl text-primary animate-pulse">hub</span>
+                  </div>
+                  <h2 className="text-2xl font-bold text-white mb-2">Select a Connection Network</h2>
+                  <p className="text-white/50 text-center max-w-md">
+                    Choose one of your synthesized multi-resoclass maps from the grid below to visualize its cross-resonance field.
+                  </p>
+                </div>
+              )}
+
+              {/* Saved Personal Connections Grid */}
+              <div className="mt-10" id="saved">
+                <h2 className="text-2xl font-headline font-bold text-white mb-6 tracking-tight">
+                  Saved <span className="text-primary">Connections</span>
+                </h2>
+              {savedMaps.length > 0 ? (
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                  {savedMaps.map((map) => (
+                    <div
+                      key={map.id}
+                      onClick={() => handleLoadSavedMap(map)}
+                      className={`glass-panel p-6 rounded-2xl border text-left transition-all duration-300 hover:scale-[1.02] group cursor-pointer ${
+                        activeMapId === map.id
+                          ? 'border-primary/50 bg-primary/10 shadow-[0_0_20px_rgba(76,174,84,0.2)]'
+                          : map.orphaned
+                            ? 'border-orange-500/30 bg-orange-500/5 hover:border-orange-500/50'
+                            : 'border-white/10 hover:border-primary/30 hover:bg-white/5'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between mb-3">
+                        <div className="flex items-center gap-3">
+                          <div className="w-10 h-10 rounded-xl bg-primary/10 flex items-center justify-center border border-primary/20">
+                            <span className="material-symbols-outlined text-primary text-xl">hub</span>
+                          </div>
+                          <div className="flex flex-col gap-1">
+                            {map.orphaned && (
+                              <span className="text-[8px] font-black uppercase tracking-widest text-orange-400 bg-orange-500/10 px-2 py-1 rounded-full border border-orange-500/20 w-fit">
+                                Source Unavailable
+                              </span>
+                            )}
+                            {activeMapId === map.id && (
+                              <span className="text-[8px] font-black uppercase tracking-widest text-primary bg-primary/10 px-2 py-1 rounded-full border border-primary/20 w-fit">
+                                Active
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                        
+                        <button 
+                          onClick={(e) => handleDeleteMap(e, map.id)}
+                          className="w-8 h-8 rounded-lg flex items-center justify-center bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/20 transition-all opacity-0 group-hover:opacity-100 relative z-10"
+                        >
+                          <span className="material-symbols-outlined text-sm">delete</span>
+                        </button>
+                      </div>
+                      <h3 className="text-sm font-bold text-white group-hover:text-primary transition-colors mb-2 truncate">{map.name}</h3>
+                      <div className="flex items-center gap-4 text-[10px] text-white/40 font-bold uppercase tracking-widest">
+                        <span>{map.graph.nodes.length} nodes</span>
+                        <span>{map.graph.links.length} links</span>
+                      </div>
+                      <div className="mt-3 flex flex-wrap gap-1">
+                        {map.classes.slice(0, 3).map((cls, i) => (
+                          <span key={i} className="text-[8px] font-bold uppercase tracking-wider text-white/30 bg-white/5 px-2 py-0.5 rounded-full truncate max-w-[120px]">{cls}</span>
+                        ))}
+                        {map.classes.length > 3 && (
+                          <span className="text-[8px] font-bold text-white/20">+{map.classes.length - 3}</span>
+                        )}
+                      </div>
+                      <div className="mt-3 text-[9px] text-white/20 font-bold">
+                        {new Date(map.timestamp).toLocaleDateString()} • {new Date(map.timestamp).toLocaleTimeString()}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="glass-panel rounded-2xl p-10 flex flex-col items-center justify-center border-white/10 bg-white/[0.02]">
+                  <span className="material-symbols-outlined text-4xl text-white/20 mb-4">inventory_2</span>
+                  <p className="text-white/40 text-sm font-bold uppercase tracking-widest mb-4">No Saved Connections Yet</p>
+                  <p className="text-white/25 text-xs text-center max-w-sm mb-6">
+                    Go to your Resoclasses, select multiple classes, and trigger a cross-resonance synthesis to create your first connection map.
+                  </p>
+                  <Link href="/student/resoclasses" className="px-6 py-3 bg-primary/10 border border-primary/30 rounded-xl text-primary text-xs font-bold uppercase tracking-widest hover:bg-primary/20 transition-all">
+                    Browse Resoclasses
+                  </Link>
+                </div>
+              )}
+              </div>
             </div>
           </div>
         </main>
@@ -399,4 +510,3 @@ export default function StudentNeuralMapPage() {
     </div>
   );
 }
-

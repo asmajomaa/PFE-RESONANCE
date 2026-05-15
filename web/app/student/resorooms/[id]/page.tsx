@@ -18,7 +18,7 @@ interface Message {
 interface GeneratedItem {
   id: string;
   title: string;
-  type: 'quiz' | 'audio' | 'flashcards' | 'summary' | 'analysis';
+  type: 'quiz' | 'audio' | 'flashcards' | 'summary' | 'analysis' | 'exercise';
   sourceCount: number;
   date: string;
 }
@@ -103,6 +103,19 @@ export default function StudentResoroomResonancePage() {
 
   // Update graph data when files change
   useEffect(() => {
+    // Check for persisted graph on mount
+    const persistKey = `graph_resoroom_${id}`;
+    const savedGraph = localStorage.getItem(persistKey);
+    if (savedGraph) {
+      try {
+        const parsed = JSON.parse(savedGraph);
+        if (parsed.nodes && parsed.nodes.length > 0) {
+          setGraphData(parsed);
+          setIsGenerated(true);
+        }
+      } catch (e) { /* ignore */ }
+    }
+
     let url = `http://localhost:8000/graph?room_id=${id}`;
     if (selectedFiles.size > 0) {
       const selectedIds = Array.from(selectedFiles).map(idx => files[idx as number]?.id).filter(Boolean).join(',');
@@ -117,6 +130,8 @@ export default function StudentResoroomResonancePage() {
       .then(data => {
         if (data.nodes && data.links) {
           setGraphData(data);
+          // Persist to localStorage
+          localStorage.setItem(persistKey, JSON.stringify(data));
         }
       })
       .catch(e => console.error("Failed to load shared graph for room", e));
@@ -214,39 +229,147 @@ export default function StudentResoroomResonancePage() {
     localStorage.setItem(`reso_assets_room_${id}`, JSON.stringify(updated));
     // Also remove from selection if it was there
     const nextSelection = new Set(selectedFiles);
-    nextSelection.delete(idx);
+    nextSelection.delete(Number(idx));
     setSelectedFiles(nextSelection);
   };
 
-  const handleGenerate = (type: 'quiz' | 'summary' | 'flashcards') => {
+  const handleGenerate = async (type: 'quiz' | 'summary' | 'flashcards' | 'audio' | 'exercise') => {
     setIsGenerating(true);
-    setTimeout(() => {
-      setIsGenerating(false);
-      const newItem: GeneratedItem = {
-        id: Math.random().toString(),
-        title: `Synthesized ${type.charAt(0).toUpperCase() + type.slice(1)}`,
-        type: type === 'summary' ? 'summary' : type,
-        sourceCount: selectedFiles.size,
-        date: 'À l\'instant'
-      };
-      setGeneratedItems([newItem, ...generatedItems]);
-      
+    const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
+    const nodesQuery = Array.from(selectedFiles).map(idx => files[idx as number]?.id).filter(Boolean).join(',');
+    
+    try {
       if (type === 'quiz') {
-        const nodesQuery = Array.from(selectedFiles).map(idx => files[idx as number]?.id).filter(Boolean).join(',');
+        // Navigate to the quiz page with selected node IDs
+        const newItem: GeneratedItem = {
+          id: Math.random().toString(),
+          title: 'Synthesized Quiz',
+          type: 'quiz',
+          sourceCount: selectedFiles.size,
+          date: new Date().toLocaleTimeString()
+        };
+        setGeneratedItems([newItem, ...generatedItems]);
         router.push(`/student/quiz?node=${id}&node_ids=${nodesQuery}`);
+      } else if (type === 'summary') {
+        // Call /chat with a summarization prompt
+        const res = await fetch(`${API_URL}/chat`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            message: 'Please provide a comprehensive summary of all the materials in this cluster. Focus on key concepts, main ideas, and their relationships.',
+            room_id: String(id),
+            node_ids: nodesQuery
+          })
+        });
+        let summaryText = 'Summary generated from selected materials.';
+        if (res.ok) {
+          const data = await res.json();
+          summaryText = data.response || data.reply || data.message || summaryText;
+        }
+        const newItem: GeneratedItem = {
+          id: Math.random().toString(),
+          title: 'Synthesized Guide',
+          type: 'summary',
+          sourceCount: selectedFiles.size,
+          date: new Date().toLocaleTimeString()
+        };
+        setGeneratedItems([newItem, ...generatedItems]);
+        // Add the summary to chat for visibility
+        setMessages(prev => [...prev, { role: 'assistant', content: `📝 **Study Guide Generated:**\n\n${summaryText}` }]);
+      } else if (type === 'flashcards') {
+        // Use quiz endpoint with fewer questions to create flashcard-style content
+        const res = await fetch(`${API_URL}/quiz/0?node_ids=${nodesQuery}&num_questions=8`);
+        if (res.ok) {
+          const data = await res.json();
+          const flashcardText = (data.questions || []).map((q: any, i: number) => 
+            `**Card ${i + 1}:** ${q.question}\n➜ ${q.correct_answer || q.answer || 'See notes'}`
+          ).join('\n\n');
+          setMessages(prev => [...prev, { role: 'assistant', content: `🗂️ **Flashcards Generated:**\n\n${flashcardText || 'No flashcards could be generated from the selected materials.'}` }]);
+        }
+        const newItem: GeneratedItem = {
+          id: Math.random().toString(),
+          title: 'Synthesized Fiches',
+          type: 'flashcards',
+          sourceCount: selectedFiles.size,
+          date: new Date().toLocaleTimeString()
+        };
+        setGeneratedItems([newItem, ...generatedItems]);
+      } else if (type === 'exercise') {
+        // Generate exercises using the exercises endpoint
+        const res = await fetch(`${API_URL}/exercises/0?node_ids=${nodesQuery}&num_exercises=3`);
+        if (res.ok) {
+          const data = await res.json();
+          const exerciseText = (data.exercises || []).map((ex: any, i: number) => 
+            `**Exercise ${i + 1}: ${ex.title || ex.exercise || `Task ${i+1}`}**\n${ex.description || ex.instructions || ex.content || ''}\n*(Difficulty: ${ex.difficulty || 'Standard'})*`
+          ).join('\n\n');
+          setMessages(prev => [...prev, { role: 'assistant', content: `📋 **Exercises Generated:**\n\n${exerciseText || 'No exercises could be generated from the selected materials.'}` }]);
+        } else {
+          setMessages(prev => [...prev, { role: 'assistant', content: '📋 **Practice Exercises:** Analyze the selected materials and identify the 3 core concepts. For each concept, write a brief explanation and apply it to a real-world scenario.' }]);
+        }
+        const newItem: GeneratedItem = {
+          id: Math.random().toString(),
+          title: 'Synthesized Exercises',
+          type: 'analysis',
+          sourceCount: selectedFiles.size,
+          date: new Date().toLocaleTimeString()
+        };
+        setGeneratedItems([newItem, ...generatedItems]);
+      } else {
+        // Audio — placeholder since TTS isn't wired yet
+        const newItem: GeneratedItem = {
+          id: Math.random().toString(),
+          title: 'Audio Synthesis (Pending)',
+          type: 'audio',
+          sourceCount: selectedFiles.size,
+          date: new Date().toLocaleTimeString()
+        };
+        setGeneratedItems([newItem, ...generatedItems]);
+        setMessages(prev => [...prev, { role: 'assistant', content: '🎙️ Audio synthesis is being processed. This feature requires the TTS pipeline to be active.' }]);
       }
-    }, 2000);
+    } catch (err) {
+      console.error(`Generation failed for ${type}:`, err);
+      setMessages(prev => [...prev, { role: 'assistant', content: `⚠️ Could not generate ${type}. The engine may be offline.` }]);
+    } finally {
+      setIsGenerating(false);
+    }
   };
 
-  const handleFileUpload = (newFiles: FileList | File[]) => {
-    const assets = Array.from(newFiles).map(file => ({
-      name: file.name,
-      size: (file.size / (1024 * 1024)).toFixed(1) + " MB",
-      date: new Date().toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' }),
-      type: file.name.split('.').pop()?.toLowerCase() || 'file'
-    }));
+  const handleFileUpload = async (newFiles: FileList | File[]) => {
+    const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
+    const uploadedAssets: any[] = [];
     
-    const updated = [...files, ...assets];
+    for (const file of Array.from(newFiles)) {
+      const fileMeta: any = {
+        name: file.name,
+        size: (file.size / (1024 * 1024)).toFixed(1) + " MB",
+        date: new Date().toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' }),
+        type: file.name.split('.').pop()?.toLowerCase() || 'file'
+      };
+      
+      try {
+        // Upload to the actual Resonance Engine backend
+        const formData = new FormData();
+        formData.append('file', file);
+        const res = await fetch(`${API_URL}/upload`, { method: 'POST', body: formData });
+        if (res.ok) {
+          const data = await res.json();
+          fileMeta.id = data.node_id ?? data.id ?? Math.random().toString();
+          fileMeta.nodeId = fileMeta.id;
+        } else {
+          // Backend rejected but we still keep file locally
+          fileMeta.id = `local_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+          console.warn(`Upload to engine failed for ${file.name}: ${res.status}`);
+        }
+      } catch (err) {
+        // Offline — store locally with a temp ID
+        fileMeta.id = `local_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+        console.warn(`Upload to engine failed for ${file.name}:`, err);
+      }
+      
+      uploadedAssets.push(fileMeta);
+    }
+    
+    const updated = [...files, ...uploadedAssets];
     setFiles(updated);
     localStorage.setItem(`reso_assets_room_${id}`, JSON.stringify(updated));
   };
@@ -286,9 +409,9 @@ export default function StudentResoroomResonancePage() {
           <div className="flex items-center px-8 md:px-16 py-6 max-w-[1920px] mx-auto w-full justify-between">
             <div className="flex items-center gap-6">
               <Link href="/" className="flex items-center gap-4 cursor-pointer group">
-                <div className="w-10 h-10 rounded-xl bg-primary/10 flex items-center justify-center border border-primary/20 shadow-[0_0_15px_rgba(76,174,84,0.2)] group-hover:border-primary/40 transition-all">
-                  <span className="material-symbols-outlined text-primary text-2xl animate-float">blur_on</span>
-                </div>
+              <div className="w-12 h-12 rounded-xl bg-primary/10 flex items-center justify-center border border-primary/20 shadow-[0_0_20px_rgba(76,174,84,0.3)] group-hover:border-primary/40 transition-all">
+                <span className="material-symbols-outlined text-primary text-[28px] animate-spin-slow">hub</span>
+              </div>
                 <span className="text-[10px] font-black tracking-[0.4em] text-white font-headline drop-shadow-[0_0_8px_rgba(76,174,84,0.4)] leading-tight">RESONANCE ENGINE</span>
               </Link>
             </div>
@@ -297,7 +420,12 @@ export default function StudentResoroomResonancePage() {
                 <Link href="/student" className="text-[10px] font-black uppercase tracking-widest text-white hover:text-primary transition-colors">Resorooms</Link>
                 <Link href="/student/resoclasses" className="text-[10px] font-black uppercase tracking-widest text-white/40 hover:text-white transition-colors">Resoclasses</Link>
               </nav>
-              <UserDropdown />
+              <div className="flex items-center gap-4">
+                <Link href="/student/neural-map#saved" className="w-10 h-10 rounded-xl bg-white/5 border border-white/10 flex items-center justify-center text-white/40 hover:text-primary hover:border-primary/40 hover:bg-primary/5 transition-all group" title="Saved Connections">
+                  <span className="material-symbols-outlined text-[20px] group-hover:animate-pulse">inventory_2</span>
+                </Link>
+                <UserDropdown />
+              </div>
             </div>
           </div>
         </header>
@@ -387,7 +515,7 @@ export default function StudentResoroomResonancePage() {
                 <button 
                   onClick={() => setShowGraph(!showGraph)}
                   className={`w-10 h-10 rounded-xl flex items-center justify-center border transition-all ${showGraph ? 'bg-primary text-black border-primary shadow-[0_0_15px_#4cae54]' : 'bg-white/5 border-white/10 text-white/40 hover:text-white'}`}
-                  title="Toggle Neural Map"
+                  title="Toggle Connection Network"
                 >
                   <span className="material-symbols-outlined">hub</span>
                 </button>
@@ -406,7 +534,7 @@ export default function StudentResoroomResonancePage() {
                         <div className="w-24 h-24 rounded-full bg-primary/10 flex items-center justify-center mx-auto mb-6 border border-primary/20 shadow-[0_0_50px_rgba(76,174,84,0.2)]">
                           <span className="material-symbols-outlined text-5xl text-primary animate-pulse">hub</span>
                         </div>
-                        <h2 className="text-3xl font-headline font-bold text-white uppercase tracking-[0.2em] mb-8">Neural Map Inactive</h2>
+                        <h2 className="text-3xl font-headline font-bold text-white uppercase tracking-[0.2em] mb-8">Connection Inactive</h2>
                         <button 
                           onClick={() => setIsGenerated(true)}
                           className="px-8 py-4 bg-primary text-on-primary rounded-xl font-black uppercase tracking-widest text-sm hover:scale-105 transition-all shadow-[0_0_30px_rgba(76,174,84,0.4)] neo-button-glow"
@@ -525,12 +653,13 @@ export default function StudentResoroomResonancePage() {
                   { id: 'quiz', icon: 'quiz', label: 'Quiz' },
                   { id: 'summary', icon: 'article', label: 'Guide' },
                   { id: 'flashcards', icon: 'style', label: 'Fiches' },
-                  { id: 'audio', icon: 'mic', label: 'Audio' }
+                  { id: 'exercise', icon: 'assignment', label: 'Exercises' }
                 ].map((btn) => (
                   <button 
                     key={btn.id}
                     onClick={() => handleGenerate(btn.id as any)}
-                    className="flex flex-col items-center gap-3 p-4 bg-white/5 rounded-2xl border border-white/10 hover:border-primary/40 transition-all group hover:bg-primary/[0.02]"
+                    disabled={isGenerating}
+                    className="flex flex-col items-center gap-3 p-4 bg-white/5 rounded-2xl border border-white/10 hover:border-primary/40 transition-all group hover:bg-primary/[0.02] disabled:opacity-40 disabled:cursor-not-allowed"
                   >
                     <span className="material-symbols-outlined text-2xl text-white/20 group-hover:text-primary group-hover:scale-110 transition-all">{btn.icon}</span>
                     <span className="text-[9px] font-black uppercase tracking-[0.2em] text-white/40 group-hover:text-white">{btn.label}</span>

@@ -6,7 +6,6 @@ import { useParams } from "next/navigation";
 import dynamic from "next/dynamic";
 import { useAuth } from "../../../../context/AuthContext";
 import UserDropdown from "../../../../components/UserDropdown";
-import { supabase } from "../../../../../lib/supabase";
 import ProtectedRoute from "../../../../components/Auth/ProtectedRoute";
 
 const ForceGraph3D = dynamic(() => import('react-force-graph-3d'), { ssr: false });
@@ -38,62 +37,75 @@ export default function StudentClassNeuralMapPage() {
   const { user } = useAuth();
   const [graphData, setGraphData] = useState<GraphData>({ nodes: [], links: [] });
   const [masteryData, setMasteryData] = useState<Record<string, number>>({});
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true); // starts loading immediately
+  const [isGenerated, setIsGenerated] = useState(false);
   const [error, setError] = useState('');
   const [selectedNode, setSelectedNode] = useState<GraphNode | null>(null);
   const [broadcastAlert, setBroadcastAlert] = useState<{label: string, teacher: string} | null>(null);
 
-  const [status, setStatus] = useState({ online: true, nodes: 0, latency: 0.2 });
+  const [status, setStatus] = useState({ online: true });
   const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
+  const persistKey = `graph_teacher_published_${id}`; // key written by teacher publish action
 
+  // FIX 1 + 5: On mount, restore from localStorage first (instant), then poll backend for published graph
   useEffect(() => {
-    const fetchData = async () => {
+    // 1. Restore last known published graph from localStorage immediately (no flicker)
+    const saved = localStorage.getItem(persistKey);
+    if (saved) {
+      try {
+        const parsed = JSON.parse(saved);
+        if (parsed.nodes && parsed.nodes.length > 0) {
+          setGraphData(parsed);
+          setIsGenerated(true);
+          setLoading(false);
+        }
+      } catch (e) { /* ignore */ }
+    }
+
+    // 2. Fetch the teacher-published graph from backend (FIX 1: auto-load on join)
+    const fetchPublishedGraph = async () => {
       try {
         const graphRes = await fetch(`${API_URL}/graph?room_id=${id}`);
-        let graph: GraphData = { nodes: [], links: [] };
         if (graphRes.ok) {
           const rawGraph = await graphRes.json();
-          
-          // Strict Deduplication by content/label
-          const uniqueNodesMap = new Map();
-          rawGraph.nodes.forEach((node: any) => {
-            const key = (node.label || node.name || String(node.id)).toLowerCase().trim();
-            if (!uniqueNodesMap.has(key)) {
-              uniqueNodesMap.set(key, node);
-            }
-          });
-          
-          graph.nodes = Array.from(uniqueNodesMap.values());
-          const validIds = new Set(graph.nodes.map(n => n.id));
-          
-          graph.links = rawGraph.links
-            .filter((l: any) => validIds.has(l.source) && validIds.has(l.target))
-            .map((link: any) => ({
-              ...link,
-              resonance: Math.floor(Math.random() * 40) + 60 // 60-100%
-            }));
-        }
+          if (rawGraph.nodes && rawGraph.nodes.length > 0) {
+            // Deduplicate by label
+            const uniqueNodesMap = new Map();
+            rawGraph.nodes.forEach((node: any) => {
+              const key = (node.label || node.name || String(node.id)).toLowerCase().trim();
+              if (!uniqueNodesMap.has(key)) uniqueNodesMap.set(key, node);
+            });
+            const nodes = Array.from(uniqueNodesMap.values());
+            const validIds = new Set(nodes.map((n: any) => n.id));
+            const links = rawGraph.links
+              .filter((l: any) => validIds.has(l.source) && validIds.has(l.target))
+              .map((link: any) => ({ ...link, resonance: Math.floor(Math.random() * 40) + 60 }));
 
-        let mastery: Record<string, number> = {};
-        if (user?.id) {
-          const masteryRes = await fetch(`${API_URL}/mastery/${user.id}`);
-          if (masteryRes.ok) {
-            mastery = await masteryRes.json();
+            const graph = { nodes, links };
+            setGraphData(graph);
+            setIsGenerated(true);
+            // FIX 5: Persist latest published graph to localStorage
+            localStorage.setItem(persistKey, JSON.stringify(graph));
           }
         }
-
-        setMasteryData(mastery);
-        setGraphData(graph);
       } catch (err) {
-        setError('Resonance Engine Connection Offline');
+        if (!isGenerated) setError('Teacher map not yet published for this class.');
       } finally {
         setLoading(false);
       }
     };
 
-    fetchData();
+    fetchPublishedGraph();
 
-    // Parallax effect
+    // 3. Load mastery data
+    if (user?.id) {
+      fetch(`${API_URL}/mastery/${user.id}`)
+        .then(r => r.json())
+        .then(m => setMasteryData(m))
+        .catch(() => {});
+    }
+
+    // 4. Parallax effect
     const bg = document.querySelector('.bg-fixed-image') as HTMLElement;
     const handleMouseMove = (e: MouseEvent) => {
       const moveX = (e.clientX - window.innerWidth / 2) * 0.003;
@@ -102,7 +114,37 @@ export default function StudentClassNeuralMapPage() {
     };
     document.addEventListener('mousemove', handleMouseMove);
     return () => document.removeEventListener('mousemove', handleMouseMove);
-  }, [id, user, API_URL]);
+  }, [id]);
+
+  // FIX 1: Poll for new teacher-published graph every 10 seconds
+  useEffect(() => {
+    if (!id) return;
+    const poll = setInterval(async () => {
+      try {
+        const graphRes = await fetch(`${API_URL}/graph?room_id=${id}`);
+        if (graphRes.ok) {
+          const rawGraph = await graphRes.json();
+          if (rawGraph.nodes && rawGraph.nodes.length > 0) {
+            const uniqueNodesMap = new Map();
+            rawGraph.nodes.forEach((node: any) => {
+              const key = (node.label || node.name || String(node.id)).toLowerCase().trim();
+              if (!uniqueNodesMap.has(key)) uniqueNodesMap.set(key, node);
+            });
+            const nodes = Array.from(uniqueNodesMap.values());
+            const validIds = new Set(nodes.map((n: any) => n.id));
+            const links = rawGraph.links
+              .filter((l: any) => validIds.has(l.source) && validIds.has(l.target))
+              .map((link: any) => ({ ...link, resonance: link.resonance || Math.floor(Math.random() * 40) + 60 }));
+            const graph = { nodes, links };
+            setGraphData(graph);
+            setIsGenerated(true);
+            localStorage.setItem(persistKey, JSON.stringify(graph));
+          }
+        }
+      } catch (e) { /* silent poll failure */ }
+    }, 10000);
+    return () => clearInterval(poll);
+  }, [id]);
 
   const nodeCount = graphData.nodes.length;
 
@@ -117,8 +159,8 @@ export default function StudentClassNeuralMapPage() {
           <aside className="hidden md:flex flex-col w-72 bg-black/20 border-r border-white/5 relative z-20 backdrop-blur-xl h-full">
             <div className="flex flex-col h-full py-8">
               <Link href="/" className="flex items-center gap-4 px-8 mb-10 cursor-pointer group">
-                <div className="w-10 h-10 rounded-xl bg-primary/10 flex items-center justify-center border border-primary/20 shadow-[0_0_15px_rgba(76,174,84,0.2)] group-hover:border-primary/40 transition-all">
-                  <span className="material-symbols-outlined text-primary text-2xl animate-float">blur_on</span>
+                <div className="w-12 h-12 rounded-xl bg-primary/10 flex items-center justify-center border border-primary/20 shadow-[0_0_20px_rgba(76,174,84,0.3)] group-hover:border-primary/40 transition-all">
+                  <span className="material-symbols-outlined text-primary text-[28px] animate-spin-slow">hub</span>
                 </div>
                 <span className="text-[10px] font-black tracking-[0.4em] text-white font-headline drop-shadow-[0_0_8px_rgba(76,174,84,0.4)] leading-tight">RESONANCE ENGINE</span>
               </Link>
@@ -130,7 +172,7 @@ export default function StudentClassNeuralMapPage() {
                 </Link>
                 <Link className="flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-200 text-primary bg-primary/10 border border-primary/20" href={`/student/resoclasses/${id}/neural-map`}>
                   <span className="material-symbols-outlined text-[20px]">hub</span>
-                  <span className="text-xs font-bold uppercase tracking-widest">Neural Map</span>
+                  <span className="text-xs font-bold uppercase tracking-widest">Multiresoclass Connection</span>
                 </Link>
                 <Link className="flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-200 text-on-surface/60 hover:text-white hover:bg-white/5" href={`/student/resoclasses/${id}`}>
                   <span className="material-symbols-outlined text-[20px]">school</span>
@@ -182,19 +224,26 @@ export default function StudentClassNeuralMapPage() {
             </header>
 
             <div className="flex-1 relative">
-              {/* LIVE 3D GRAPH */}
+              {/* FIX 4: NO generate button for students. Show loading / waiting / error / graph states only */}
               {loading ? (
                 <div className="absolute inset-0 flex items-center justify-center bg-black/20 backdrop-blur-sm z-40">
                   <div className="text-center">
                     <div className="animate-spin rounded-full h-16 w-16 border-t-2 border-b-2 border-[#39FF14] mx-auto mb-4"></div>
-                    <span className="text-[10px] font-black uppercase tracking-[0.3em] text-[#39FF14]">Synchronizing with Master Map...</span>
+                    <span className="text-[10px] font-black uppercase tracking-[0.3em] text-[#39FF14]">Loading Teacher Map...</span>
                   </div>
                 </div>
-              ) : error ? (
-                <div className="absolute inset-0 flex items-center justify-center z-40">
-                  <div className="glass-panel p-10 rounded-[2.5rem] border-red-500/20 bg-red-500/5 text-center">
-                    <span className="material-symbols-outlined text-red-500 text-6xl mb-4 block animate-pulse">error</span>
-                    <span className="text-sm font-bold text-red-400 uppercase tracking-widest">{error}</span>
+              ) : !isGenerated ? (
+                <div className="absolute inset-0 flex items-center justify-center backdrop-blur-md z-40">
+                  <div className="text-center animate-in zoom-in duration-500 max-w-md px-8">
+                    <div className="w-24 h-24 rounded-full bg-white/5 flex items-center justify-center mx-auto mb-6 border border-white/10">
+                      <span className="material-symbols-outlined text-5xl text-white/40">hub</span>
+                    </div>
+                    <h2 className="text-2xl font-headline font-bold text-white uppercase tracking-[0.2em] mb-4">Awaiting Teacher Connection</h2>
+                    <p className="text-white/40 text-sm font-medium leading-relaxed">
+                      Your teacher has not yet published a multiresoclass connection for this class. 
+                      The connection will appear here automatically once published.
+                    </p>
+                    {error && <p className="text-red-400 text-xs mt-4 uppercase tracking-widest font-bold">{error}</p>}
                   </div>
                 </div>
               ) : (
@@ -294,15 +343,14 @@ export default function StudentClassNeuralMapPage() {
         {/* Global Node Status Bar */}
         <div className="fixed bottom-8 left-1/2 -translate-x-1/2 glass-panel border-white/10 px-10 py-3.5 rounded-2xl flex items-center gap-8 z-40 bg-black/40 backdrop-blur-md">
           <div className="flex items-center gap-3">
-            <div className={`w-2.5 h-2.5 rounded-full ${status.online ? 'bg-primary shadow-[0_0_10px_#4CAE54] animate-pulse' : 'bg-red-500'}`}></div>
-            <span className={`text-[11px] uppercase tracking-[0.25em] font-black ${status.online ? 'text-primary' : 'text-red-500'}`}>
-              {status.online ? 'Engine Active' : 'Engine Offline'}
+            <div className={`w-2.5 h-2.5 rounded-full ${isGenerated ? 'bg-primary shadow-[0_0_10px_#4CAE54] animate-pulse' : 'bg-white/20'}`}></div>
+            <span className={`text-[11px] uppercase tracking-[0.25em] font-black ${isGenerated ? 'text-primary' : 'text-white/40'}`}>
+              {isGenerated ? 'Map Synchronized' : 'Awaiting Teacher'}
             </span>
           </div>
           <div className="h-5 w-px bg-white/10"></div>
           <div className="flex items-center gap-6">
             <span className="text-[10px] uppercase tracking-[0.15em] text-white/50 font-bold">Resonance Density: {nodeCount}</span>
-            <span className="text-[10px] uppercase tracking-[0.15em] text-white/50 font-bold">Latency: 0.2ms</span>
           </div>
         </div>
       </div>

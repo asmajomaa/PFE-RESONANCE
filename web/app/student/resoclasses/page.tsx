@@ -4,6 +4,7 @@ import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import UserDropdown from "../../components/UserDropdown";
+import StudentSidebar from "../../components/StudentSidebar";
 
 interface Resoclass {
   id: string | number;
@@ -29,7 +30,34 @@ export default function ResoclassesPage() {
     const savedJoined = localStorage.getItem('student_joined_classes');
     if (savedJoined) {
       try {
-        const joined = JSON.parse(savedJoined);
+        let joined = JSON.parse(savedJoined);
+
+        // FIX 4: Reconcile against teacher deletions
+        const deletedIds = JSON.parse(localStorage.getItem('reso_deleted_classes') || '[]');
+        const masterClasses = JSON.parse(localStorage.getItem('reso_classes') || '[]');
+        const masterIds = new Set(masterClasses.map((c: any) => String(c.id)));
+
+        const beforeCount = joined.length;
+        joined = joined.filter((c: any) => {
+          const cid = String(c.id);
+          // Remove if explicitly deleted by teacher OR no longer in master class list
+          if (deletedIds.includes(cid)) return false;
+          if (masterIds.size > 0 && !masterIds.has(cid)) return false;
+          return true;
+        });
+
+        if (joined.length !== beforeCount) {
+          // Persist the cleaned list
+          localStorage.setItem('student_joined_classes', JSON.stringify(joined));
+          // Clean up published content for removed classes
+          const removedIds = JSON.parse(savedJoined)
+            .filter((c: any) => !joined.find((j: any) => String(j.id) === String(c.id)))
+            .map((c: any) => String(c.id));
+          removedIds.forEach((rid: string) => {
+            localStorage.removeItem(`graph_teacher_published_${rid}`);
+          });
+        }
+
         setResoclasses(joined);
       } catch (e) {
         console.error("Failed to parse joined classes");
@@ -85,56 +113,21 @@ export default function ResoclassesPage() {
 
       <div className="flex min-h-screen">
         {/* SideNavBar */}
-        <aside className="hidden md:flex flex-col w-72 bg-black/20 border-r border-white/5 relative z-20 backdrop-blur-xl sticky top-0 h-screen">
-          <div className="flex flex-col h-full py-8">
-            {/* Logo Branding */}
-            <Link href="/" className="flex items-center gap-4 px-8 mb-10 cursor-pointer group">
-              <div className="w-10 h-10 rounded-xl bg-primary/10 flex items-center justify-center border border-primary/20 shadow-[0_0_15px_rgba(76,174,84,0.2)] group-hover:border-primary/40 transition-all">
-                <span className="material-symbols-outlined text-primary text-2xl animate-float">blur_on</span>
-              </div>
-              <span className="text-[10px] font-black tracking-[0.4em] text-white font-headline drop-shadow-[0_0_8px_rgba(76,174,84,0.4)] leading-tight">RESONANCE ENGINE</span>
-            </Link>
-
-            {/* Navigation */}
-            <nav className="flex-1 space-y-1 px-6 overflow-y-auto custom-scrollbar">
-              <Link className="flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-200 text-on-surface/60 hover:text-white hover:bg-white/5" href="/student">
-                <span className="material-symbols-outlined text-[20px]">biotech</span>
-                <span className="text-xs font-bold uppercase tracking-widest">Resorooms</span>
-              </Link>
-           
-              <Link className="flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-200 text-primary bg-primary/10 border border-primary/20" href="/student/resoclasses">
-                <span className="material-symbols-outlined text-[20px]">school</span>
-                <span className="text-xs font-bold uppercase tracking-widest">Resoclasses</span>
-              </Link>
-
-            </nav>
-
-            {/* Sidebar Profile */}
-            <div className="px-6 absolute bottom-0 left-0 w-full p-6">
-              <div className="glass-panel p-4 rounded-xl border-white/10 flex items-center gap-4 hover:bg-white/5 transition-all duration-300 cursor-pointer group">
-                <div className="w-10 h-10 rounded-full bg-primary/10 flex items-center justify-center border border-primary/20">
-                  <span className="material-symbols-outlined text-primary text-xl">account_circle</span>
-                </div>
-                <div className="flex flex-col min-w-0">
-                  <span className="text-[11px] font-black text-white uppercase tracking-wider truncate">Research Candidate</span>
-                  <span className="text-[9px] text-primary font-bold uppercase tracking-widest opacity-70">Scholar</span>
-                </div>
-                <span className="material-symbols-outlined text-white/20 text-sm ml-auto group-hover:text-primary transition-colors">settings</span>
-              </div>
-            </div>
-          </div>
-        </aside>
+        <StudentSidebar />
 
         {/* Main Workspace */}
         <main className="flex-1 flex flex-col min-w-0 min-h-screen relative">
           {/* TopAppBar */}
-          <header className="sticky top-0 w-full z-50 header-glass">
-            <div className="flex items-center px-8 md:px-16 py-6 max-w-[1920px] mx-auto w-full justify-center">
-              <div className="absolute right-8 md:right-16 flex items-center gap-4">
-                <UserDropdown />
+            <header className="sticky top-0 w-full z-50 header-glass">
+              <div className="flex items-center px-8 md:px-16 py-6 max-w-[1920px] mx-auto w-full justify-center relative">
+                <div className="absolute right-8 md:right-16 flex items-center gap-4">
+                  <Link href="/student/neural-map#saved" className="w-10 h-10 rounded-xl bg-white/5 border border-white/10 flex items-center justify-center text-white/40 hover:text-primary hover:border-primary/40 hover:bg-primary/5 transition-all group" title="Saved Connections">
+                    <span className="material-symbols-outlined text-[20px] group-hover:animate-pulse">inventory_2</span>
+                  </Link>
+                  <UserDropdown />
+                </div>
               </div>
-            </div>
-          </header>
+            </header>
 
           {/* Dashboard Content */}
           <div className="flex-1 px-8 md:px-12 pt-16 pb-32">

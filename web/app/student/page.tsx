@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useAuth } from "../context/AuthContext";
 import UserDropdown from "../components/UserDropdown";
+import StudentSidebar from "../components/StudentSidebar";
 
 interface Resoroom {
   id: string | number;
@@ -131,47 +132,15 @@ export default function StudentDashboard() {
       <div className="fixed inset-0 bg-[radial-gradient(circle_at_50%_50%,rgba(76,174,84,0.1),transparent_70%)] pointer-events-none -z-10 animate-pulse-slow"></div>
 
       <div className="flex min-h-screen">
-        {/* SideNavBar - Restored Design */}
-        <aside className="hidden md:flex flex-col w-72 bg-black/20 border-r border-white/5 relative z-20 backdrop-blur-xl sticky top-0 h-screen">
-          <div className="flex flex-col h-full py-8">
-            <Link href="/" className="flex items-center gap-4 px-8 mb-10 cursor-pointer group">
-              <div className="w-10 h-10 rounded-xl bg-primary/10 flex items-center justify-center border border-primary/20 shadow-[0_0_15px_rgba(76,174,84,0.2)] group-hover:border-primary/40 transition-all">
-                <span className="material-symbols-outlined text-primary text-2xl animate-float">blur_on</span>
-              </div>
-              <span className="text-[10px] font-black tracking-[0.4em] text-white font-headline drop-shadow-[0_0_8px_rgba(76,174,84,0.4)] leading-tight">RESONANCE ENGINE</span>
-            </Link>
-
-            <nav className="flex-1 space-y-1 px-6 overflow-y-auto custom-scrollbar">
-              <Link className="flex items-center gap-3 px-4 py-3 text-primary bg-primary/10 rounded-xl transition-all duration-200 border border-primary/20" href="/student">
-                <span className="material-symbols-outlined text-[20px]">biotech</span>
-                <span className="text-xs font-bold uppercase tracking-widest">Resorooms</span>
-              </Link>
-              <Link className="flex items-center gap-3 px-4 py-3 text-on-surface/60 hover:text-white hover:bg-white/5 rounded-xl transition-all duration-200" href="/student/resoclasses">
-                <span className="material-symbols-outlined text-[20px]">school</span>
-                <span className="text-xs font-bold uppercase tracking-widest">Resoclasses</span>
-              </Link>
-
-            </nav>
-
-            <div className="px-6 absolute bottom-0 left-0 w-full p-6">
-              <div className="glass-panel p-4 rounded-xl border-white/10 flex items-center gap-4 hover:bg-white/5 transition-all duration-300 cursor-pointer group">
-                <div className="w-10 h-10 rounded-full bg-primary/10 flex items-center justify-center border border-primary/20">
-                  <span className="material-symbols-outlined text-primary text-xl">account_circle</span>
-                </div>
-                <div className="flex flex-col min-w-0">
-                  <span className="text-[11px] font-black text-white uppercase tracking-wider truncate">{user?.full_name || 'Research Candidate'}</span>
-                  <span className="text-[9px] text-primary font-bold uppercase tracking-widest opacity-70">Scholar</span>
-                </div>
-                <span className="material-symbols-outlined text-white/20 text-sm ml-auto group-hover:text-primary transition-colors">settings</span>
-              </div>
-            </div>
-          </div>
-        </aside>
+        <StudentSidebar />
 
         <main className="flex-1 flex flex-col min-w-0 min-h-screen relative">
           <header className="sticky top-0 w-full z-50 header-glass">
-            <div className="flex items-center px-8 md:px-16 py-6 max-w-[1920px] mx-auto w-full justify-center">
+            <div className="flex items-center px-8 md:px-16 py-6 max-w-[1920px] mx-auto w-full justify-center relative">
               <div className="absolute right-8 md:right-16 flex items-center gap-4">
+                <Link href="/student/neural-map#saved" className="w-10 h-10 rounded-xl bg-white/5 border border-white/10 flex items-center justify-center text-white/40 hover:text-primary hover:border-primary/40 hover:bg-primary/5 transition-all group" title="Saved Connections">
+                  <span className="material-symbols-outlined text-[20px] group-hover:animate-pulse">inventory_2</span>
+                </Link>
                 <UserDropdown />
               </div>
             </div>
@@ -253,7 +222,6 @@ export default function StudentDashboard() {
                         )}
                       </div>
                       <div className="mt-auto">
-                        {/* Preserve Resonance Level indicator as it's critical functional data, but style it to fit the premium look */}
                         <div className="flex justify-between items-end mb-3">
                           <span className="text-[9px] font-black uppercase tracking-[0.2em] text-white/40">Resonance Level</span>
                           <span className="text-xs font-bold text-primary">{Math.round((card.mastery || 0) * 100)}%</span>
@@ -288,6 +256,65 @@ export default function StudentDashboard() {
                   </div>
                 ))}
               </div>
+              {/* Saved Multiresoclass Connections Section */}
+              <div className="mt-24 mb-12">
+                <h2 className="text-3xl font-headline font-extralight tracking-tighter text-white mb-3">
+                  Saved <span className="text-primary font-bold">Multiresoclass Connections</span>
+                </h2>
+                <p className="text-on-surface-variant text-sm font-light tracking-wide opacity-60">Your persistent cross-class synthesized intelligence structures.</p>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8 mb-20">
+                {(() => {
+                  if (typeof window === 'undefined') return null;
+                  const savedMaps = [];
+                  for (let i = 0; i < localStorage.length; i++) {
+                    const key = localStorage.key(i);
+                    if (key?.startsWith('student_saved_map_')) {
+                      try {
+                        savedMaps.push(JSON.parse(localStorage.getItem(key) || '{}'));
+                      } catch (e) {}
+                    }
+                  }
+                  
+                  if (savedMaps.length === 0) {
+                    return (
+                      <div className="col-span-full glass-panel p-12 rounded-[2rem] border-white/5 text-center bg-white/2">
+                        <span className="material-symbols-outlined text-white/20 text-4xl mb-4">account_tree</span>
+                        <p className="text-xs font-black uppercase tracking-[0.2em] text-white/30">No cross-class maps synthesized yet.</p>
+                      </div>
+                    );
+                  }
+
+                  return savedMaps.sort((a,b) => b.timestamp - a.timestamp).map((map: any) => (
+                    <Link 
+                      key={map.id}
+                      href={`/student/resoclasses/combined-map?map_id=${map.id}`}
+                      className="glass-panel glass-panel-hover p-8 rounded-3xl border-white/10 hover:border-primary/30 group relative overflow-hidden"
+                    >
+                      <div className="absolute top-0 right-0 p-4">
+                        <span className="material-symbols-outlined text-primary/30 group-hover:text-primary transition-colors">hub</span>
+                      </div>
+                      <div className="flex flex-col gap-4">
+                        <h4 className="text-lg font-bold text-white group-hover:text-primary transition-colors">{map.name}</h4>
+                        <div className="flex flex-wrap gap-2">
+                          {map.classes.map((cName: string, idx: number) => (
+                            <span key={idx} className="text-[9px] font-black uppercase tracking-widest px-2 py-1 bg-white/5 rounded-md text-white/40 border border-white/10">
+                              {cName}
+                            </span>
+                          ))}
+                        </div>
+                        <div className="flex items-center justify-between mt-4">
+                          <span className="text-[10px] font-bold text-white/30 uppercase tracking-widest">
+                            {new Date(map.timestamp).toLocaleDateString()}
+                          </span>
+                          <span className="text-[10px] font-black text-primary uppercase tracking-widest opacity-0 group-hover:opacity-100 transition-opacity">Open Map →</span>
+                        </div>
+                      </div>
+                    </Link>
+                  ));
+                })()}
+              </div>
             </div>
           </div>
 
@@ -300,4 +327,3 @@ export default function StudentDashboard() {
     </div>
   );
 }
-

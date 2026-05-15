@@ -14,8 +14,8 @@ export default function TeacherSidebar() {
       <div className="flex flex-col h-full py-8">
         {/* Logo Branding */}
         <Link href="/" className="flex items-center gap-4 px-8 mb-10 cursor-pointer group">
-          <div className="w-10 h-10 rounded-xl bg-primary/10 flex items-center justify-center border border-primary/20 shadow-[0_0_15px_rgba(76,174,84,0.2)] group-hover:border-primary/40 transition-all">
-            <span className="material-symbols-outlined text-primary text-2xl animate-float">blur_on</span>
+          <div className="w-12 h-12 rounded-xl bg-primary/10 flex items-center justify-center border border-primary/20 shadow-[0_0_20px_rgba(76,174,84,0.3)] group-hover:border-primary/40 transition-all">
+            <span className="material-symbols-outlined text-primary text-[28px] animate-spin-slow">hub</span>
           </div>
           <span className="text-[10px] font-black tracking-[0.4em] text-white font-headline drop-shadow-[0_0_8px_rgba(76,174,84,0.4)] leading-tight">RESONANCE ENGINE</span>
         </Link>
@@ -43,13 +43,7 @@ export default function TeacherSidebar() {
             <span className="material-symbols-outlined text-[20px]">monitoring</span>
             <span className="text-xs font-bold uppercase tracking-widest">Analytics</span>
           </Link>
-          <Link 
-            className={`flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-200 ${pathname === '/teacher/neural-map' ? 'text-primary bg-primary/10 border border-primary/20' : 'text-on-surface/60 hover:text-white hover:bg-white/5'}`} 
-            href="/teacher/neural-map"
-          >
-            <span className="material-symbols-outlined text-[20px]">hub</span>
-            <span className="text-xs font-bold uppercase tracking-widest">Neural Map</span>
-          </Link>
+
         </nav>
 
         {/* AI Insight Panel */}
@@ -63,15 +57,15 @@ export default function TeacherSidebar() {
           </div>
         </div>
 
-        {/* Sidebar Profile */}
+        {/* Sidebar Profile — Display Only */}
         <div className="px-6 absolute bottom-0 left-0 w-full p-6">
-          <div onClick={logout} className="glass-panel p-4 rounded-xl border-white/10 flex items-center gap-4 hover:bg-red-500/10 hover:border-red-500/20 transition-all duration-300 cursor-pointer group">
-            <div className="w-10 h-10 rounded-full bg-primary/10 flex items-center justify-center border border-primary/20 group-hover:border-red-500/40">
-              <span className="material-symbols-outlined text-primary text-xl group-hover:text-red-500 transition-colors">account_circle</span>
+          <div className="glass-panel p-4 rounded-xl border-white/10 flex items-center gap-4">
+            <div className="w-10 h-10 rounded-full bg-primary/10 flex items-center justify-center border border-primary/20">
+              <span className="material-symbols-outlined text-primary text-xl">account_circle</span>
             </div>
             <div className="flex flex-col min-w-0">
               <span className="text-[11px] font-black text-white uppercase tracking-wider truncate">{user?.full_name || 'Dr. Aris Thorne'}</span>
-              <span className="text-[9px] text-primary font-bold uppercase tracking-widest opacity-70 group-hover:text-red-500 transition-colors">Logout Session</span>
+              <span className="text-[9px] text-primary font-bold uppercase tracking-widest opacity-70">Faculty Lead</span>
             </div>
           </div>
         </div>

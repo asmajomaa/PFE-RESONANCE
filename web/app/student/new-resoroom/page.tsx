@@ -148,8 +148,8 @@ export default function NewResoroomPage() {
         <aside className="hidden md:flex flex-col w-72 bg-black/20 border-r border-white/5 relative z-20 backdrop-blur-xl sticky top-0 h-screen">
           <div className="flex flex-col h-full py-8">
             <Link href="/" className="flex items-center gap-4 px-8 mb-10 cursor-pointer group">
-              <div className="w-10 h-10 rounded-xl bg-primary/10 flex items-center justify-center border border-primary/20 shadow-[0_0_15px_rgba(76,174,84,0.2)] group-hover:border-primary/40 transition-all">
-                <span className="material-symbols-outlined text-primary text-2xl animate-float">blur_on</span>
+              <div className="w-12 h-12 rounded-xl bg-primary/10 flex items-center justify-center border border-primary/20 shadow-[0_0_20px_rgba(76,174,84,0.3)] group-hover:border-primary/40 transition-all">
+                <span className="material-symbols-outlined text-primary text-[28px] animate-spin-slow">hub</span>
               </div>
               <span className="text-[10px] font-black tracking-[0.4em] text-white font-headline drop-shadow-[0_0_8px_rgba(76,174,84,0.4)] leading-tight">RESONANCE ENGINE</span>
             </Link>
@@ -161,7 +161,7 @@ export default function NewResoroomPage() {
               </Link>
               <Link className="flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-200 text-on-surface/60 hover:text-white hover:bg-white/5" href="/student/neural-map">
                 <span className="material-symbols-outlined text-[20px]">hub</span>
-                <span className="text-xs font-bold uppercase tracking-widest">Neural Maps</span>
+                <span className="text-xs font-bold uppercase tracking-widest">Multiresoclass Connection</span>
               </Link>
               <Link className="flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-200 text-on-surface/60 hover:text-white hover:bg-white/5" href="/student/resoclasses">
                 <span className="material-symbols-outlined text-[20px]">school</span>

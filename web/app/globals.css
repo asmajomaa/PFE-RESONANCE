@@ -29,7 +29,12 @@
   --animate-float: float 6s ease-in-out infinite;
   --animate-pulse-slow: pulse 4s cubic-bezier(0.4, 0, 0.6, 1) infinite;
   --animate-shake: shake 0.5s cubic-bezier(.36,.07,.19,.97) both;
+  --animate-spin-slow: spin 10s linear infinite;
 
+  @keyframes spin {
+    from { transform: rotate(0deg); }
+    to { transform: rotate(360deg); }
+  }
   @keyframes shake {
     10%, 90% { transform: translate3d(-1px, 0, 0); }
     20%, 80% { transform: translate3d(2px, 0, 0); }
@@ -202,7 +207,7 @@ body {
     border-radius: 10px;
 }
 
-/* Neon Neural Map Styles */
+/* Neon Multiresoclass Connection Styles */
 .node-neon {
     filter: drop-shadow(0 0 8px #39FF14);
 }

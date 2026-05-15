@@ -25,8 +25,10 @@ export default function AccessPage() {
       {/* Transparent Header */}
       <header className="w-full flex justify-between items-center z-50 pt-8 px-6 md:px-16 bg-transparent">
         <div className="flex items-center">
-          <Link href="/" className="flex items-center gap-3 group cursor-pointer">
-            <span className="material-symbols-outlined text-primary text-3xl animate-float">blur_on</span>
+          <Link href="/" className="flex items-center gap-4 group cursor-pointer">
+            <div className="w-12 h-12 rounded-xl bg-primary/10 flex items-center justify-center border border-primary/20 shadow-[0_0_20px_rgba(76,174,84,0.3)] group-hover:border-primary/40 transition-all">
+              <span className="material-symbols-outlined text-primary text-[28px] animate-spin-slow">hub</span>
+            </div>
             <span className="text-xl font-black tracking-[0.3em] text-white font-headline drop-shadow-[0_0_12px_rgba(76,174,84,0.5)] uppercase">Resonance</span>
           </Link>
           <nav className="hidden lg:flex items-center gap-10 ml-12">

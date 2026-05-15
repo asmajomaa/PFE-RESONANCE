@@ -47,7 +47,7 @@ export default function NeuralMapPage() {
               <div className="flex justify-between items-start mb-10 flex-wrap gap-6">
                 <div>
                   <h1 className="text-5xl font-headline font-extralight tracking-tighter text-white mb-3">
-                    Neural <span className="text-primary font-bold">Resonance Map</span>
+                    Multiresoclass <span className="text-primary font-bold">Connection Network</span>
                   </h1>
                   <p className="text-on-surface-variant text-lg font-light tracking-wide opacity-80">High-fidelity interaction graph — nodes & links with electric pulse visualization</p>
                 </div>

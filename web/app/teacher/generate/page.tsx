@@ -4,6 +4,8 @@ import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import UserDropdown from "../../components/UserDropdown";
+import ChatOverlay from "../../components/ChatOverlay";
+
 
 interface GraphNode {
   id: number;
@@ -64,6 +66,17 @@ export default function GeneratePage() {
     }
   };
 
+  const stripJson = (text: string): string => {
+    if (!text) return text;
+    try {
+      const parsed = JSON.parse(text);
+      return parsed.answer || parsed.response || parsed.content || parsed.message || text;
+    } catch (e) {
+      return text.replace(/\{[^{}]*\}/g, '').replace(/\[[^\[\]]*\]/g, '').trim();
+    }
+  };
+
+
   const handleChatSubmit = () => {
     if (!chatInput.trim()) return;
     const newMsg = { role: 'user', content: chatInput };
@@ -118,11 +131,11 @@ export default function GeneratePage() {
         {/* Sidebar Nav */}
         <aside className="hidden md:flex flex-col w-72 bg-black/40 border-r border-white/5 backdrop-blur-2xl sticky top-0 h-screen">
           <div className="p-8">
-            <Link href="/teacher" className="flex items-center gap-3 group">
-              <div className="w-8 h-8 rounded-lg bg-primary/20 flex items-center justify-center border border-primary/30 group-hover:border-primary/60 transition-all">
-                <span className="material-symbols-outlined text-primary text-xl">blur_on</span>
+            <Link href="/" className="flex items-center gap-4 cursor-pointer group">
+              <div className="w-12 h-12 rounded-xl bg-primary/10 flex items-center justify-center border border-primary/20 shadow-[0_0_20px_rgba(76,174,84,0.3)] group-hover:border-primary/40 transition-all">
+                <span className="material-symbols-outlined text-primary text-[28px] animate-spin-slow">hub</span>
               </div>
-              <span className="text-[10px] font-black tracking-[0.3em] text-white uppercase">Resonance</span>
+              <span className="text-[10px] font-black tracking-[0.4em] text-white font-headline drop-shadow-[0_0_8px_rgba(76,174,84,0.4)] leading-tight">RESONANCE ENGINE</span>
             </Link>
           </div>
           
@@ -135,10 +148,7 @@ export default function GeneratePage() {
               <span className="material-symbols-outlined text-[20px]">auto_awesome</span>
               <span className="text-[10px] font-bold uppercase tracking-widest">AI Generator</span>
             </Link>
-            <Link href="/teacher/neural-map" className="flex items-center gap-3 px-4 py-3 text-white/50 hover:text-white hover:bg-white/5 rounded-xl transition-all">
-              <span className="material-symbols-outlined text-[20px]">hub</span>
-              <span className="text-[10px] font-bold uppercase tracking-widest">Neural Map</span>
-            </Link>
+
           </nav>
         </aside>
 
@@ -150,7 +160,7 @@ export default function GeneratePage() {
           <div className="max-w-5xl mx-auto px-12 pt-12">
             <div className="mb-12">
               <h1 className="text-5xl font-headline font-extralight tracking-tighter text-white mb-2">
-                Neural <span className="text-primary font-bold">Synthesis</span>
+                Resonance <span className="text-primary font-bold">Synthesis</span>
               </h1>
               <p className="text-white/40 text-lg font-light tracking-wide">Orchestrate the creation of pedagogical content clusters.</p>
             </div>
@@ -282,61 +292,17 @@ export default function GeneratePage() {
                   </div>
                 </div>
 
-                {/* Refinement Chat Interface */}
-                {showChat && (
-                  <div className="mt-8 glass-panel rounded-3xl border-blue-500/30 bg-blue-900/10 p-6 md:p-8 animate-in slide-in-from-top-4 duration-300 flex flex-col h-[500px]">
-                    <div className="flex items-center gap-3 mb-6 border-b border-white/10 pb-6">
-                      <div className="w-10 h-10 rounded-full bg-blue-500/20 flex items-center justify-center border border-blue-500/40 shadow-[0_0_15px_rgba(59,130,246,0.3)]">
-                        <span className="material-symbols-outlined text-blue-400 text-lg">smart_toy</span>
-                      </div>
-                      <div>
-                        <h3 className="text-blue-400 font-bold uppercase tracking-widest text-xs">AI Synthesis Assistant</h3>
-                        <p className="text-[10px] text-white/40 uppercase tracking-widest">Iterative Refinement Protocol</p>
-                      </div>
-                    </div>
-                    
-                    <div className="flex-1 overflow-y-auto custom-scrollbar flex flex-col gap-6 pr-4 mb-6">
-                      <div className="flex justify-start">
-                        <div className="max-w-[85%] bg-blue-500/10 border border-blue-500/20 text-white/80 p-5 rounded-2xl rounded-tl-none text-sm leading-relaxed">
-                          How would you like to refine this generation? You can ask me to make it harder, focus on specific concepts, or change the overall structure.
-                        </div>
-                      </div>
-                      {chatMessages.map((msg, idx) => (
-                        <div key={idx} className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
-                          <div className={`max-w-[85%] p-5 rounded-2xl text-sm leading-relaxed ${msg.role === 'user' ? 'bg-primary/20 border border-primary/30 text-white rounded-tr-none' : 'bg-blue-500/10 border border-blue-500/20 text-white/80 rounded-tl-none'}`}>
-                            {msg.content}
-                          </div>
-                        </div>
-                      ))}
-                      {isRefining && (
-                         <div className="flex justify-start">
-                           <div className="bg-blue-500/5 border border-blue-500/10 text-blue-400 p-5 rounded-2xl rounded-tl-none text-sm flex items-center gap-4 shadow-[0_0_15px_rgba(59,130,246,0.1)]">
-                              <span className="material-symbols-outlined animate-spin text-xl">sync</span>
-                              <span className="font-bold tracking-wider">Synthesizing refinements...</span>
-                           </div>
-                         </div>
-                      )}
-                    </div>
+                {/* Refinement Chat Overlay */}
+                <ChatOverlay 
+                  isOpen={showChat}
+                  onClose={() => setShowChat(false)}
+                  messages={chatMessages}
+                  onSendMessage={handleChatSubmit}
+                  isRefining={isRefining}
+                  input={chatInput}
+                  onInputChange={(val) => setChatInput(val)}
+                />
 
-                    <div className="flex gap-4">
-                      <input 
-                        type="text" 
-                        value={chatInput}
-                        onChange={(e) => setChatInput(e.target.value)}
-                        onKeyDown={(e) => e.key === 'Enter' && handleChatSubmit()}
-                        placeholder="e.g. Make the second question more difficult..."
-                        className="flex-1 bg-white/5 border border-white/10 rounded-2xl px-6 py-5 text-white text-sm outline-none focus:border-blue-500/50 transition-all placeholder:text-white/20"
-                      />
-                      <button 
-                        onClick={handleChatSubmit}
-                        disabled={!chatInput.trim() || isRefining}
-                        className="w-16 h-16 bg-blue-500 text-white rounded-2xl flex items-center justify-center hover:bg-blue-400 transition-colors disabled:opacity-50 shadow-[0_0_20px_rgba(59,130,246,0.4)]"
-                      >
-                        <span className="material-symbols-outlined text-2xl">send</span>
-                      </button>
-                    </div>
-                  </div>
-                )}
               </div>
             )}
           </div>

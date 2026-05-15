@@ -59,7 +59,7 @@ function QuizContent() {
     const fetchQuiz = async () => {
       try {
         const query = nodeIdsParam ? `?node_ids=${nodeIdsParam}` : '';
-        const data = await api.get(`/quiz/${nodeId}${query}`, { token });
+        const data = await api.get(`/quiz/${nodeId}${query}`, { token: token ?? undefined });
         if (data.questions && data.questions.length > 0) {
           // Map backend response to our format
           const mapped: QuizQuestion[] = data.questions.map((q: any, idx: number) => {
@@ -115,7 +115,7 @@ function QuizContent() {
           student_id: user?.email || 'anonymous',
           node_id: nodeId,
           score: resonanceScore
-        }, { token });
+        }, { token: token ?? undefined });
       } catch (err) {
         console.warn('Mastery sync failed (offline mode):', err);
       }
@@ -171,11 +171,13 @@ function QuizContent() {
 
       {/* Header */}
       <header className="flex items-center justify-between border-b border-white/10 px-10 py-5 bg-[#111117]/80 backdrop-blur-md sticky top-0 z-50">
-        <Link href="/student" className="flex items-center gap-4 group cursor-pointer">
-          <div className="size-8 text-[#0df259] group-hover:scale-110 transition-transform">
-             <span className="material-symbols-outlined text-3xl">waves</span>
+        <Link href="/" className="flex items-center gap-4 cursor-pointer group">
+          <div className="w-12 h-12 rounded-xl bg-primary/10 flex items-center justify-center border border-primary/20 shadow-[0_0_20px_rgba(76,174,84,0.3)] group-hover:border-primary/40 transition-all">
+            <span className="material-symbols-outlined text-primary text-[28px] animate-spin-slow">hub</span>
           </div>
-          <h2 className="text-white text-xl font-black tracking-tight italic">Resonance Engine</h2>
+          <span className="font-headline font-extrabold text-xl tracking-tight text-white uppercase drop-shadow-[0_0_8px_rgba(76,174,84,0.4)]">
+            Resonance <span className="text-primary text-glow-primary">Engine</span>
+          </span>
         </Link>
         <div className="flex flex-1 justify-center">
           <nav className="flex items-center gap-10">

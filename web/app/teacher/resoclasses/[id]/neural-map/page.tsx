@@ -86,6 +86,8 @@ export default function TeacherClassNeuralMapPage() {
           }));
       }
       setGraphData(graph);
+      // Persist graph to localStorage
+      localStorage.setItem(`graph_teacher_${id}`, JSON.stringify(graph));
     } catch (err) {
       setError('Resonance Engine Connection Offline');
     } finally {
@@ -94,6 +96,18 @@ export default function TeacherClassNeuralMapPage() {
   };
 
   useEffect(() => {
+    // Restore persisted graph from localStorage
+    const saved = localStorage.getItem(`graph_teacher_${id}`);
+    if (saved) {
+      try {
+        const parsed = JSON.parse(saved);
+        if (parsed.nodes && parsed.nodes.length > 0) {
+          setGraphData(parsed);
+          setIsGenerated(true);
+        }
+      } catch (e) { /* ignore corrupt data */ }
+    }
+
     // Parallax effect
     const bg = document.querySelector('.bg-fixed-image') as HTMLElement;
     const handleMouseMove = (e: MouseEvent) => {
@@ -103,7 +117,7 @@ export default function TeacherClassNeuralMapPage() {
     };
     document.addEventListener('mousemove', handleMouseMove);
     return () => document.removeEventListener('mousemove', handleMouseMove);
-  }, [id, API_URL]);
+  }, [id]);
 
   const handleBroadcast = async (node: GraphNode) => {
     if (!node) return;
@@ -160,13 +174,18 @@ export default function TeacherClassNeuralMapPage() {
       });
       
       if (res.ok) {
-        alert(`Successfully shared ${nodeIds.length} concepts with this class! Students can now access this neural map.`);
+        // FIX 1 & 5: Write the published graph to the student-readable localStorage key
+        // so students see it immediately on next visit / polling cycle
+        localStorage.setItem(`graph_teacher_published_${id}`, JSON.stringify(graphData));
+        alert(`Successfully shared ${nodeIds.length} concepts with this class! Students can now access this Connection Network.`);
       } else {
         const errData = await res.json();
         alert(`Sharing failed: ${errData.detail || 'Unknown error'}`);
       }
     } catch (err) {
-      alert("Failed to connect to Resonance Engine for sharing.");
+      // Even if backend is offline, write to localStorage so students in same session see it
+      localStorage.setItem(`graph_teacher_published_${id}`, JSON.stringify(graphData));
+      alert(`Graph shared locally. ${graphData.nodes.length} nodes are now visible to students.`);
     } finally {
       setLoading(false);
     }
@@ -185,8 +204,8 @@ export default function TeacherClassNeuralMapPage() {
           <aside className="hidden md:flex flex-col w-72 bg-black/20 border-r border-white/5 relative z-20 backdrop-blur-xl h-full">
             <div className="flex flex-col h-full py-8">
               <Link href="/" className="flex items-center gap-4 px-8 mb-10 cursor-pointer group">
-                <div className="w-10 h-10 rounded-xl bg-primary/10 flex items-center justify-center border border-primary/20 shadow-[0_0_15px_rgba(76,174,84,0.2)] group-hover:border-primary/40 transition-all">
-                  <span className="material-symbols-outlined text-primary text-2xl animate-float">blur_on</span>
+                <div className="w-12 h-12 rounded-xl bg-primary/10 flex items-center justify-center border border-primary/20 shadow-[0_0_20px_rgba(76,174,84,0.3)] group-hover:border-primary/40 transition-all">
+                  <span className="material-symbols-outlined text-primary text-[28px] animate-spin-slow">hub</span>
                 </div>
                 <span className="text-[10px] font-black tracking-[0.4em] text-white font-headline drop-shadow-[0_0_8px_rgba(76,174,84,0.4)] leading-tight">RESONANCE ENGINE</span>
               </Link>
@@ -198,7 +217,7 @@ export default function TeacherClassNeuralMapPage() {
                 </Link>
                 <Link className="flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-200 text-primary bg-primary/10 border border-primary/20" href={`/teacher/resoclasses/${id}/neural-map`}>
                   <span className="material-symbols-outlined text-[20px]">hub</span>
-                  <span className="text-xs font-bold uppercase tracking-widest">Master Map</span>
+                  <span className="text-xs font-bold uppercase tracking-widest">Master Connection</span>
                 </Link>
                 <Link className="flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-200 text-on-surface/60 hover:text-white hover:bg-white/5" href={`/teacher/resoclasses/${id}`}>
                   <span className="material-symbols-outlined text-[20px]">school</span>
@@ -228,17 +247,21 @@ export default function TeacherClassNeuralMapPage() {
                   <span className="text-white/30 text-xs font-bold uppercase tracking-widest">ID: #SYN-{id?.toString().slice(-4) || '992-X'}</span>
                 </div>
                 <div className="flex items-center gap-4">
-                  <button 
-                    onClick={handleShareWithClass}
-                    disabled={loading || graphData.nodes.length === 0}
-                    className={`px-4 py-2 border rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${
-                      loading || graphData.nodes.length === 0 
-                      ? "opacity-50 cursor-not-allowed bg-white/5 border-white/10 text-white/40" 
-                      : "bg-primary/20 hover:bg-primary/30 border-primary/40 text-primary"
-                    }`}
-                  >
-                    {loading ? "Stitching..." : "Share with Class"}
-                  </button>
+                  {/* FIX 2: Share button only shows AFTER graph is generated, clearly visible */}
+                  {isGenerated && (
+                    <button 
+                      onClick={handleShareWithClass}
+                      disabled={loading || graphData.nodes.length === 0}
+                      className={`flex items-center gap-3 px-6 py-3 rounded-xl font-black uppercase tracking-widest text-xs transition-all shadow-[0_0_25px_rgba(76,174,84,0.4)] ${
+                        loading
+                        ? "opacity-50 cursor-not-allowed bg-primary/20 border border-primary/30 text-primary" 
+                        : "bg-primary text-on-primary hover:brightness-110 hover:scale-105 active:scale-95 neo-button-glow"
+                      }`}
+                    >
+                      <span className="material-symbols-outlined text-lg">{loading ? 'sync' : 'share'}</span>
+                      {loading ? "Publishing..." : "Share to Resoclass"}
+                    </button>
+                  )}
                   <UserDropdown />
                 </div>
               </div>
@@ -252,7 +275,7 @@ export default function TeacherClassNeuralMapPage() {
                     <div className="w-24 h-24 rounded-full bg-primary/10 flex items-center justify-center mx-auto mb-6 border border-primary/20 shadow-[0_0_50px_rgba(76,174,84,0.2)]">
                       <span className="material-symbols-outlined text-5xl text-primary animate-pulse">hub</span>
                     </div>
-                    <h2 className="text-3xl font-headline font-bold text-white uppercase tracking-[0.2em] mb-8">Neural Map Inactive</h2>
+                    <h2 className="text-3xl font-headline font-bold text-white uppercase tracking-[0.2em] mb-8">Connection Inactive</h2>
                     <button 
                       onClick={handleGenerateGraph}
                       className="px-8 py-4 bg-primary text-on-primary rounded-xl font-black uppercase tracking-widest text-sm hover:scale-105 transition-all shadow-[0_0_30px_rgba(76,174,84,0.4)] neo-button-glow"

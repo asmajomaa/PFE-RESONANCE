@@ -25,10 +25,11 @@ export default function LandingPage() {
       {/* TopAppBar */}
       <header className="fixed top-0 w-full z-50 header-glass">
         <div className="flex justify-between items-center px-8 md:px-16 py-6 max-w-[1920px] mx-auto w-full">
-          {/* Logo Branding - Far Left */}
-          <div className="flex items-center gap-2">
-            <span className="material-symbols-outlined text-primary text-3xl animate-float">blur_on</span>
-            <span className="text-xl font-black tracking-[0.35em] text-white font-headline drop-shadow-[0_0_8px_rgba(76,174,84,0.4)]">RESONANCE ENGINE</span>
+          <div className="flex items-center gap-4">
+            <div className="w-14 h-14 rounded-2xl bg-primary/10 flex items-center justify-center border border-primary/20 shadow-[0_0_30px_rgba(76,174,84,0.3)] group-hover:border-primary/40 transition-all duration-500">
+              <span className="material-symbols-outlined text-primary text-[36px] animate-spin-slow">hub</span>
+            </div>
+            <span className="text-[12px] font-black tracking-[0.6em] text-white font-headline drop-shadow-[0_0_10px_rgba(76,174,84,0.4)]">RESONANCE ENGINE</span>
           </div>
           {/* Navigation Links - Center-Right with increased spacing from logo */}
           <div className="hidden lg:flex items-center gap-14 ml-auto mr-16">
@@ -39,9 +40,7 @@ export default function LandingPage() {
               <span className="group relative text-xs font-bold uppercase tracking-[0.2em] text-on-surface/40 cursor-default">
                 Engine
               </span>
-              <span className="group relative text-xs font-bold uppercase tracking-[0.2em] text-on-surface/40 cursor-default">
-                Research
-              </span>
+             
             </nav>
           </div>
           {/* Get Access Button - Far Right */}
@@ -151,8 +150,10 @@ export default function LandingPage() {
           <div className="max-w-7xl mx-auto px-6 w-full">
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-12 mb-16">
               <div className="lg:col-span-2">
-                <div className="flex items-center gap-2 mb-6">
-                  <span className="material-symbols-outlined text-primary text-2xl">blur_on</span>
+                <div className="flex items-center gap-4 mb-6">
+                  <div className="w-10 h-10 rounded-xl bg-primary/10 flex items-center justify-center border border-primary/20 shadow-[0_0_15px_rgba(76,174,84,0.2)]">
+                    <span className="material-symbols-outlined text-primary text-[24px] animate-spin-slow">hub</span>
+                  </div>
                   <span className="text-xl font-black text-white font-headline uppercase tracking-tighter">RESONANCE ENGINE</span>
                 </div>
                 <p className="text-on-surface-variant max-w-sm font-light leading-relaxed">
