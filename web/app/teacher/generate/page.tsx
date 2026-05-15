@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import UserDropdown from "../../components/UserDropdown";
 import ChatOverlay from "../../components/ChatOverlay";
+import { sanitizeAIResponse } from "../../utils/sanitizeResponse";
 
 
 interface GraphNode {
@@ -63,16 +64,6 @@ export default function GeneratePage() {
       console.error("Generation failed:", err);
     } finally {
       setIsGenerating(false);
-    }
-  };
-
-  const stripJson = (text: string): string => {
-    if (!text) return text;
-    try {
-      const parsed = JSON.parse(text);
-      return parsed.answer || parsed.response || parsed.content || parsed.message || text;
-    } catch (e) {
-      return text.replace(/\{[^{}]*\}/g, '').replace(/\[[^\[\]]*\]/g, '').trim();
     }
   };
 

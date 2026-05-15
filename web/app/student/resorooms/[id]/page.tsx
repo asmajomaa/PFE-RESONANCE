@@ -6,6 +6,7 @@ import { useParams, useRouter, usePathname } from "next/navigation";
 import dynamic from "next/dynamic";
 import UserDropdown from "../../../components/UserDropdown";
 import ProtectedRoute from "../../../components/Auth/ProtectedRoute";
+import { sanitizeAIResponse, extractResponseText } from "../../../utils/sanitizeResponse";
 import { useAuth } from "../../../context/AuthContext";
 
 const ForceGraph3D = dynamic(() => import('react-force-graph-3d'), { ssr: false });
@@ -198,15 +199,9 @@ export default function StudentResoroomResonancePage() {
       });
       const data = await res.json();
       
-      let displayContent = data.response || "Synthesis failed to return an output.";
-      try {
-        const parsed = JSON.parse(displayContent);
-        if (parsed.answer) displayContent = parsed.answer;
-        else if (parsed.response) displayContent = parsed.response;
-        else if (parsed.content) displayContent = parsed.content;
-      } catch (e) {
-        // Not JSON, just display the text
-      }
+      // Extract raw text then sanitize — guarantees zero JSON leakage
+      const rawText = extractResponseText(data);
+      const displayContent = sanitizeAIResponse(rawText);
       
       setMessages(prev => [...prev, { 
         role: 'assistant', 
@@ -264,7 +259,7 @@ export default function StudentResoroomResonancePage() {
         let summaryText = 'Summary generated from selected materials.';
         if (res.ok) {
           const data = await res.json();
-          summaryText = data.response || data.reply || data.message || summaryText;
+          summaryText = sanitizeAIResponse(extractResponseText(data));
         }
         const newItem: GeneratedItem = {
           id: Math.random().toString(),

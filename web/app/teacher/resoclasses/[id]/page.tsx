@@ -6,6 +6,7 @@ import { useParams, useRouter, usePathname } from "next/navigation";
 import UserDropdown from "../../../components/UserDropdown";
 import ProtectedRoute from "../../../components/Auth/ProtectedRoute";
 import ChatOverlay from "../../../components/ChatOverlay";
+import { sanitizeAIResponse, extractResponseText } from "../../../utils/sanitizeResponse";
 
 
 
@@ -181,18 +182,8 @@ export default function ResoclassDetailPage() {
     if (e.dataTransfer.files) handleFileUpload(e.dataTransfer.files);
   };
 
-  // FIX 3: Helper to strip raw JSON from AI responses
-  const stripJson = (text: string): string => {
-    if (!text) return text;
-    // Try to parse and extract natural language
-    try {
-      const parsed = JSON.parse(text);
-      return parsed.answer || parsed.response || parsed.content || parsed.message || text;
-    } catch (e) {
-      // Not JSON — return as-is, but strip any JSON-looking inline blobs
-      return text.replace(/\{[^{}]*\}/g, '').replace(/\[[^\[\]]*\]/g, '').trim();
-    }
-  };
+  // Response sanitization is handled by the centralized sanitizeAIResponse utility
+
 
   // FIX 2: Independent generate functions for quiz and exercise
   const handleGenerateQuiz = async () => {
@@ -291,7 +282,7 @@ export default function ResoclassDetailPage() {
         const chatData = await chatRes.json();
         // FIX 3: Strip raw JSON from AI response — only show natural language
         const raw = chatData.response || chatData.reply || chatData.message || aiReply;
-        aiReply = stripJson(raw);
+        aiReply = sanitizeAIResponse(raw);
       }
 
       setChatMessages(prev => [...prev, { role: 'system', content: aiReply }]);
