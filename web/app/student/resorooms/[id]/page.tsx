@@ -22,6 +22,7 @@ interface GeneratedItem {
   type: 'quiz' | 'audio' | 'flashcards' | 'summary' | 'analysis' | 'exercise';
   sourceCount: number;
   date: string;
+  data?: any;
 }
 
 export default function StudentResoroomResonancePage() {
@@ -50,6 +51,12 @@ export default function StudentResoroomResonancePage() {
   const [showGraph, setShowGraph] = useState(false);
   const [isGenerated, setIsGenerated] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
+
+  // Interactive Flashcard Player State
+  const [showFlashcardPlayer, setShowFlashcardPlayer] = useState(false);
+  const [activeDeck, setActiveDeck] = useState<any[]>([]);
+  const [currentCardIdx, setCurrentCardIdx] = useState(0);
+  const [isCardFlipped, setIsCardFlipped] = useState(false);
   const [isDragOver, setIsDragOver] = useState(false);
   const [graphData, setGraphData] = useState({ nodes: [], links: [] });
 
@@ -282,6 +289,51 @@ export default function StudentResoroomResonancePage() {
     }
   };
 
+  const openItem = (item: GeneratedItem) => {
+    if (item.type === 'flashcards' && item.data) {
+      setActiveDeck(item.data);
+      setCurrentCardIdx(0);
+      setIsCardFlipped(false);
+      setShowFlashcardPlayer(true);
+    } else if (item.type === 'quiz') {
+      const nodesQuery = Array.from(selectedFiles).map(idx => files[idx as number]?.id).filter(Boolean).join(',');
+      router.push(`/student/quiz?node=${id}&node_ids=${nodesQuery}`);
+    }
+  };
+
+  const nextCard = () => {
+    if (currentCardIdx < activeDeck.length - 1) {
+      setIsCardFlipped(false);
+      setTimeout(() => setCurrentCardIdx(prev => prev + 1), 150);
+    }
+  };
+
+  const prevCard = () => {
+    if (currentCardIdx > 0) {
+      setIsCardFlipped(false);
+      setTimeout(() => setCurrentCardIdx(prev => prev - 1), 150);
+    }
+  };
+
+  // Keyboard navigation for flashcards
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (!showFlashcardPlayer) return;
+      if (e.code === 'Space') {
+        e.preventDefault();
+        setIsCardFlipped(prev => !prev);
+      } else if (e.code === 'ArrowRight') {
+        nextCard();
+      } else if (e.code === 'ArrowLeft') {
+        prevCard();
+      } else if (e.code === 'Escape') {
+        setShowFlashcardPlayer(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [showFlashcardPlayer, currentCardIdx, activeDeck.length]);
+
   const handleGenerate = async (type: 'quiz' | 'summary' | 'flashcards' | 'audio' | 'exercise' | 'graph') => {
     setIsGenerating(true);
     const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
@@ -345,19 +397,22 @@ export default function StudentResoroomResonancePage() {
         const res = await fetch(`${API_URL}/quiz/0?node_ids=${nodesQuery}&num_questions=8`);
         if (res.ok) {
           const data = await res.json();
-          const flashcardText = (data.questions || []).map((q: any, i: number) => 
+          const questions = data.questions || [];
+          const flashcardText = questions.map((q: any, i: number) => 
             `**Card ${i + 1}:** ${q.question}\n➜ ${q.correct_answer || q.answer || 'See notes'}`
           ).join('\n\n');
-          setMessages(prev => [...prev, { role: 'assistant', content: `🗂️ **Flashcards Generated:**\n\n${flashcardText || 'No flashcards could be generated from the selected materials.'}` }]);
+          
+          const newItem: GeneratedItem = {
+            id: Math.random().toString(),
+            title: 'Synthesized Fiches',
+            type: 'flashcards',
+            sourceCount: selectedFiles.size,
+            date: new Date().toLocaleTimeString(),
+            data: questions // Store structured data for interactive player
+          };
+          setGeneratedItems([newItem, ...generatedItems]);
+          setMessages(prev => [...prev, { role: 'assistant', content: `🗂️ **Interactive Flashcards Ready:** I have synthesized intelligence cards for your selection. You can launch the player from the Generated Nodes list.\n\n${flashcardText}` }]);
         }
-        const newItem: GeneratedItem = {
-          id: Math.random().toString(),
-          title: 'Synthesized Fiches',
-          type: 'flashcards',
-          sourceCount: selectedFiles.size,
-          date: new Date().toLocaleTimeString()
-        };
-        setGeneratedItems([newItem, ...generatedItems]);
       } else if (type === 'exercise') {
         // Generate exercises using the exercises endpoint
         const res = await fetch(`${API_URL}/exercises/0?node_ids=${nodesQuery}&num_exercises=3`);
@@ -746,7 +801,11 @@ export default function StudentResoroomResonancePage() {
             <div className="flex-1 overflow-y-auto px-6 space-y-3 pb-8 custom-scrollbar">
               <h3 className="text-[9px] font-black uppercase tracking-[0.3em] text-white/20 mb-4 px-2">Generated Nodes</h3>
               {generatedItems.map((item) => (
-                <div key={item.id} className="group p-4 rounded-2xl bg-white/[0.02] border border-white/5 hover:border-white/20 transition-all flex items-center gap-4 cursor-pointer">
+                <div 
+                  key={item.id} 
+                  onClick={() => openItem(item)}
+                  className="group p-4 rounded-2xl bg-white/[0.02] border border-white/5 hover:border-white/20 transition-all flex items-center gap-4 cursor-pointer"
+                >
                   <div className="w-10 h-10 rounded-xl bg-white/5 flex items-center justify-center shrink-0 border border-white/10 group-hover:border-primary/20">
                     <span className="material-symbols-outlined text-xl text-white/40 group-hover:text-primary transition-colors">
                       {item.type === 'audio' ? 'video_library' : item.type === 'quiz' ? 'quiz' : item.type === 'summary' ? 'article' : 'style'}
@@ -773,6 +832,95 @@ export default function StudentResoroomResonancePage() {
 
         </div>
       </div>
+
+      {/* NotebookLM-style Flashcard Player Overlay */}
+      {showFlashcardPlayer && activeDeck.length > 0 && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-[#08090a]/90 backdrop-blur-xl animate-in fade-in duration-300">
+          <div className="absolute top-8 right-8 flex items-center gap-4">
+             <button 
+              onClick={() => setShowFlashcardPlayer(false)}
+              className="w-12 h-12 rounded-full bg-white/5 border border-white/10 flex items-center justify-center text-white/40 hover:text-white hover:bg-white/10 transition-all"
+            >
+              <span className="material-symbols-outlined">close</span>
+            </button>
+          </div>
+
+          <div className="w-full max-w-2xl px-6 flex flex-col items-center">
+            <div className="mb-8 text-center">
+              <h2 className="text-primary font-black uppercase tracking-[0.4em] text-[10px] mb-2">Resonance Intelligence Deck</h2>
+              <div className="text-white/20 text-[11px] font-bold">
+                CARD {currentCardIdx + 1} <span className="mx-2">/</span> {activeDeck.length}
+              </div>
+            </div>
+
+            <div className="w-full aspect-[4/3] flashcard-perspective group" onClick={() => setIsCardFlipped(!isCardFlipped)}>
+              <div className={`flashcard-inner ${isCardFlipped ? 'is-flipped' : ''}`}>
+                <div className="flashcard-front">
+                  <p className="text-2xl md:text-3xl font-bold text-white/90 leading-relaxed">
+                    {activeDeck[currentCardIdx]?.question}
+                  </p>
+                  <div className="absolute bottom-10 text-white/20 text-[9px] font-black uppercase tracking-[0.2em] flex items-center gap-2">
+                    <span className="material-symbols-outlined text-sm">touch_app</span>
+                    Click or Space to flip
+                  </div>
+                </div>
+                <div className="flashcard-back">
+                  <p className="text-xl md:text-2xl font-medium text-primary/90 leading-relaxed">
+                    {activeDeck[currentCardIdx]?.correct_answer || activeDeck[currentCardIdx]?.answer}
+                  </p>
+                  <div className="absolute bottom-10 flex items-center gap-6">
+                    <button className="flex flex-col items-center gap-2 group/btn">
+                      <div className="w-10 h-10 rounded-full border border-red-500/20 flex items-center justify-center text-red-500/40 group-hover/btn:bg-red-500 group-hover/btn:text-white transition-all">
+                        <span className="material-symbols-outlined">close</span>
+                      </div>
+                      <span className="text-[8px] font-black uppercase tracking-widest text-white/10 group-hover/btn:text-white/40">Difficult</span>
+                    </button>
+                    <button className="flex flex-col items-center gap-2 group/btn">
+                      <div className="w-10 h-10 rounded-full border border-primary/20 flex items-center justify-center text-primary/40 group-hover/btn:bg-primary group-hover/btn:text-white transition-all">
+                        <span className="material-symbols-outlined">check</span>
+                      </div>
+                      <span className="text-[8px] font-black uppercase tracking-widest text-white/10 group-hover/btn:text-white/40">Mastered</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="mt-12 flex items-center gap-8">
+              <button 
+                onClick={(e) => { e.stopPropagation(); prevCard(); }}
+                disabled={currentCardIdx === 0}
+                className="w-14 h-14 rounded-2xl bg-white/5 border border-white/10 flex items-center justify-center text-white/40 hover:text-primary hover:border-primary/30 transition-all disabled:opacity-10"
+              >
+                <span className="material-symbols-outlined text-3xl">arrow_back</span>
+              </button>
+              
+              <button 
+                onClick={(e) => { e.stopPropagation(); setIsCardFlipped(!isCardFlipped); }}
+                className="px-8 py-4 bg-white/5 border border-white/10 rounded-2xl text-[10px] font-black uppercase tracking-[0.3em] text-white/40 hover:text-white hover:bg-white/10 transition-all"
+              >
+                {isCardFlipped ? 'Show Question' : 'Show Answer'}
+              </button>
+
+              <button 
+                onClick={(e) => { e.stopPropagation(); nextCard(); }}
+                disabled={currentCardIdx === activeDeck.length - 1}
+                className="w-14 h-14 rounded-2xl bg-white/5 border border-white/10 flex items-center justify-center text-white/40 hover:text-primary hover:border-primary/30 transition-all disabled:opacity-10"
+              >
+                <span className="material-symbols-outlined text-3xl">arrow_forward</span>
+              </button>
+            </div>
+            
+            <div className="mt-8 text-white/10 text-[9px] font-black uppercase tracking-[0.2em] flex items-center gap-4">
+              <span>← / → Navigate</span>
+              <span className="w-1 h-1 rounded-full bg-white/10"></span>
+              <span>Space to Flip</span>
+              <span className="w-1 h-1 rounded-full bg-white/10"></span>
+              <span>ESC to Close</span>
+            </div>
+          </div>
+        </div>
+      )}
     </ProtectedRoute>
   );
 }
