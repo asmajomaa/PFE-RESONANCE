@@ -51,12 +51,12 @@ export default function TeacherClassNeuralMapPage() {
     setIsGenerated(true);
     try {
       const savedSelection = localStorage.getItem(`reso_selected_${id}`);
-      let queryParams = "";
+      let queryParams = `?room_id=${id}`;
       if (savedSelection) {
         try {
           const parsed = JSON.parse(savedSelection);
           if (Array.isArray(parsed) && parsed.length > 0) {
-            queryParams = `?node_ids=${parsed.join(',')}`;
+            queryParams += `&node_ids=${parsed.join(',')}`;
           }
         } catch (e) { console.error(e); }
       }
@@ -65,17 +65,7 @@ export default function TeacherClassNeuralMapPage() {
       let graph: GraphData = { nodes: [], links: [] };
       if (graphRes.ok) {
         const rawGraph = await graphRes.json();
-        
-        // Strict Deduplication by content/label
-        const uniqueNodesMap = new Map();
-        rawGraph.nodes.forEach((node: any) => {
-          const key = (node.label || node.name || String(node.id)).toLowerCase().trim();
-          if (!uniqueNodesMap.has(key)) {
-            uniqueNodesMap.set(key, node);
-          }
-        });
-        
-        graph.nodes = Array.from(uniqueNodesMap.values());
+        graph = rawGraph; // Use the backend's graph structure directly
         const validIds = new Set(graph.nodes.map(n => n.id));
         
         graph.links = rawGraph.links
@@ -247,8 +237,15 @@ export default function TeacherClassNeuralMapPage() {
                   <span className="text-white/30 text-xs font-bold uppercase tracking-widest">ID: #SYN-{id?.toString().slice(-4) || '992-X'}</span>
                 </div>
                 <div className="flex items-center gap-4">
-                  {/* FIX 2: Share button only shows AFTER graph is generated, clearly visible */}
-                  {isGenerated && (
+                    <button 
+                      onClick={handleGenerateGraph}
+                      disabled={loading}
+                      className="flex items-center gap-3 px-6 py-3 rounded-xl bg-white/5 border border-white/10 font-black uppercase tracking-widest text-xs text-white/60 hover:text-white hover:bg-white/10 transition-all"
+                    >
+                      <span className="material-symbols-outlined text-lg">{loading ? 'sync' : 'refresh'}</span>
+                      {loading ? "Regenerating..." : "Regenerate Map"}
+                    </button>
+                    {isGenerated && (
                     <button 
                       onClick={handleShareWithClass}
                       disabled={loading || graphData.nodes.length === 0}
@@ -300,6 +297,7 @@ export default function TeacherClassNeuralMapPage() {
                 </div>
               ) : (
                 <ForceGraph3D
+                  key={`${graphData.nodes.length}-${id}`} // Force re-render on data change
                   graphData={graphData}
                   nodeLabel={(node: any) => {
                     return `${node.name || node.label || `Node ${node.id}`} — Cluster Member`;
@@ -311,7 +309,7 @@ export default function TeacherClassNeuralMapPage() {
                     if (selectedNode && node.id === selectedNode.id) return '#FFFFFF'; 
                     return '#39FF14';                 
                   }}
-                  nodeVal={() => 20}
+                  nodeVal={(node: any) => node.val || 10}
                   nodeOpacity={0.9}
                   linkColor={() => '#39FF14'}
                   linkOpacity={0.15}

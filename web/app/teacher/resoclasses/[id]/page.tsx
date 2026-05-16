@@ -7,6 +7,9 @@ import UserDropdown from "../../../components/UserDropdown";
 import ProtectedRoute from "../../../components/Auth/ProtectedRoute";
 import ChatOverlay from "../../../components/ChatOverlay";
 import { sanitizeAIResponse, extractResponseText } from "../../../utils/sanitizeResponse";
+import dynamic from "next/dynamic";
+
+const ForceGraph3D = dynamic(() => import('react-force-graph-3d'), { ssr: false });
 
 
 
@@ -35,6 +38,12 @@ export default function ResoclassDetailPage() {
   const [isValidated, setIsValidated] = useState(false);
   // Keep mode for chat regeneration context
   const [mode, setMode] = useState<"quiz" | "exercises">("quiz");
+
+  // Graph State
+  const [showGraph, setShowGraph] = useState(false);
+  const [isGraphLoading, setIsGraphLoading] = useState(false);
+  const [graphData, setGraphData] = useState({ nodes: [], links: [] });
+  const [selectedNode, setSelectedNode] = useState<any>(null);
 
   useEffect(() => {
     // Load class details
@@ -247,6 +256,24 @@ export default function ResoclassDetailPage() {
   // Legacy wrapper kept for chat regeneration
   const handleGenerate = mode === 'quiz' ? handleGenerateQuiz : handleGenerateExercise;
 
+  const fetchGraph = async () => {
+    setIsGraphLoading(true);
+    setShowGraph(true);
+    try {
+      const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
+      const nodesQuery = Array.from(selectedNodeIds).join(',');
+      const res = await fetch(`${API_URL}/graph?room_id=${id}&node_ids=${nodesQuery}`);
+      if (res.ok) {
+        const data = await res.json();
+        setGraphData(data);
+      }
+    } catch (err) {
+      console.error('Failed to fetch graph:', err);
+    } finally {
+      setIsGraphLoading(false);
+    }
+  };
+
   const handleChatSubmit = async () => {
     if (!chatInput.trim()) return;
     const userFeedback = chatInput.trim();
@@ -424,10 +451,13 @@ export default function ResoclassDetailPage() {
                   <span className="material-symbols-outlined text-[20px]">monitoring</span>
                   <span className="text-xs font-bold uppercase tracking-widest">Class Statistics</span>
                 </Link>
-                <Link className="flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-200 text-on-surface/60 hover:text-white hover:bg-white/5" href={`/teacher/resoclasses/${id}/neural-map`}>
+                <button 
+                  onClick={() => fetchGraph()}
+                  className="flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-200 text-on-surface/60 hover:text-white hover:bg-white/5"
+                >
                   <span className="material-symbols-outlined text-[20px]">hub</span>
                   <span className="text-xs font-bold uppercase tracking-widest">Master Connection</span>
-                </Link>
+                </button>
                 <span className="flex items-center gap-3 px-4 py-3 text-on-surface/30 rounded-xl transition-all duration-200 cursor-default">
                   <span className="material-symbols-outlined text-[20px]">public</span>
                   <span className="text-xs font-bold uppercase tracking-widest">Global Database</span>
@@ -755,12 +785,86 @@ export default function ResoclassDetailPage() {
                         <span className="material-symbols-outlined text-lg">auto_awesome</span>
                         Generate AI Content
                       </button>
-                      <button onClick={() => router.push(`/teacher/resoclasses/${id}/neural-map`)} className="px-8 py-3.5 rounded-xl bg-primary text-on-primary font-black text-[11px] uppercase tracking-[0.2em] neo-button-glow transition-all flex items-center gap-3">
+                      <button onClick={() => fetchGraph()} className="px-8 py-3.5 rounded-xl bg-primary text-on-primary font-black text-[11px] uppercase tracking-[0.2em] neo-button-glow transition-all flex items-center gap-3">
                         <span className="material-symbols-outlined text-lg">hub</span>
                         View Master Connection
                       </button>
                     </div>
                   </div>
+                  
+                  {/* Inline 3D Graph Overlay — Student Style */}
+                  {showGraph && (
+                    <div className="absolute inset-0 z-50 bg-black/80 backdrop-blur-xl animate-in zoom-in duration-500 rounded-[2.5rem] overflow-hidden">
+                      <div className="absolute top-8 right-8 z-[60] flex items-center gap-4">
+                        <button 
+                          onClick={() => setShowGraph(false)}
+                          className="w-12 h-12 rounded-full bg-white/10 border border-white/20 flex items-center justify-center text-white/40 hover:text-white hover:bg-white/20 transition-all"
+                        >
+                          <span className="material-symbols-outlined">close</span>
+                        </button>
+                      </div>
+
+                      {isGraphLoading ? (
+                        <div className="h-full flex flex-col items-center justify-center">
+                          <div className="w-20 h-20 rounded-3xl bg-primary/10 border border-primary/20 flex items-center justify-center mb-6 animate-pulse">
+                            <span className="material-symbols-outlined text-4xl text-primary animate-spin">hub</span>
+                          </div>
+                          <p className="text-primary text-[10px] font-black uppercase tracking-[0.4em] animate-pulse">Engine is mapping nodes...</p>
+                        </div>
+                      ) : graphData.nodes.length === 0 ? (
+                        <div className="h-full flex flex-col items-center justify-center text-center px-12">
+                           <div className="w-16 h-16 rounded-full bg-white/5 flex items-center justify-center mb-6">
+                            <span className="material-symbols-outlined text-white/20 text-3xl">cloud_off</span>
+                          </div>
+                          <h3 className="text-xl font-bold text-white mb-2 uppercase tracking-widest">Resonance Nodes not yet mapped</h3>
+                          <p className="text-white/40 text-xs max-w-xs">Ingest more materials or select valid nodes to synthesize the spatial map.</p>
+                          <button onClick={() => setShowGraph(false)} className="mt-8 px-6 py-3 bg-white/5 border border-white/10 rounded-xl text-[10px] font-black uppercase tracking-widest text-white/60 hover:text-white transition-all">Back to Dashboard</button>
+                        </div>
+                      ) : (
+                        <>
+                          <div className="absolute top-10 left-10 z-[60] pointer-events-none">
+                            <div className="flex items-center gap-4 mb-2">
+                              <div className="w-2 h-2 rounded-full bg-primary shadow-[0_0_10px_#4CAE54] animate-pulse"></div>
+                              <span className="text-[10px] font-black tracking-[0.3em] text-primary uppercase">Master Spatial Map</span>
+                            </div>
+                            <h2 className="text-3xl font-black text-white/90 tracking-tighter uppercase">{resoclass.title}</h2>
+                          </div>
+
+                          <ForceGraph3D
+                            key={`${graphData.nodes.length}-${id}`}
+                            graphData={graphData}
+                            nodeLabel={(node: any) => node.label || node.id}
+                            nodeColor={(node: any) => {
+                              if (selectedNode && node.id === selectedNode.id) return '#FFFFFF';
+                              return '#39FF14';
+                            }}
+                            nodeVal={(node: any) => node.val || 10}
+                            nodeOpacity={0.9}
+                            linkColor={() => '#39FF14'}
+                            linkOpacity={0.15}
+                            linkWidth={1.5}
+                            linkDirectionalParticles={2}
+                            linkDirectionalParticleSpeed={0.005}
+                            linkDirectionalParticleWidth={2}
+                            backgroundColor="rgba(0,0,0,0)"
+                            onNodeClick={(node: any) => setSelectedNode(node)}
+                            width={1100}
+                            height={700}
+                          />
+
+                          <div className="absolute bottom-10 left-10 z-[60] flex items-center gap-6">
+                            <div className="flex items-center gap-3 bg-black/40 px-4 py-2 rounded-full border border-white/5 backdrop-blur-md">
+                              <span className="w-2 h-2 rounded-full bg-primary"></span>
+                              <span className="text-[9px] font-bold text-white/40 uppercase tracking-widest">Cluster Synchronized</span>
+                            </div>
+                            <div className="text-[9px] font-bold text-white/20 uppercase tracking-widest">
+                              {graphData.nodes.length} Nodes Mapped
+                            </div>
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  )}
                 </>
               )}
                 </div>
