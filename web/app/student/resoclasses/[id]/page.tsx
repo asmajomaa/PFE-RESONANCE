@@ -77,11 +77,18 @@ export default function StudentResoclassDetailPage() {
     setEngagement(engagementScore);
 
     // Load published content from teacher
-    const loadPublished = () => {
-      const q = localStorage.getItem(`reso_published_quiz_${id}`);
-      const e = localStorage.getItem(`reso_published_exercise_${id}`);
-      if (q) setPublishedQuiz(JSON.parse(q));
-      if (e) setPublishedExercise(JSON.parse(e));
+    const loadPublished = async () => {
+      try {
+        const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
+        const res = await fetch(`${API_URL}/published_content/${id}`);
+        if (res.ok) {
+          const data = await res.json();
+          if (data.quiz) setPublishedQuiz(data.quiz);
+          if (data.exercise) setPublishedExercise(data.exercise);
+        }
+      } catch (err) {
+        console.error("Failed to load published content:", err);
+      }
     };
     loadPublished();
 

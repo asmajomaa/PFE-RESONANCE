@@ -150,43 +150,8 @@ async def root():
     }
 
 # =============================================================================
-# Broadcast Persistence (for offline students)
+# Mastery & Progress Tracking
 # =============================================================================
-
-class BroadcastRequest(BaseModel):
-    node_id: str
-    label: str
-    teacher: str
-    node_data: Optional[Dict[str, Any]] = None
-
-# In-memory broadcast history (last 50 broadcasts)
-_broadcast_history: List[Dict[str, Any]] = []
-
-@app.post("/broadcast", dependencies=[Depends(verify_jules_token)])
-async def persist_broadcast(request: BroadcastRequest):
-    """Persist a broadcast for students who are offline."""
-    import time as _time
-    entry = {
-        "node_id": request.node_id,
-        "label": request.label,
-        "teacher": request.teacher,
-        "node_data": request.node_data,
-        "timestamp": _time.time()
-    }
-    _broadcast_history.append(entry)
-    # Keep only last 50
-    if len(_broadcast_history) > 50:
-        _broadcast_history.pop(0)
-    
-    logger.info(f"Broadcast persisted: {request.label} by {request.teacher}")
-    return {"status": "persisted", "total_broadcasts": len(_broadcast_history)}
-
-@app.get("/broadcasts")
-async def get_broadcasts(since: Optional[float] = None):
-    """Get broadcast history. Optionally filter by timestamp."""
-    if since:
-        return [b for b in _broadcast_history if b["timestamp"] > since]
-    return _broadcast_history[-10:]  # Last 10 by default
 
 # =============================================================================
 # OCR Budget Tracking
@@ -523,20 +488,24 @@ async def get_stats():
         logger.error(f"Stats retrieval failed: {e}")
         return {"nodes": 0, "edges": 0, "status": "error"}
 
-# Persistent broadcast store
+# Persistent broadcast & published content stores
 BROADCAST_FILE = ".broadcasts_persist.json"
+PUBLISHED_CONTENT_FILE = ".published_content_persist.json"
 _broadcast_store: List[Dict[str, Any]] = []
+_published_content_store: Dict[str, Dict[str, Any]] = {} # room_id -> {quiz, exercise}
 
-def _load_broadcasts():
-    global _broadcast_store
+def _load_persistence():
+    global _broadcast_store, _published_content_store
     if os.path.exists(BROADCAST_FILE):
         try:
             with open(BROADCAST_FILE, "r") as f:
                 _broadcast_store = json.load(f)
-            logger.info(f"Loaded {len(_broadcast_store)} broadcasts from persistence.")
-        except Exception as e:
-            logger.error(f"Failed to load broadcasts: {e}")
-            _broadcast_store = []
+        except: _broadcast_store = []
+    if os.path.exists(PUBLISHED_CONTENT_FILE):
+        try:
+            with open(PUBLISHED_CONTENT_FILE, "r") as f:
+                _published_content_store = json.load(f)
+        except: _published_content_store = {}
 
 def _save_broadcasts():
     try:
@@ -545,7 +514,14 @@ def _save_broadcasts():
     except Exception as e:
         logger.error(f"Failed to save broadcasts: {e}")
 
-_load_broadcasts()
+def _save_published_content():
+    try:
+        with open(PUBLISHED_CONTENT_FILE, "w") as f:
+            json.dump(_published_content_store, f)
+    except Exception as e:
+        logger.error(f"Failed to save published content: {e}")
+
+_load_persistence()
 
 # =============================================================================
 # Monitoring Endpoints (Silencing Frontend 404s)
@@ -569,19 +545,36 @@ async def fraud_alerts():
 
 
 @app.get("/broadcasts")
-async def get_broadcasts():
-    """Get recent teacher broadcasts for offline student sync."""
-    return _broadcast_store[-10:]  # Last 10 broadcasts
+async def get_broadcasts(room_id: Optional[str] = None):
+    """Get recent teacher broadcasts. Optionally filter by room."""
+    if room_id:
+        return [b for b in _broadcast_store if b.get('room_id') == room_id][-20:]
+    return _broadcast_store[-10:]
 
 @app.post("/broadcast")
 async def post_broadcast(payload: Dict[str, Any]):
     """Store a teacher broadcast for student consumption."""
     _broadcast_store.append(payload)
-    # Keep store bounded
     if len(_broadcast_store) > 100:
         _broadcast_store.pop(0)
     _save_broadcasts()
     return {"status": "stored", "total": len(_broadcast_store)}
+
+@app.get("/published_content/{room_id}")
+async def get_published_content(room_id: str):
+    """Get content published by teacher for a specific room."""
+    return _published_content_store.get(room_id, {"quiz": None, "exercise": None})
+
+@app.post("/published_content/{room_id}")
+async def post_published_content(room_id: str, payload: Dict[str, Any]):
+    """Publish content (quizzes/exercises) to a room."""
+    _published_content_store[room_id] = {
+        "quiz": payload.get("quiz"),
+        "exercise": payload.get("exercise"),
+        "timestamp": payload.get("timestamp", 0)
+    }
+    _save_published_content()
+    return {"status": "published", "room_id": room_id}
 
 # =============================================================================
 # Pedagogical Content Generation

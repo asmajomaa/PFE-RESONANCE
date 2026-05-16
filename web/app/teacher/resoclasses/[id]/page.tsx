@@ -384,15 +384,18 @@ export default function ResoclassDetailPage() {
       if (res.ok) {
         setIsValidated(true);
         
-        // FIX 6: Store published content to localStorage for student visibility
-        if (generatedQuiz) {
-          localStorage.setItem(`reso_published_quiz_${id}`, JSON.stringify(generatedQuiz));
-        }
-        if (generatedExercise) {
-          localStorage.setItem(`reso_published_exercise_${id}`, JSON.stringify(generatedExercise));
-        }
+        // 2. Persist published assessments to backend for student retrieval
+        await fetch(`${API_URL}/published_content/${id}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            quiz: generatedQuiz,
+            exercise: generatedExercise,
+            timestamp: Date.now()
+          })
+        });
 
-        // 2. Send broadcast notification to students
+        // 3. Send broadcast notification to students
         await fetch(`${API_URL}/broadcast`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },

@@ -1177,12 +1177,22 @@ class ResonanceEngine:
         """
         try:
             for node_id in node_ids:
-                if node_id in self.graph.nodes:
-                    node_data = self.graph.nodes[node_id]
-                    if 'rooms' not in node_data.metadata:
-                        node_data.metadata['rooms'] = []
-                    if room_id not in node_data.metadata['rooms']:
-                        node_data.metadata['rooms'].append(room_id)
+                try:
+                    # ResonanceGraph uses integer indices as IDs internally
+                    nid = int(node_id)
+                    if 0 <= nid < len(self.graph.metadata):
+                        meta = self.graph.metadata[nid]
+                        if 'rooms' not in meta:
+                            meta['rooms'] = []
+                        if room_id not in meta['rooms']:
+                            meta['rooms'].append(room_id)
+                        
+                        # Also update the NetworkX cache if it exists for real-time consistency
+                        if nid in self.graph._nx_graph.nodes:
+                            self.graph._nx_graph.nodes[nid]['metadata'] = meta
+                except (ValueError, TypeError):
+                    logger.warning(f"Invalid node_id format: {node_id}")
+                    continue
             
             logger.info(f"[OK] Tagged {len(node_ids)} nodes with room_id: {room_id}")
             return True
