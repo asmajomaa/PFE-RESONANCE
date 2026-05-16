@@ -29,6 +29,8 @@ export default function StudentDashboard() {
   const [editTitle, setEditTitle] = useState("");
   const [status, setStatus] = useState({ online: false, nodes: 0, latency: 0 });
   const [isLoading, setIsLoading] = useState(true);
+  const [savedMaps, setSavedMaps] = useState<any[]>([]);
+  const [isMounted, setIsMounted] = useState(false);
 
   const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
 
@@ -56,14 +58,56 @@ export default function StudentDashboard() {
           });
         }
 
-        // 2. Load Private Resorooms from LocalStorage
-        const savedRooms = localStorage.getItem('reso_rooms');
-        if (savedRooms) {
-          setResorooms(JSON.parse(savedRooms));
-        } else {
-          setResorooms(INITIAL_ROOMS);
-          localStorage.setItem('reso_rooms', JSON.stringify(INITIAL_ROOMS));
+        // 2. Fetch Rooms from Backend
+        let apiRooms: Resoroom[] = [];
+        try {
+          const roomsRes = await fetch(`${API_URL}/rooms`);
+          if (roomsRes.ok) {
+            const roomsData = await roomsRes.json();
+            apiRooms = (roomsData.rooms || []).map((r: any) => ({
+              id: r.id,
+              title: r.name,
+              img: "https://lh3.googleusercontent.com/aida-public/AB6AXuBDeRzAMRfTTSFSjYv4BCw1n1mtlbF8Er5MwZst6wPSx_CD16FDTA6FqFejCmS7HltuHecRgIj_e8Y-yz9YfkzvH0pTO7aUsRTAXqzVhUsvy-XiQC5d4fDwkYqPAmFGAVBvw1NqMxGT2Rr5tGqCzNU6Q9CkYha34kZPi3l5cGtumbgjEDDHwEzubJ13YWzjLd4qjX3ieT5rkw7DsyajmB2SBm0UMPQGVkQe2gi0Z7rzIHYM-bkqjJs-6LzAR7mUYT1bXw3_ioxmcYop",
+              mastery: 0
+            }));
+          }
+        } catch (e) {
+          console.warn("API rooms fetch failed, falling back to local:", e);
         }
+
+        // 3. Load Private Resorooms from LocalStorage and Merge
+        const savedRoomsRaw = localStorage.getItem('reso_rooms');
+        let localRooms: Resoroom[] = savedRoomsRaw ? JSON.parse(savedRoomsRaw) : INITIAL_ROOMS;
+        
+        // Merge rooms (prefer API data for same IDs, then local, then INITIAL_ROOMS)
+        const mergedMap = new Map<string | number, Resoroom>();
+        
+        // Add initial rooms first
+        INITIAL_ROOMS.forEach(r => mergedMap.set(String(r.id), r));
+        // Add local rooms (overwrite initials)
+        localRooms.forEach(r => mergedMap.set(String(r.id), r));
+        // Add API rooms (overwrite both)
+        apiRooms.forEach(r => mergedMap.set(String(r.id), r));
+        
+        const finalRooms = Array.from(mergedMap.values());
+        setResorooms(finalRooms);
+        
+        // Sync back to local storage
+        localStorage.setItem('reso_rooms', JSON.stringify(finalRooms));
+
+        // 4. Load Saved Multiresoclass Connections
+        const maps: any[] = [];
+        for (let i = 0; i < localStorage.length; i++) {
+          const key = localStorage.key(i);
+          if (key?.startsWith('student_saved_map_')) {
+            try {
+              maps.push(JSON.parse(localStorage.getItem(key) || '{}'));
+            } catch (e) {}
+          }
+        }
+        setSavedMaps(maps.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0)));
+        setIsMounted(true);
+
       } catch (err) {
         console.error("Dashboard sync failed:", err);
         setResorooms(INITIAL_ROOMS);
@@ -265,28 +309,17 @@ export default function StudentDashboard() {
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8 mb-20">
-                {(() => {
-                  if (typeof window === 'undefined') return null;
-                  const savedMaps = [];
-                  for (let i = 0; i < localStorage.length; i++) {
-                    const key = localStorage.key(i);
-                    if (key?.startsWith('student_saved_map_')) {
-                      try {
-                        savedMaps.push(JSON.parse(localStorage.getItem(key) || '{}'));
-                      } catch (e) {}
-                    }
-                  }
-                  
-                  if (savedMaps.length === 0) {
-                    return (
-                      <div className="col-span-full glass-panel p-12 rounded-[2rem] border-white/5 text-center bg-white/2">
-                        <span className="material-symbols-outlined text-white/20 text-4xl mb-4">account_tree</span>
-                        <p className="text-xs font-black uppercase tracking-[0.2em] text-white/30">No cross-class maps synthesized yet.</p>
-                      </div>
-                    );
-                  }
-
-                  return savedMaps.sort((a,b) => b.timestamp - a.timestamp).map((map: any) => (
+                {!isMounted ? (
+                  <div className="col-span-full h-32 flex items-center justify-center">
+                    <div className="w-8 h-8 border-2 border-primary/20 border-t-primary rounded-full animate-spin"></div>
+                  </div>
+                ) : savedMaps.length === 0 ? (
+                  <div className="col-span-full glass-panel p-12 rounded-[2rem] border-white/5 text-center bg-white/2">
+                    <span className="material-symbols-outlined text-white/20 text-4xl mb-4">account_tree</span>
+                    <p className="text-xs font-black uppercase tracking-[0.2em] text-white/30">No cross-class maps synthesized yet.</p>
+                  </div>
+                ) : (
+                  savedMaps.map((map: any) => (
                     <Link 
                       key={map.id}
                       href={`/student/resoclasses/combined-map?map_id=${map.id}`}
@@ -298,7 +331,7 @@ export default function StudentDashboard() {
                       <div className="flex flex-col gap-4">
                         <h4 className="text-lg font-bold text-white group-hover:text-primary transition-colors">{map.name}</h4>
                         <div className="flex flex-wrap gap-2">
-                          {map.classes.map((cName: string, idx: number) => (
+                          {(map.classes || []).map((cName: string, idx: number) => (
                             <span key={idx} className="text-[9px] font-black uppercase tracking-widest px-2 py-1 bg-white/5 rounded-md text-white/40 border border-white/10">
                               {cName}
                             </span>
@@ -312,8 +345,8 @@ export default function StudentDashboard() {
                         </div>
                       </div>
                     </Link>
-                  ));
-                })()}
+                  ))
+                )}
               </div>
             </div>
           </div>

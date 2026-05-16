@@ -61,6 +61,8 @@ export default function StudentResoroomResonancePage() {
 
   // Load Resoroom and Assets data
   useEffect(() => {
+    if (!id) return;
+
     const savedRooms = localStorage.getItem('reso_rooms');
     const INITIAL_ROOMS = [
       { id: '1', title: "Neural Network Synapse Mapping", img: "" },
@@ -78,26 +80,69 @@ export default function StudentResoroomResonancePage() {
       setResoroom(INITIAL_ROOMS.find(c => String(c.id) === String(id)) || { title: "Private Intelligence Node", id: id });
     }
 
-    const savedAssets = localStorage.getItem(`reso_assets_room_${id}`);
-    if (savedAssets) {
-      try {
-        const parsed = JSON.parse(savedAssets);
-        setFiles(parsed);
-        setSelectedFiles(new Set(parsed.map((_: any, i: number) => i)));
-      } catch (e) {
-        setFiles([]);
-        setSelectedFiles(new Set());
+    // Load user-specific assets and merge with API assets
+    if (user?.id) {
+      const loadAssets = async () => {
+        const assetsKey = `reso_assets_u${user.id}_r${id}`;
+        const savedAssetsRaw = localStorage.getItem(assetsKey);
+        let localAssets = [];
+        if (savedAssetsRaw) {
+          try {
+            localAssets = JSON.parse(savedAssetsRaw);
+          } catch (e) {
+            console.error("Failed to parse local assets", e);
+          }
+        }
+
+        let apiAssets = [];
+        try {
+          const apiRes = await fetch(`${API_URL}/assets?room_id=${id}`);
+          if (apiRes.ok) {
+            const data = await apiRes.json();
+            apiAssets = (data.assets || []).map((a: any) => ({
+              id: a.id,
+              name: a.filename,
+              size: "Unknown Size", // Backend doesn't seem to return size in list
+              type: a.filename.split('.').pop()?.toUpperCase() || 'PDF'
+            }));
+          }
+        } catch (e) {
+          console.warn("API assets fetch failed", e);
+        }
+
+        // Merge (prefer local for metadata like size/type if available, but ensure API files are present)
+        const mergedMap = new Map();
+        [...localAssets, ...apiAssets].forEach(a => {
+          mergedMap.set(a.name, { ...mergedMap.get(a.name), ...a });
+        });
+        const finalAssets = Array.from(mergedMap.values());
+        setFiles(finalAssets);
+        setSelectedFiles(new Set(finalAssets.map((_, i) => i)));
+        
+        // Sync back to local
+        localStorage.setItem(assetsKey, JSON.stringify(finalAssets));
+      };
+
+      loadAssets();
+
+      const itemsKey = `reso_items_u${user.id}_r${id}`;
+      const savedItems = localStorage.getItem(itemsKey);
+      if (savedItems) {
+        try {
+          const parsed = JSON.parse(savedItems);
+          setGeneratedItems(parsed);
+        } catch (e) {
+          console.error("Failed to parse saved items", e);
+        }
       }
-    } else {
-      setFiles([]);
-      setSelectedFiles(new Set());
     }
-  }, [id]);
+  }, [id, user?.id]);
 
   // Update graph data when files change
   useEffect(() => {
     // Check for persisted graph on mount
-    const persistKey = `graph_resoroom_${id}`;
+    if (!user?.id) return;
+    const persistKey = `graph_u${user.id}_r${id}`;
     const savedGraph = localStorage.getItem(persistKey);
     if (savedGraph) {
       try {
@@ -128,7 +173,7 @@ export default function StudentResoroomResonancePage() {
         }
       })
       .catch(e => console.error("Failed to load shared graph for room", e));
-  }, [files, id, selectedFiles]);
+  }, [files, id, selectedFiles, user?.id]);
 
   // Poll for teacher broadcasts
   useEffect(() => {
@@ -157,6 +202,14 @@ export default function StudentResoroomResonancePage() {
     const interval = setInterval(pollBroadcasts, 5000);
     return () => clearInterval(interval);
   }, [id]);
+
+  // Persist generated items whenever they change
+  useEffect(() => {
+    if (user?.id && id) {
+      const itemsKey = `reso_items_u${user.id}_r${id}`;
+      localStorage.setItem(itemsKey, JSON.stringify(generatedItems));
+    }
+  }, [generatedItems, user?.id, id]);
 
   const toggleFile = (idx: number) => {
     const next = new Set(selectedFiles);
@@ -213,11 +266,19 @@ export default function StudentResoroomResonancePage() {
   const handleDeleteFile = (idx: number | string) => {
     const updated = files.filter(f => String(f.id) !== String(idx));
     setFiles(updated);
-    localStorage.setItem(`reso_assets_room_${id}`, JSON.stringify(updated));
+    const assetsKey = user?.id ? `reso_assets_u${user.id}_r${id}` : `reso_assets_room_${id}`;
+    localStorage.setItem(assetsKey, JSON.stringify(updated));
     // Also remove from selection if it was there
     const nextSelection = new Set(selectedFiles);
     nextSelection.delete(Number(idx));
     setSelectedFiles(nextSelection);
+  };
+
+  const handleDeleteItem = (itemId: string) => {
+    if (confirm('Permanently remove this generated node?')) {
+      const updated = generatedItems.filter(item => item.id !== itemId);
+      setGeneratedItems(updated);
+    }
   };
 
   const handleGenerate = async (type: 'quiz' | 'summary' | 'flashcards' | 'audio' | 'exercise') => {
@@ -358,7 +419,8 @@ export default function StudentResoroomResonancePage() {
     
     const updated = [...files, ...uploadedAssets];
     setFiles(updated);
-    localStorage.setItem(`reso_assets_room_${id}`, JSON.stringify(updated));
+    const assetsKey = user?.id ? `reso_assets_u${user.id}_r${id}` : `reso_assets_room_${id}`;
+    localStorage.setItem(assetsKey, JSON.stringify(updated));
   };
 
   const onDrop = (e: React.DragEvent) => {
@@ -435,8 +497,8 @@ export default function StudentResoroomResonancePage() {
             <div className="px-6 py-4 shrink-0">
               <div className="flex items-center justify-between py-2.5 px-4 rounded-xl hover:bg-white/5 cursor-pointer group transition-all" onClick={selectAll}>
                 <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Select All</span>
-                <div className={`w-4 h-4 rounded border ${selectedFiles.size === files.length ? 'bg-primary border-primary' : 'border-white/20'} flex items-center justify-center transition-all`}>
-                  {selectedFiles.size === files.length && <span className="material-symbols-outlined text-[10px] text-black font-black">check</span>}
+                <div className={`w-4 h-4 rounded border ${selectedFiles.size === files.length && files.length > 0 ? 'bg-primary border-primary' : 'border-white/20'} flex items-center justify-center transition-all`}>
+                  {selectedFiles.size === files.length && files.length > 0 && <span className="material-symbols-outlined text-[10px] text-black font-black">check</span>}
                 </div>
               </div>
             </div>
@@ -668,6 +730,16 @@ export default function StudentResoroomResonancePage() {
                     <div className="text-[12px] font-bold text-white/80 truncate">{item.title}</div>
                     <div className="text-[9px] text-white/20 font-black uppercase tracking-widest mt-1">{item.sourceCount} Nodes • {item.date}</div>
                   </div>
+                  <button 
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleDeleteItem(item.id);
+                    }}
+                    className="w-8 h-8 rounded-lg hover:bg-red-500/10 flex items-center justify-center text-white/10 hover:text-red-500 transition-all opacity-0 group-hover:opacity-100"
+                    title="Remove Node"
+                  >
+                    <span className="material-symbols-outlined text-lg">close</span>
+                  </button>
                 </div>
               ))}
             </div>

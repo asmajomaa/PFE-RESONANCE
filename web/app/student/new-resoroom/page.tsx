@@ -25,7 +25,7 @@ export default function NewResoroomPage() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const router = useRouter();
 
-  const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000';
+  const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
 
   // Parallax effect for immersive background
   useEffect(() => {
@@ -96,7 +96,8 @@ export default function NewResoroomPage() {
       
       if (!roomRes.ok) throw new Error('Failed to initialize resoroom container.');
       
-      const roomData = await roomRes.json();
+      const responseData = await roomRes.json();
+      const roomData = responseData.room;
       
       // 2. Upload files
       let successCount = 0;
@@ -128,6 +129,28 @@ export default function NewResoroomPage() {
             [file.name]: { status: 'error', progress: 0, error: 'Synthesis failed' }
           }));
         }
+      }
+
+      // 3. Sync with LocalStorage for Dashboard visibility
+      const savedRoomsRaw = localStorage.getItem('reso_rooms');
+      const savedRooms = savedRoomsRaw ? JSON.parse(savedRoomsRaw) : [];
+      const newRoom = {
+        id: roomData.id,
+        title: roomData.name,
+        img: "https://lh3.googleusercontent.com/aida-public/AB6AXuBDeRzAMRfTTSFSjYv4BCw1n1mtlbF8Er5MwZst6wPSx_CD16FDTA6FqFejCmS7HltuHecRgIj_e8Y-yz9YfkzvH0pTO7aUsRTAXqzVhUsvy-XiQC5d4fDwkYqPAmFGAVBvw1NqMxGT2Rr5tGqCzNU6Q9CkYha34kZPi3l5cGtumbgjEDDHwEzubJ13YWzjLd4qjX3ieT5rkw7DsyajmB2SBm0UMPQGVkQe2gi0Z7rzIHYM-bkqjJs-6LzAR7mUYT1bXw3_ioxmcYop",
+        mastery: 0
+      };
+      localStorage.setItem('reso_rooms', JSON.stringify([...savedRooms, newRoom]));
+
+      // 4. Save file metadata to LocalStorage for Room-specific persistence
+      if (user?.id) {
+        const assetsKey = `reso_assets_u${user.id}_r${roomData.id}`;
+        const fileMetadata = files.map(file => ({
+          name: file.name,
+          size: (file.size / 1024 / 1024).toFixed(1) + ' MB',
+          type: file.name.split('.').pop()?.toUpperCase() || 'PDF'
+        }));
+        localStorage.setItem(assetsKey, JSON.stringify(fileMetadata));
       }
 
       setOverallMessage(`Cluster established. ${successCount} nodes active. Redirecting...`);
