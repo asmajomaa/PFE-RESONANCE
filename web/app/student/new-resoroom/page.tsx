@@ -99,8 +99,10 @@ export default function NewResoroomPage() {
       const responseData = await roomRes.json();
       const roomData = responseData.room;
       
-      // 2. Upload files
+      // 2. Upload files and capture Node IDs
       let successCount = 0;
+      const fileMetadata = [];
+      
       for (const file of files) {
         setUploadStatus(prev => ({
           ...prev,
@@ -111,19 +113,31 @@ export default function NewResoroomPage() {
         formData.append('file', file);
         formData.append('content_type', 'theory');
 
-        const uploadRes = await fetch(`${API_URL}/upload?content_type=theory`, {
-          method: 'POST',
-          headers: { 'Authorization': `Bearer ${token}` },
-          body: formData
-        });
+        try {
+          const uploadRes = await fetch(`${API_URL}/upload?content_type=theory&room_id=${roomData.id}`, {
+            method: 'POST',
+            headers: { 'Authorization': `Bearer ${token}` },
+            body: formData
+          });
 
-        if (uploadRes.ok) {
-          setUploadStatus(prev => ({
-            ...prev,
-            [file.name]: { status: 'success', progress: 100 }
-          }));
-          successCount++;
-        } else {
+          if (uploadRes.ok) {
+            const uploadData = await uploadRes.json();
+            setUploadStatus(prev => ({
+              ...prev,
+              [file.name]: { status: 'success', progress: 100 }
+            }));
+            
+            fileMetadata.push({
+              id: uploadData.node_id || uploadData.id,
+              name: file.name,
+              size: (file.size / 1024 / 1024).toFixed(1) + ' MB',
+              type: file.name.split('.').pop()?.toUpperCase() || 'PDF'
+            });
+            successCount++;
+          } else {
+            throw new Error('Upload failed');
+          }
+        } catch (err) {
           setUploadStatus(prev => ({
             ...prev,
             [file.name]: { status: 'error', progress: 0, error: 'Synthesis failed' }
@@ -145,11 +159,6 @@ export default function NewResoroomPage() {
       // 4. Save file metadata to LocalStorage for Room-specific persistence
       if (user?.id) {
         const assetsKey = `reso_assets_u${user.id}_r${roomData.id}`;
-        const fileMetadata = files.map(file => ({
-          name: file.name,
-          size: (file.size / 1024 / 1024).toFixed(1) + ' MB',
-          type: file.name.split('.').pop()?.toUpperCase() || 'PDF'
-        }));
         localStorage.setItem(assetsKey, JSON.stringify(fileMetadata));
       }
 

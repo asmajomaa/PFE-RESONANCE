@@ -445,17 +445,15 @@ async def get_graph(room_id: Optional[str] = None, node_ids: Optional[str] = Non
         node_attr = G.nodes[node_id]
         metadata = node_attr.get('metadata', {})
         
-        # Room filtering logic
-        if room_id:
-            allowed_rooms = [r.strip() for r in room_id.split(',')]
-            shared_rooms = metadata.get('rooms', [])
-            if not any(r in shared_rooms for r in allowed_rooms):
-                continue
-                
-        # Specific nodes filtering logic
+        # Filtering logic: node_ids takes precedence for explicit user selection
         if node_ids:
             allowed_ids = [str(n).strip() for n in node_ids.split(',')]
             if str(node_id) not in allowed_ids:
+                continue
+        elif room_id:
+            allowed_rooms = [r.strip() for r in room_id.split(',')]
+            shared_rooms = metadata.get('rooms', [])
+            if not any(r in shared_rooms for r in allowed_rooms):
                 continue
         
         content_type = node_attr.get('type', 'theory')

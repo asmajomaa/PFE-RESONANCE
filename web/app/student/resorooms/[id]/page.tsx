@@ -166,14 +166,15 @@ export default function StudentResoroomResonancePage() {
     fetch(url)
       .then(res => res.json())
       .then(data => {
-        if (data.nodes && data.links) {
+        console.log(`Graph data synced for room ${id}:`, data);
+        if (data.nodes) {
           setGraphData(data);
           // Persist to localStorage
           localStorage.setItem(persistKey, JSON.stringify(data));
         }
       })
       .catch(e => console.error("Failed to load shared graph for room", e));
-  }, [files, id, selectedFiles, user?.id]);
+  }, [id, selectedFiles, user?.id, files]);
 
   // Poll for teacher broadcasts
   useEffect(() => {
@@ -281,9 +282,24 @@ export default function StudentResoroomResonancePage() {
     }
   };
 
-  const handleGenerate = async (type: 'quiz' | 'summary' | 'flashcards' | 'audio' | 'exercise') => {
+  const handleGenerate = async (type: 'quiz' | 'summary' | 'flashcards' | 'audio' | 'exercise' | 'graph') => {
     setIsGenerating(true);
     const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
+
+    if (selectedFiles.size === 0) {
+      setMessages(prev => [...prev, { role: 'assistant', content: '⚠️ Please select at least one source node to synthesize intelligence.' }]);
+      setIsGenerating(false);
+      return;
+    }
+
+    if (type === 'graph') {
+      setShowGraph(true);
+      setIsGenerated(true);
+      setMessages(prev => [...prev, { role: 'assistant', content: '🌌 **3D Resonance Map Initialized:** The engine has synthesized a spatial visualization based on your selected intelligence nodes. You can now explore the cognitive connections in 3D space.' }]);
+      setIsGenerating(false);
+      return;
+    }
+
     const nodesQuery = Array.from(selectedFiles).map(idx => files[idx as number]?.id).filter(Boolean).join(',');
     
     try {
@@ -398,7 +414,7 @@ export default function StudentResoroomResonancePage() {
         // Upload to the actual Resonance Engine backend
         const formData = new FormData();
         formData.append('file', file);
-        const res = await fetch(`${API_URL}/upload`, { method: 'POST', body: formData });
+        const res = await fetch(`${API_URL}/upload?room_id=${id}`, { method: 'POST', body: formData });
         if (res.ok) {
           const data = await res.json();
           fileMeta.id = data.node_id ?? data.id ?? Math.random().toString();
@@ -585,7 +601,7 @@ export default function StudentResoroomResonancePage() {
                         </div>
                         <h2 className="text-3xl font-headline font-bold text-white uppercase tracking-[0.2em] mb-8">Connection Inactive</h2>
                         <button 
-                          onClick={() => setIsGenerated(true)}
+                          onClick={() => handleGenerate('graph')}
                           className="px-8 py-4 bg-primary text-on-primary rounded-xl font-black uppercase tracking-widest text-sm hover:scale-105 transition-all shadow-[0_0_30px_rgba(76,174,84,0.4)] neo-button-glow"
                         >
                           Generate Graph
@@ -594,19 +610,28 @@ export default function StudentResoroomResonancePage() {
                     </div>
                   ) : (
                     <>
-                      <ForceGraph3D
-                        graphData={graphData}
-                        backgroundColor="rgba(0,0,0,0)"
-                        width={typeof window !== 'undefined' ? (window.innerWidth - (isLeftSidebarOpen ? 320 : 0) - (isRightSidebarOpen ? 320 : 0) - 80) : 800}
-                        height={typeof window !== 'undefined' ? window.innerHeight - 250 : 600}
-                        nodeColor={() => '#4cae54'}
-                        linkColor={() => '#4cae54'}
-                        linkOpacity={0.2}
-                        linkDirectionalParticles={3}
-                        linkDirectionalParticleSpeed={0.005}
-                        nodeLabel={(node: any) => node.label}
-                        linkLabel={(link: any) => `Resonance Score: ${Number(link.value || 0).toFixed(2)}`}
-                      />
+                      {graphData.nodes.length === 0 ? (
+                        <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/40 backdrop-blur-sm z-30">
+                          <span className="material-symbols-outlined text-white/10 text-6xl mb-4">analytics</span>
+                          <p className="text-white/30 font-black uppercase tracking-[0.3em] text-sm">Resonance Nodes not yet mapped</p>
+                          <p className="text-white/10 text-[9px] uppercase tracking-widest mt-2">The engine is still synthesizing the spatial connections.</p>
+                        </div>
+                      ) : (
+                        <ForceGraph3D
+                          key={`${id}-${graphData.nodes.length}-${selectedFiles.size}`}
+                          graphData={graphData}
+                          backgroundColor="rgba(0,0,0,0)"
+                          width={typeof window !== 'undefined' ? (window.innerWidth - (isLeftSidebarOpen ? 320 : 0) - (isRightSidebarOpen ? 320 : 0) - 80) : 800}
+                          height={typeof window !== 'undefined' ? window.innerHeight - 250 : 600}
+                          nodeColor={(node: any) => node.group === 'cluster' ? '#4cae54' : '#ffffff'}
+                          linkColor={() => 'rgba(76, 174, 84, 0.2)'}
+                          linkOpacity={0.3}
+                          linkDirectionalParticles={2}
+                          linkDirectionalParticleSpeed={0.01}
+                          nodeLabel={(node: any) => node.label || node.id}
+                          linkLabel={(link: any) => `Resonance: ${Number(link.value || 0).toFixed(2)}`}
+                        />
+                      )}
                       <div className="absolute bottom-8 right-8 glass-panel px-4 py-2 rounded-xl text-[9px] font-black uppercase tracking-widest text-primary border-primary/20">Spatial Map Active</div>
                     </>
                   )}
@@ -702,16 +727,17 @@ export default function StudentResoroomResonancePage() {
                   { id: 'quiz', icon: 'quiz', label: 'Quiz' },
                   { id: 'summary', icon: 'article', label: 'Guide' },
                   { id: 'flashcards', icon: 'style', label: 'Fiches' },
-                  { id: 'exercise', icon: 'assignment', label: 'Exercises' }
+                  { id: 'exercise', icon: 'assignment', label: 'Exercises' },
+                  { id: 'graph', icon: 'hub', label: '3D Map' }
                 ].map((btn) => (
                   <button 
                     key={btn.id}
                     onClick={() => handleGenerate(btn.id as any)}
                     disabled={isGenerating}
-                    className="flex flex-col items-center gap-3 p-4 bg-white/5 rounded-2xl border border-white/10 hover:border-primary/40 transition-all group hover:bg-primary/[0.02] disabled:opacity-40 disabled:cursor-not-allowed"
+                    className={`flex flex-col items-center gap-3 p-4 rounded-2xl border transition-all group disabled:opacity-40 disabled:cursor-not-allowed ${btn.id === 'graph' ? 'bg-primary/10 border-primary/30 hover:bg-primary/20' : 'bg-white/5 border-white/10 hover:border-primary/40 hover:bg-primary/[0.02]'}`}
                   >
-                    <span className="material-symbols-outlined text-2xl text-white/20 group-hover:text-primary group-hover:scale-110 transition-all">{btn.icon}</span>
-                    <span className="text-[9px] font-black uppercase tracking-[0.2em] text-white/40 group-hover:text-white">{btn.label}</span>
+                    <span className={`material-symbols-outlined text-2xl group-hover:scale-110 transition-all ${btn.id === 'graph' ? 'text-primary' : 'text-white/20 group-hover:text-primary'}`}>{btn.icon}</span>
+                    <span className={`text-[9px] font-black uppercase tracking-[0.2em] group-hover:text-white ${btn.id === 'graph' ? 'text-primary/80' : 'text-white/40'}`}>{btn.label}</span>
                   </button>
                 ))}
               </div>
