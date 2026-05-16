@@ -274,6 +274,30 @@ export default function ResoclassDetailPage() {
     }
   };
 
+  const handleShareGraph = async () => {
+    if (graphData.nodes.length === 0) return;
+    setIsGraphLoading(true);
+    try {
+      const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
+      const nodeIds = graphData.nodes.map(n => n.id);
+      const res = await fetch(`${API_URL}/graph/publish`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          node_ids: nodeIds,
+          room_id: id
+        })
+      });
+      if (res.ok) {
+        alert(`Successfully published the Connection Map to all scholars in ${resoclass.title}!`);
+      }
+    } catch (err) {
+      console.error('Failed to share graph:', err);
+    } finally {
+      setIsGraphLoading(false);
+    }
+  };
+
   const handleChatSubmit = async () => {
     if (!chatInput.trim()) return;
     const userFeedback = chatInput.trim();
@@ -796,6 +820,15 @@ export default function ResoclassDetailPage() {
                   {showGraph && (
                     <div className="absolute inset-0 z-50 bg-black/80 backdrop-blur-xl animate-in zoom-in duration-500 rounded-[2.5rem] overflow-hidden">
                       <div className="absolute top-8 right-8 z-[60] flex items-center gap-4">
+                        {!isGraphLoading && graphData.nodes.length > 0 && (
+                          <button 
+                            onClick={handleShareGraph}
+                            className="px-6 py-3 rounded-xl bg-primary text-on-primary font-black text-[10px] uppercase tracking-widest flex items-center gap-2 hover:brightness-110 transition-all neo-button-glow shadow-[0_0_20px_rgba(76,174,84,0.4)]"
+                          >
+                            <span className="material-symbols-outlined text-lg">share</span>
+                            Publish to Scholars
+                          </button>
+                        )}
                         <button 
                           onClick={() => setShowGraph(false)}
                           className="w-12 h-12 rounded-full bg-white/10 border border-white/20 flex items-center justify-center text-white/40 hover:text-white hover:bg-white/20 transition-all"
