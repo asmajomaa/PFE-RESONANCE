@@ -92,7 +92,6 @@ export default function StudentResoroomResonancePage() {
       setFiles([]);
       setSelectedFiles(new Set());
     }
-    }
   }, [id]);
 
   // Update graph data when files change
