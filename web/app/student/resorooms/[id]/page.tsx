@@ -85,20 +85,13 @@ export default function StudentResoroomResonancePage() {
         setFiles(parsed);
         setSelectedFiles(new Set(parsed.map((_: any, i: number) => i)));
       } catch (e) {
-        setFiles([
-          { name: "Chapitre 6_La gestion des clés de chiffr...", type: "pdf" },
-          { name: "Chapitre 7_Sécurité des bases de donné...", type: "pdf" },
-          { name: "Chapter 5_Cryptographie symétrique.pdf", type: "pdf" }
-        ]);
-        setSelectedFiles(new Set([0, 1, 2]));
+        setFiles([]);
+        setSelectedFiles(new Set());
       }
     } else {
-      setFiles([
-        { name: "Chapitre 6_La gestion des clés de chiffr...", type: "pdf" },
-        { name: "Chapitre 7_Sécurité des bases de donné...", type: "pdf" },
-        { name: "Chapter 5_Cryptographie symétrique.pdf", type: "pdf" }
-      ]);
-      setSelectedFiles(new Set([0, 1, 2]));
+      setFiles([]);
+      setSelectedFiles(new Set());
+    }
     }
   }, [id]);
 
