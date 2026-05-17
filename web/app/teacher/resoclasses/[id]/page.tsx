@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState, useRef } from "react";
 import Link from "next/link";
 import { useParams, useRouter, usePathname } from "next/navigation";
 import UserDropdown from "../../../components/UserDropdown";
@@ -44,6 +44,22 @@ export default function ResoclassDetailPage() {
   const [isGraphLoading, setIsGraphLoading] = useState(false);
   const [graphData, setGraphData] = useState({ nodes: [], links: [] });
   const [selectedNode, setSelectedNode] = useState<any>(null);
+  const graphRef = useRef<any>(null);
+
+  useEffect(() => {
+    if (showGraph && graphRef.current && graphData.links.length > 0) {
+      // Modify link distance based on resonance score
+      graphRef.current.d3Force('link').distance((link: any) => {
+        const baseDist = 150;
+        const strength = link.value || 0.5;
+        // High resonance (1.0) -> short distance (~30)
+        // Low resonance (0.3) -> long distance (~120)
+        return Math.max(30, baseDist * (1.1 - strength));
+      });
+      // Re-heat simulation briefly so forces apply
+      graphRef.current.d3ReheatSimulation();
+    }
+  }, [showGraph, graphData]);
 
   useEffect(() => {
     // Load class details
@@ -871,6 +887,7 @@ export default function ResoclassDetailPage() {
                           </div>
 
                           <ForceGraph3D
+                            ref={graphRef}
                             key={`${graphData.nodes.length}-${id}`}
                             graphData={graphData}
                             nodeLabel={(node: any) => node.label || node.id}
@@ -883,6 +900,10 @@ export default function ResoclassDetailPage() {
                             linkColor={() => '#39FF14'}
                             linkOpacity={0.15}
                             linkWidth={1.5}
+                            linkLabel={(link: any) => {
+                              const score = link.value ? (link.value * 100).toFixed(1) : 0;
+                              return `Resonance Score: ${score}%`;
+                            }}
                             linkDirectionalParticles={2}
                             linkDirectionalParticleSpeed={0.005}
                             linkDirectionalParticleWidth={2}

@@ -249,10 +249,34 @@ class ResonanceGraph:
             return []
             
         with self._lock:
+            # 1. Deduplication using existing FAISS index
+            candidate_embs = [self._normalize(sig.to_numpy()[0]) for sig in signatures]
+            deduped_signatures = []
+            duplicate_map = {} # Maps original signature index to resulting node ID
+            
+            if len(self.embeddings) > 0 and len(candidate_embs) > 0:
+                candidate_matrix = np.vstack(candidate_embs).astype(np.float32)
+                scores, indices = self.index.search(candidate_matrix, 1)
+                
+                for i, (sig, score, idx) in enumerate(zip(signatures, scores, indices)):
+                    # Cosine similarity threshold for near-duplicate
+                    if score[0] > 0.99 and idx[0] >= 0:
+                        logger.info(f"Duplicate node detected: '{sig.primary_concept}' matches existing node {idx[0]} (score: {score[0]:.4f})")
+                        duplicate_map[i] = int(idx[0])
+                    else:
+                        deduped_signatures.append((i, sig))
+            else:
+                deduped_signatures = [(i, sig) for i, sig in enumerate(signatures)]
+
+            # If all are duplicates, return early
+            if not deduped_signatures:
+                return [duplicate_map[i] for i in range(len(signatures))]
+
+            # 2. Proceed to add deduped nodes
             start_id = len(self.embeddings)
             new_embs = []
             
-            for sig in signatures:
+            for orig_idx, sig in deduped_signatures:
                 emb, freq, conc, conf = sig.to_numpy()
                 emb_norm = self._normalize(emb)
                 
@@ -264,6 +288,9 @@ class ResonanceGraph:
                 self.metadata.append(sig.metadata or {})
                 self.edges[start_id + len(new_embs)] = []
                 new_embs.append(emb_norm)
+                
+                # Update map with new assigned ID
+                duplicate_map[orig_idx] = start_id + len(new_embs) - 1
                 
             # Batch add to FAISS
             emb_matrix = np.vstack(new_embs).astype(np.float32)
@@ -286,10 +313,10 @@ class ResonanceGraph:
                 "difficulty": sig.difficulty,
                 "confidence": sig.confidence,
                 "metadata": sig.metadata
-            } for sig in signatures])
+            } for _, sig in deduped_signatures])
             
             # Connect new nodes to existing graph
-            new_ids = list(range(start_id, start_id + len(signatures)))
+            new_ids = [duplicate_map[orig_idx] for orig_idx, _ in deduped_signatures]
             
             # Update Node Cache first
             for i in new_ids:
@@ -301,8 +328,10 @@ class ResonanceGraph:
             
             self._connect_batch(new_ids)
             
-            logger.info(f"Batch added {len(signatures)} nodes to FAISS and LanceDB. Total: {len(self.embeddings)}")
-            return new_ids
+            logger.info(f"Batch added {len(deduped_signatures)} nodes to FAISS and LanceDB (Skipped {len(signatures) - len(deduped_signatures)} duplicates). Total: {len(self.embeddings)}")
+            
+            # Return IDs corresponding to the original signatures list
+            return [duplicate_map[i] for i in range(len(signatures))]
     
     def add_node(self, signature: Dict[str, Any], calculator: Optional[Any] = None, auto_connect: bool = True) -> int:
         """Single node addition (aligned with engine.py)."""
