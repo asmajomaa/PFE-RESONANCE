@@ -24,6 +24,8 @@ function QuizContent() {
   const searchParams = useSearchParams();
   const nodeId = searchParams.get('node') || '0';
   const nodeIdsParam = searchParams.get('node_ids') || '';
+  const roomId = searchParams.get('id') || '';
+  const sourceParam = searchParams.get('source') || '';
 
   const [questions, setQuestions] = useState<QuizQuestion[]>([]);
   const [loading, setLoading] = useState(true);
@@ -58,9 +60,24 @@ function QuizContent() {
   useEffect(() => {
     const fetchQuiz = async () => {
       try {
-        const query = nodeIdsParam ? `?node_ids=${nodeIdsParam}` : '';
-        const data = await api.get(`/quiz/${nodeId}${query}`, { token: token ?? undefined });
-        if (data.questions && data.questions.length > 0) {
+        let data: any = null;
+        if (sourceParam === 'published' && roomId) {
+          try {
+            const pubData = await api.get(`/published_content/${roomId}`, { token: token ?? undefined });
+            if (pubData && pubData.quiz) data = pubData.quiz;
+          } catch (e) {
+            console.warn("Failed to fetch published from API", e);
+          }
+          if (!data) {
+            const local = localStorage.getItem(`reso_published_quiz_${roomId}`);
+            if (local) data = JSON.parse(local);
+          }
+        } else {
+          const query = nodeIdsParam ? `?node_ids=${nodeIdsParam}` : '';
+          data = await api.get(`/quiz/${nodeId}${query}`, { token: token ?? undefined });
+        }
+        
+        if (data && data.questions && data.questions.length > 0) {
           // Map backend response to our format
           const mapped: QuizQuestion[] = data.questions.map((q: any, idx: number) => {
             const options = Array.isArray(q.options) ? q.options : [];
@@ -91,7 +108,7 @@ function QuizContent() {
     };
     fetchQuiz();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [nodeId]);
+  }, [nodeId, roomId, sourceParam]);
 
   useEffect(() => {
     if (timeLeft > 0 && !showResult && !loading) {

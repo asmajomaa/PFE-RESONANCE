@@ -461,7 +461,7 @@ async def publish_to_room(request: GraphPublishRequest):
         
         if success:
             # Persist the change
-            engine.save_state()
+            engine.save(engine.graph.config.save_dir)
             return {"status": "success", "message": f"Nodes {request.node_ids} shared with room {request.room_id}"}
         else:
             raise HTTPException(status_code=400, detail="Failed to tag nodes. Some nodes may not exist.")

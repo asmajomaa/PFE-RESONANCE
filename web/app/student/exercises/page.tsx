@@ -19,6 +19,8 @@ function ExercisesContent() {
   const { token, user } = useAuth();
   const searchParams = useSearchParams();
   const nodeId = searchParams.get('node') || '0';
+  const roomId = searchParams.get('id') || '';
+  const sourceParam = searchParams.get('source') || '';
 
   const [exercises, setExercises] = useState<Exercise[]>([]);
   const [loading, setLoading] = useState(true);
@@ -64,25 +66,41 @@ function ExercisesContent() {
   useEffect(() => {
     const fetchExercises = async () => {
       try {
-        const response = await fetch(`${API_URL}/exercises/${nodeId}`, {
-          headers: token ? { 'Authorization': `Bearer ${token}` } : {},
-        });
-        if (response.ok) {
-          const data = await response.json();
-          if (data.exercises && data.exercises.length > 0) {
-            const mapped: Exercise[] = data.exercises.map((ex: any, idx: number) => ({
-              id: idx + 1,
-              title: ex.title || ex.exercise?.title || `Exercise ${idx + 1}`,
-              description: ex.description || ex.exercise?.description || ex.problem || '',
-              type: ex.type || ex.exercise?.type || 'problem',
-              difficulty: ex.difficulty || ex.exercise?.difficulty || 3,
-              hints: ex.hints || ex.exercise?.hints || [],
-              solution: ex.solution || ex.exercise?.solution || ''
-            }));
-            setExercises(mapped);
-          } else {
-            setExercises(fallbackExercises);
+        let data: any = null;
+        if (sourceParam === 'published' && roomId) {
+          try {
+            const response = await fetch(`${API_URL}/published_content/${roomId}`, {
+              headers: token ? { 'Authorization': `Bearer ${token}` } : {},
+            });
+            if (response.ok) {
+              const pubData = await response.json();
+              if (pubData && pubData.exercise) data = pubData.exercise;
+            }
+          } catch (e) {
+            console.warn("Failed to fetch published exercises from API", e);
           }
+          if (!data) {
+            const local = localStorage.getItem(`reso_published_exercise_${roomId}`);
+            if (local) data = JSON.parse(local);
+          }
+        } else {
+          const response = await fetch(`${API_URL}/exercises/${nodeId}`, {
+            headers: token ? { 'Authorization': `Bearer ${token}` } : {},
+          });
+          if (response.ok) data = await response.json();
+        }
+
+        if (data && data.exercises && data.exercises.length > 0) {
+          const mapped: Exercise[] = data.exercises.map((ex: any, idx: number) => ({
+            id: idx + 1,
+            title: ex.title || ex.exercise?.title || `Exercise ${idx + 1}`,
+            description: ex.description || ex.exercise?.description || ex.problem || '',
+            type: ex.type || ex.exercise?.type || 'problem',
+            difficulty: ex.difficulty || ex.exercise?.difficulty || 3,
+            hints: ex.hints || ex.exercise?.hints || [],
+            solution: ex.solution || ex.exercise?.solution || ''
+          }));
+          setExercises(mapped);
         } else {
           setExercises(fallbackExercises);
         }
@@ -95,7 +113,7 @@ function ExercisesContent() {
     };
     fetchExercises();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [nodeId]);
+  }, [nodeId, roomId, sourceParam]);
 
   const handleSubmit = async () => {
     if (!userAnswer.trim()) return;

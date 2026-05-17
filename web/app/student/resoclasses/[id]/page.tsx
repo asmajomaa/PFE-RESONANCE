@@ -261,15 +261,17 @@ export default function StudentResoclassDetailPage() {
                                     <span className="material-symbols-outlined text-primary">assignment</span>
                                     <h3 className="text-lg font-bold text-white">Conceptual Exercises</h3>
                                   </div>
-                                  <button className="px-6 py-2 bg-primary text-white rounded-xl text-[10px] font-black uppercase tracking-widest hover:opacity-80 transition-all shadow-[0_0_15px_rgba(76,174,84,0.3)]">
-                                    View Workbook
-                                  </button>
+                                  <Link href={`/student/exercises?id=${id}&source=published`}>
+                                    <button className="px-6 py-2 bg-primary text-white rounded-xl text-[10px] font-black uppercase tracking-widest hover:opacity-80 transition-all shadow-[0_0_15px_rgba(76,174,84,0.3)]">
+                                      View Workbook
+                                    </button>
+                                  </Link>
                                 </div>
                                 <div className="space-y-4">
                                   {publishedExercise.exercises?.slice(0, 2).map((ex: any, i: number) => (
                                     <div key={i} className="bg-black/20 p-4 rounded-xl border border-white/5">
-                                      <p className="text-white font-bold text-xs mb-1">{ex.title}</p>
-                                      <p className="text-white/40 text-[10px] truncate">{ex.description || ex.content}</p>
+                                      <p className="text-white font-bold text-xs mb-1">{ex.title || ex.exercise || `Exercise ${i + 1}`}</p>
+                                      <p className="text-white/40 text-[10px] truncate">{ex.description || ex.content || ex.problem}</p>
                                     </div>
                                   ))}
                                 </div>

@@ -314,7 +314,7 @@ export default function ResoclassDetailPage() {
       const currentContext = generatedQuiz?.questions 
         ? generatedQuiz.questions.map((q: any, i: number) => `Q${i+1}: ${q.question}`).join('\n')
         : generatedExercise?.exercises
-        ? generatedExercise.exercises.map((ex: any, i: number) => `EX${i+1}: ${ex.title || ex.exercise}`).join('\n')
+        ? generatedExercise.exercises.map((ex: any, i: number) => `EX${i+1}: ${ex.title || ex.exercise || ex.problem}`).join('\n')
         : 'No current content';
       
       // Call the real AI chat endpoint with the refinement request
@@ -639,7 +639,7 @@ export default function ResoclassDetailPage() {
                                        {ex.difficulty && <span className="text-[10px] font-black uppercase tracking-wider text-white/30 bg-white/5 px-3 py-1 rounded-full">{ex.difficulty}</span>}
                                      </div>
                                      <h3 className="text-xl text-white font-semibold mb-4">{ex.title || ex.exercise || `Exercise ${idx + 1}`}</h3>
-                                     <p className="text-white/60 text-sm leading-relaxed">{ex.description || ex.instructions || ex.content}</p>
+                                     <p className="text-white/60 text-sm leading-relaxed">{ex.description || ex.instructions || ex.content || ex.problem}</p>
                                    </div>
                                 ))}
                               </div>
