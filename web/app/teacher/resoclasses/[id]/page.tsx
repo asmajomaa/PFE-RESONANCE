@@ -139,10 +139,14 @@ export default function ResoclassDetailPage() {
             type: file.name.split('.').pop()?.toLowerCase() || 'file'
           });
         } else {
-          console.error(`Failed to upload ${file.name}`);
+          const errorData = await res.json().catch(() => ({}));
+          const errorMsg = errorData.detail || `Server returned ${res.status}`;
+          console.error(`Failed to upload ${file.name}:`, errorMsg);
+          alert(`Failed to upload ${file.name}: ${errorMsg}`);
         }
-      } catch (e) {
+      } catch (e: any) {
         console.error(`Upload error for ${file.name}:`, e);
+        alert(`Failed to connect to backend for ${file.name}.`);
       }
     }
     

@@ -190,58 +190,66 @@ async def _ocr_pdf_with_vision(content_bytes: bytes) -> str:
         logger.info(f"Vision OCR: processing {num_pages} pages (budget: {remaining_budget} remaining)")
         _ocr_usage["pages_this_hour"] += num_pages
         
-        transcriptions = []
-        for i in range(num_pages):
-            page = pdf[i]
-            bitmap = page.render(scale=2) # 2x scale for better OCR
-            pil_image = bitmap.to_pil()
+        import asyncio
+        
+        # Safety check for engine initialization
+        if not engine:
+            logger.error("OCR Failed: Resonance Engine not initialized.")
+            return ""
+
+        # Use the active provider from the generator
+        provider_name = engine.generator._primary_provider
+        provider = engine.generator._providers.get(provider_name)
+        
+        if not provider:
+            logger.error(f"OCR Failed: No provider found for {provider_name}")
+            return ""
             
-            # Convert to base64 JPEG
-            img_byte_arr = io.BytesIO()
-            pil_image.save(img_byte_arr, format='JPEG', quality=85)
-            base64_image = base64.b64encode(img_byte_arr.getvalue()).decode('utf-8')
-            
-            # Send to Claude
-            prompt = "Please transcribe the educational content in this image. Focus on capturing all technical definitions, formulas, and pedagogical structure. Return only the transcribed text."
-            
-            # Construct multimodal message
-            messages = [
-                {
-                    "role": "user",
-                    "content": [
-                        {
-                            "type": "image",
-                            "source": {
-                                "type": "base64",
-                                "media_type": "image/jpeg",
-                                "data": base64_image
+        async def _process_page(i: int) -> str:
+            try:
+                page = pdf[i]
+                bitmap = page.render(scale=2) # 2x scale for better OCR
+                pil_image = bitmap.to_pil()
+                
+                # Convert to base64 JPEG
+                img_byte_arr = io.BytesIO()
+                pil_image.save(img_byte_arr, format='JPEG', quality=85)
+                base64_image = base64.b64encode(img_byte_arr.getvalue()).decode('utf-8')
+                
+                # Send to LLM
+                prompt = "Please transcribe the educational content in this image. Focus on capturing all technical definitions, formulas, and pedagogical structure. Return only the transcribed text."
+                
+                # Construct multimodal message
+                messages = [
+                    {
+                        "role": "user",
+                        "content": [
+                            {
+                                "type": "image",
+                                "source": {
+                                    "type": "base64",
+                                    "media_type": "image/jpeg",
+                                    "data": base64_image
+                                }
+                            },
+                            {
+                                "type": "text",
+                                "text": prompt
                             }
-                        },
-                        {
-                            "type": "text",
-                            "text": prompt
-                        }
-                    ]
-                }
-            ]
-            
-            # Safety check for engine initialization
-            if not engine:
-                logger.error("OCR Failed: Resonance Engine not initialized.")
+                        ]
+                    }
+                ]
+                response = await provider.generate(messages)
+                return response.get('content', '')
+            except Exception as e:
+                logger.error(f"OCR failed for page {i}: {e}")
                 return ""
 
-            # Use the active provider from the generator
-            provider_name = engine.generator._primary_provider
-            provider = engine.generator._providers.get(provider_name)
+        # Process all pages concurrently to speed up OCR by ~5x
+        tasks = [_process_page(i) for i in range(num_pages)]
+        transcriptions = await asyncio.gather(*tasks)
             
-            if not provider:
-                logger.error(f"OCR Failed: No provider found for {provider_name}")
-                return ""
-            
-            response = await provider.generate(messages)
-            transcriptions.append(response.get('content', ''))
-            
-        return "\n\n--- Page Break ---\n\n".join(transcriptions)
+        return "\n\n--- Page Break ---\n\n".join([t for t in transcriptions if t])
     except Exception as e:
         logger.error(f"Vision OCR failed: {e}")
         return ""
