@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import ProtectedRoute from '../components/Auth/ProtectedRoute';
 import { useAuth } from '../context/AuthContext';
 import { useRouter, usePathname } from 'next/navigation';
@@ -228,6 +228,20 @@ export default function TeacherDashboard() {
     return { ...graphData, nodes: filteredNodes };
   }, [graphData, searchQuery]);
 
+  const graphRef = useRef<any>(null);
+
+  useEffect(() => {
+    if (graphRef.current && filteredGraphData.links.length > 0) {
+      graphRef.current.d3Force('link').distance((link: any) => {
+        const baseDist = 150;
+        const strength = link.value || 0.5;
+        // Make distance even bigger: High resonance ~45, Low resonance ~180
+        return Math.max(45, baseDist * (1.5 - strength));
+      });
+      graphRef.current.d3ReheatSimulation();
+    }
+  }, [filteredGraphData]);
+
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
     setIsDragOver(false);
@@ -277,6 +291,7 @@ export default function TeacherDashboard() {
 
           <div className="flex-1 relative overflow-hidden" style={{ height: 'calc(100vh - 88px)' }}>
             <ForceGraph3D
+              ref={graphRef}
               graphData={filteredGraphData}
               nodeLabel={(node: any) => node.label || node.name || `Node ${node.id}`}
               nodeColor={(node: any) => {
@@ -285,6 +300,11 @@ export default function TeacherDashboard() {
               }}
               backgroundColor="rgba(0,0,0,0)"
               linkColor={() => 'rgba(76, 174, 84, 0.2)'}
+              linkLabel={(link: any) => {
+                const score = link.value ? (link.value * 100).toFixed(1) : 0;
+                return `Resonance Score: ${score}%`;
+              }}
+              linkHoverPrecision={10}
               nodeVal={(node: any) => node.val || 12}
               linkDirectionalParticles={4}
               linkDirectionalParticleSpeed={0.005}
@@ -316,6 +336,40 @@ export default function TeacherDashboard() {
                   <div className="p-4 bg-white/5 rounded-2xl border border-white/10">
                     <p className="text-[9px] text-white/30 uppercase tracking-widest mb-1.5 font-black">Resonance Vector</p>
                     <p className="text-xs font-bold text-primary uppercase tracking-wider">{selectedNode.type || 'Theoretical'}</p>
+                  </div>
+                  <div className="p-4 bg-white/5 rounded-2xl border border-white/10">
+                     <p className="text-[9px] text-white/30 uppercase tracking-widest mb-1.5 font-black">Connected Nodes</p>
+                     <div className="max-h-32 overflow-y-auto custom-scrollbar pr-2 mt-2 space-y-2">
+                       {(() => {
+                         const connections = new Map();
+                         filteredGraphData.links.forEach((l: any) => {
+                           const sId = l.source && typeof l.source === 'object' ? l.source.id : l.source;
+                           const tId = l.target && typeof l.target === 'object' ? l.target.id : l.target;
+                           if (String(sId) === String(selectedNode.id)) {
+                             connections.set(String(tId), l.value);
+                           } else if (String(tId) === String(selectedNode.id)) {
+                             connections.set(String(sId), l.value);
+                           }
+                         });
+                         
+                         const uniqueConns = Array.from(connections.entries());
+                         
+                         if (uniqueConns.length === 0) {
+                           return <span className="text-[10px] text-white/40 italic">No strong connections yet.</span>;
+                         }
+
+                         return uniqueConns.map(([otherNodeId, value], idx) => {
+                           const otherNode = filteredGraphData.nodes.find((n: any) => String(n.id) === String(otherNodeId));
+                           const score = value ? (value * 100).toFixed(1) : 0;
+                           return (
+                             <div key={idx} className="flex flex-col gap-1 pb-2 border-b border-white/5 last:border-0 last:pb-0">
+                                <span className="text-[10px] text-white/80 font-medium truncate">{otherNode?.label || otherNode?.name || `Node ${otherNodeId}`}</span>
+                                <span className="text-[9px] text-primary font-black tracking-widest uppercase">Score: {score}%</span>
+                             </div>
+                           );
+                         });
+                       })()}
+                     </div>
                   </div>
                 </div>
                 <button 

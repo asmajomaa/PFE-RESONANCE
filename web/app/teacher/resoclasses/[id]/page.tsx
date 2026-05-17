@@ -907,6 +907,7 @@ export default function ResoclassDetailPage() {
                             linkDirectionalParticles={2}
                             linkDirectionalParticleSpeed={0.005}
                             linkDirectionalParticleWidth={2}
+                            linkHoverPrecision={10}
                             backgroundColor="rgba(0,0,0,0)"
                             onNodeClick={(node: any) => setSelectedNode(node)}
                             width={1100}
