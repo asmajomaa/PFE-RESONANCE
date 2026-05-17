@@ -268,8 +268,8 @@ export default function StudentResoclassDetailPage() {
                                 <div className="space-y-4">
                                   {publishedExercise.exercises?.slice(0, 2).map((ex: any, i: number) => (
                                     <div key={i} className="bg-black/20 p-4 rounded-xl border border-white/5">
-                                      <p className="text-white font-bold text-xs mb-1">{ex.title}</p>
-                                      <p className="text-white/40 text-[10px] truncate">{ex.description || ex.content}</p>
+                                      <p className="text-white font-bold text-xs mb-1">{ex.title || ex.exercise || `Exercise ${i + 1}`}</p>
+                                      <p className="text-white/40 text-[10px] truncate">{ex.problem || ex.description || ex.content}</p>
                                     </div>
                                   ))}
                                 </div>

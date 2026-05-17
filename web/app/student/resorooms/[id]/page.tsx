@@ -419,7 +419,7 @@ export default function StudentResoroomResonancePage() {
         if (res.ok) {
           const data = await res.json();
           const exerciseText = (data.exercises || []).map((ex: any, i: number) => 
-            `**Exercise ${i + 1}: ${ex.title || ex.exercise || `Task ${i+1}`}**\n${ex.description || ex.instructions || ex.content || ''}\n*(Difficulty: ${ex.difficulty || 'Standard'})*`
+            `**Exercise ${i + 1}: ${ex.title || ex.exercise || `Task ${i+1}`}**\n${ex.problem || ex.description || ex.instructions || ex.content || ''}\n*(Difficulty: ${ex.difficulty || 'Standard'})*`
           ).join('\n\n');
           setMessages(prev => [...prev, { role: 'assistant', content: `📋 **Exercises Generated:**\n\n${exerciseText || 'No exercises could be generated from the selected materials.'}` }]);
         } else {

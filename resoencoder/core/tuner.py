@@ -514,7 +514,7 @@ class ResonanceTuner:
             for res_id, strength in resonant:
                 node = self.graph.get_node(res_id)
                 meta = node.get("metadata", {})
-                if meta.get("type") in ["exercise", "tp", "td", "problem"]:
+                if meta.get("type") in ["exercise", "tp", "td", "problem"] or meta.get("content_type") in ["exercise", "tp", "td", "problem"]:
                     ex = Exercise(
                         exercise_id=f"ex_{res_id}",
                         title=meta.get("title", f"Exercise {res_id}"),
