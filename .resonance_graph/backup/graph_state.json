@@ -125,9 +125,49 @@
       "rooms": [
         "f84d3a8e"
       ]
+    },
+    {
+      "filename": "ISIMM_SID_ chapitre 2_complet_4.pdf",
+      "content_type": "theory",
+      "resonance_band": "Analytical",
+      "band_confidence": 0.4409935474395752,
+      "band_source": "layer2_deberta",
+      "_raw_text": "Enseignant: Dr. Marwa ThabetMa\u00eetre assistant @ISIMM\nD\u00c9VELOPPEMENT DES APPLICATIONS\nR\u00c9PARTIES\nAudience: LI3\n ISIMM | 2025\nISIMM| 2025Present\u00e9 par:  Marwa Thabet\n2\nM\u00e9canisme de bas niveau\n          - Utilis\u00e9 pour impl\u00e9menter des programmes modulaires ou orient\u00e9s objet.\n          - Communication par envoi de messages, contrairement \u00e0 l\u2019appel de proc\u00e9dure.\nPassage de param\u00e8tres\n          - N\u00e9cessite de r\u00e9concilier diff\u00e9rents formats de donn\u00e9es dans un environnement h\u00e9t\u00e9rog\u00e8ne.\n          - Codage des donn\u00e9es primitives et repr\u00e9sentation des structures complexes (tableaux, arbres, objets).\nGestion dynamique et robustesse\n          - R\u00e9soudre dynamiquement les r\u00e9f\u00e9rences des modules \u00e0 invoquer, plut\u00f4t que de les coder en dur.\n          - D\u00e9tecter et traiter les erreurs de communication (pertes, d\u00e9lais, pannes).\n         Les sockets n\u00e9cessitent un syst\u00e8me au-dessus d\u2019eux (ex. RPC) pour d\u00e9passer leurs limites et\noffrir une communication plus abstraite.\nLimites des sockets\nISIMM | 2025Present\u00e9 par:  Marwa Thabet\nChapitre 2\nLes Syst\u00e8mes RPC et RMI\n3\nRMI - Remote Method Invocation 3.\nSyst\u00e8me RPC2.\nInteractions dans un Syst\u00e8me\nd\u2019Information Distribu\u00e9\n1.\nPlan\nISIMM | 2025Present\u00e9 par:  Marwa Thabet\n4\n\nISIMM| 2025Present\u00e9 par:  Marwa Thabet\n5\n4 probl\u00e8mes majeurs doivent \u00eatre r\u00e9solus:\n   1) Int\u00e9gration des primitives de communication dans les langages de programmation\n Comment communiquer ?\nQuel paradigme sous-jacent adopter (proc\u00e9dural, objet, message) ?\n   2) R\u00e9conciliation des repr\u00e9sentations machines des donn\u00e9es\nDiff\u00e9rences d\u2019architecture;\nRepr\u00e9sentation des structures de donn\u00e9es complexes.\n   3) Localisation des modules distants\nD\u00e9terminer qui conna\u00eet l\u2019adresse, et quand elle est r\u00e9solue.\n   4) Traitement des erreurs de communication\nD\u00e9tection, reprise et tol\u00e9rance aux pannes.\n       Ces d\u00e9fis sont \u00e0 la base du passage des sockets vers les syst\u00e8mes RPC et RMI, qui visent \u00e0\nsimplifier la communication entre modules distants.\nInteractions dans un Syst\u00e8me d\u2019Information Distribu\u00e91.\n(1)  Int\u00e9gration des primitives de communication dans les langages de programmation  \n   \u2013  Communication implicite:\nLes primitives r\u00e9seau sont cach\u00e9es derri\u00e8re des instructions normales du langage.\nLe syst\u00e8me transforme automatiquement l\u2019appel local en interaction distante.\nBloquante : l\u2019appelant attend la r\u00e9ponse de l\u2019appel\u00e9.\nAvantage : le programmeur garde un mod\u00e8le de programmation simple.\nInconv\u00e9nient : difficile \u00e0 g\u00e9rer en cas d\u2019erreurs r\u00e9seau.\n \u2013 Communication explicite:\nL\u2019\u00e9change est effectu\u00e9 via des primitives r\u00e9seau explicites.\nRequiert un mod\u00e8le pr\u00e9cisant comment la communication se d\u00e9roule.\nSouvent non bloquante.\nAvantage : plus de flexibilit\u00e9 dans les sch\u00e9mas de communication.\nInconv\u00e9nient : le d\u00e9veloppeur doit g\u00e9rer la logique r\u00e9seau.\nISIMM| 2025Present\u00e9 par:  Marwa Thabet\n6\nInteractions dans un Syst\u00e8me d\u2019Information Distribu\u00e91.\nISIMM| 2025Present\u00e9 par:  Marwa Thabet\n7\n(2)  Repr\u00e9sentation interm\u00e9diaire\n       \u2013 Repr\u00e9sentation des donn\u00e9es\n      Pour communiquer, les syst\u00e8mes doivent s\u2019accorder sur la structure et le format des                        \n      donn\u00e9es :\n      \u2013 Marshalling / S\u00e9rialisation\nInteractions dans un Syst\u00e8me d\u2019Information Distribu\u00e91.\nOrdre des octets \nTypes complexes : tableaux, arbres, objets.\nFormat des messages.\nMarshalling : le processus de transformation d\u2019une repr\u00e9sentation de donn\u00e9s\nparticuli\u00e8re vers une autre repr\u00e9sentation plus ad\u00e9quate \u00e0 la communication (et le\nstockage persistant).\nS\u00e9rialisation : transformation des donn\u00e9es en flux d\u2019octets pour l\u2019envoi r\u00e9seau.\nISIMM| 2025Present\u00e9 par:  Marwa Thabet\n8\n(2)  Repr\u00e9sentation interm\u00e9diaire\n           \u2013 Standardisation \nDeux approches pour r\u00e9soudre l\u2019h\u00e9t\u00e9rog\u00e9n\u00e9it\u00e9 :\n                          \u2192  NxN repr\u00e9sentations interm\u00e9diaires (inefficace).\n                          \u2192  Une repr\u00e9sentation commune standardis\u00e9e\n          \u2013 Langages de D\u00e9finition d\u2019Interfaces (IDL)\nD\u00e9finissent les interfaces et formats de donn\u00e9es ind\u00e9pendamment du langage.\nUtilis\u00e9s par les stubs (client) et skeletons (serveur) pour (d\u00e9)s\u00e9rialiser les appels\ndistants.\nInteractions dans un Syst\u00e8me d\u2019Information Distribu\u00e91.\n\nISIMM| 2025Present\u00e9 par:  Marwa Thabet\n9\n(3)  Localisation des modules (binding)\nPour communiquer, un module doit trouver l\u2019autre :\nLiaison statique : adresse connue \u00e0 l\u2019avance \u2192 rapide mais couplage fort.\nLiaison dynamique : via un registre de service / service de nommage / routeur.\nAvantages : tol\u00e9rance aux pannes, r\u00e9partition de charge, d\u00e9couplage.\nInteractions dans un Syst\u00e8me d\u2019Information Distribu\u00e91.\nISIMM| 2025Present\u00e9 par:  Marwa Thabet\n10\nLes sockets sont encore de bas niveau pour plusieurs applications .\nLes syst\u00e8mes RPC ont \u00e9merg\u00e9 pour:\n      \u2013 Masquer les d\u00e9tails de communication dans un appel de proc\u00e9dure\n      \u2013 R\u00e9concilier des environnements h\u00e9t\u00e9rog\u00e8nes\nElles permettent la communication entre des processus\n      \u2013 Transf\u00e9rer des donn\u00e9es\n      \u2013 Invoquer une action dans un autre processus (\u00e9ventuellement s\u2019ex\u00e9cutant dans une\nautre machine distante).\nSyst\u00e8mes RPC2.\nISIMM| 2025Present\u00e9 par:  Marwa Thabet\n11\nRPC:  Remote Procedure Call \u2013 Appelle de proc\u00e9dure \u00e0 distance \nLe RPC est une abstraction de haut niveau de la communication inter-processus\n(IPC) \u00e0 distance. Il permet \u00e0 un programme d\u2019appeler une proc\u00e9dure situ\u00e9e dans\nun autre processus ou une autre machine comme si elle \u00e9tait locale.\nPrincipes cl\u00e9s:\n     \u2013 M\u00eame m\u00e9taphore et m\u00eame style de programmation que l\u2019appel de proc\u00e9dure\nclassique.\n     \u2013 Masque les d\u00e9tails de communication r\u00e9seau (envoi, r\u00e9ception, formatage, etc.)\n     \u2013 Appelle une fonction distante de mani\u00e8re transparente.\n     \u2013 Mod\u00e8le de programmation structur\u00e9 autour des proc\u00e9dures, et non du passage de\nmessages.\nSyst\u00e8mes RPC2.\nISIMM| 2025Present\u00e9 par:  Marwa Thabet\n12\nSyst\u00e8mes RPC2.\nAppel de proc\u00e9dure \u00e0 distance\n\nISIMM| 2025Present\u00e9 par:  Marwa Thabet\n13\nSyst\u00e8mes RPC2.\n\u2022  F l o t  1  e t  3  s o n t  l e s  m \u00ea m e s  d a n s  l e s  d e u x  c a s  ( l o c a l  e t  \u00e0  d i s t a n c e )  m a i s  d a n s  d e u x\np r o c e s s u s  d i f f \u00e9 r e n t s  t h r e a d / p r o c e s s u s\n\u2022  F l o t  2 :  l \u2019 a p p e l  p a s s e  d e  X  \u00e0  Y\n\u2022  F l o t  4 :  l e  r e t o u r  p a s s e  d e  Y  \u00e0  X\nAppel de proc\u00e9dure \u00e0 distance\nISIMM| 2025Present\u00e9 par:  Marwa Thabet\n14\nCache la complexit\u00e9 du r\u00e9seau :\n                \u2013 Sockets, num\u00e9ros de port\n                \u2013 Format et ordre des octets\n                \u2013 S\u00e9rialisation / d\u00e9s\u00e9rialisation des donn\u00e9es\nSimplifie la programmation distribu\u00e9e\nRend le code plus lisible et maintenable\nSyst\u00e8mes RPC\nAvantages:\n2.\nISIMM| 2025Present\u00e9 par:  Marwa Thabet\n15\nLe programmeur ne peut pas impl\u00e9menter toutes les m\u00e9canismes n\u00e9cessaires \u00e0\nchaque fois il d\u00e9veloppe une application distribu\u00e9e. Plut\u00f4t , ils utilisent/reposent\nsur un syst\u00e8me de RPC (premier exemple d\u2019intergiciel de bas niveau).\nSyst\u00e8mes RPC\nRPC en pratique:\n2.\nISIMM| 2025Present\u00e9 par:  Marwa Thabet\n16\nUn syst\u00e8me RPC:  \n         \u2013 Fournit un langage de d\u00e9finition d\u2019interface (IDL) pour d\u00e9crire les services.\n        \u2013 G\u00e9n\u00e8re tout le code additionnel n\u00e9cessaire pour faire un appel de proc\u00e9dure \u00e0                  \ndistance et traiter les diff\u00e9rents aspects de communication.         \n         \u2013 Fournit un \u201cbinder\u201d en cas il utilise un service de nommage distribu\u00e9.\nSyst\u00e8mes RPC\nRPC en pratique:\n2.\n\nISIMM| 2025Present\u00e9 par:  Marwa Thabet\n17\nTous les syst\u00e8mes RPC fournissent un langage, IDL, pour d\u00e9crire les services\nd\u2019une mani\u00e8re abstraite (ind\u00e9pendamment des langages de programmation).\n\u00c9tant donn\u00e9 une sp\u00e9cification IDL, le compilateur d\u2019interface ach\u00e8ve un\nensemble de t\u00e2ches pour g\u00e9n\u00e9rer les  \u2019stubs\u2019\u2019 et \u2018\u2019skeletons\u2019\u2019 dans des IDL d\u00e9finit\naussi une repr\u00e9sentation interm\u00e9diaire des donn\u00e9es.\nUn compilateur d\u2019interface est alors utilis\u00e9 pour g\u00e9n\u00e9rer des \u2018\u2019stubs\u2019\u2019 pour les\nclients et \u2018\u2019skeletons\u2019\u2019 des serveurs. Il peut aussi g\u00e9n\u00e9rer des ent\u00eates de proc\u00e9dures\nque les programmeurs peuvent utiliser et \u00e9tendre pour compl\u00e9ter\nl\u2019impl\u00e9mentation des serveurs et des clients.\nSyst\u00e8mes RPC\nIDL (Interface Definition Language) \n2.\nISIMM| 2025Present\u00e9 par:  Marwa Thabet\n18\n\u2022 \u00c9tant donn\u00e9 une sp\u00e9cification IDL, le compilateur d\u2019interface ach\u00e8ve un ensemble de\nt\u00e2ches pour g\u00e9n\u00e9rer les \u2018\u2019stubs\u2019\u2019 et \u2018\u2019skeletons\u2019\u2019 dans des langages de programmation\nparticuliers (comme JAVA, C) :\n  1. G\u00e9n\u00e8re la proc\u00e9dure de stub du client pour chaque proc\u00e9dure dans l\u2019interface. Le\nstub va alors \u00eatre compil\u00e9 et li\u00e9 avec le code du client.\n  2. G\u00e9n\u00e8re le skeleton du serveur. Il peut aussi g\u00e9n\u00e9rer une \u00e9bauche du code de serveur.\nCe code peut \u00eatre alors compl\u00e9t\u00e9 par le d\u00e9veloppeur pour impl\u00e9menter les proc\u00e9dures.\n  3. Il peut aussi g\u00e9n\u00e9rer des fichiers (d\u2019ent\u00eate *.h/des classes) des types \u00e0 importer par\nles clients et serveurs.\nSyst\u00e8mes RPC\nIDL (Interface Definition Language) \n2.\nISIMM| 2025Present\u00e9 par:  Marwa Thabet\n19\nSyst\u00e8mes RPC2.\nISIMM| 2025Present\u00e9 par:  Marwa Thabet\n20\nSyst\u00e8mes RPC2.\n\nISIMM| 2025Present\u00e9 par:  Marwa Thabet\n21\nSyst\u00e8mes RPC2.\nISIMM| 2025Present\u00e9 par:  Marwa Thabet\n22\nRMI - Remote Method Invocation 3.\nExtension orient\u00e9e objet du concept de RPC, propre \u00e0 Java.\nPermet d\u2019invoquer des m\u00e9thodes d\u2019objets distants.\nD\u00e9marche pour d\u00e9veloppement RMI\n           1. Cr\u00e9er les interfaces des objets distants\n           2. Cr\u00e9er les impl\u00e9mentation des objets distants \n           3. G\u00e9n\u00e9rer les stubs et skeletons\n           4. Cr\u00e9er le serveur RMI\n           5. Cr\u00e9er le client RMI\n           6. D\u00e9ploiement / Lancement\n                        \u2013 Lancer l\u2019annuaire RMIREGISTRY\n                        \u2013 Lancer le serveur\n                        \u2013 Lancer le client\nISIMM| 2025Present\u00e9 par:  Marwa Thabet\n23\nRMI - Remote Method Invocation \n(1) Cr\u00e9er les interfaces des objets distants\n3.\nLa premi\u00e8re \u00e9tape consiste \u00e0 cr\u00e9er une interface distante qui d\u00e9crit les\nm\u00e9thodes que le client pourra invoquer \u00e0 distance.\nPour que ses m\u00e9thodes soient accessibles par le client, cette interface doit\nh\u00e9riter de l'interface Remote.\nToutes les m\u00e9thodes utilisables \u00e0 distance doivent pouvoir lever les\nexceptions de type RemoteException qui sont sp\u00e9cifiques \u00e0 l'appel distant.\nLes param\u00e8tres sont de type simple objets S\u00e9rialisables (implements\nSerializable) ou Distants (implements Remote).\nCette interface devra \u00eatre plac\u00e9e sur les deux machines (serveur et client).\nISIMM| 2025Present\u00e9 par:  Marwa Thabet\n24\nRMI - Remote Method Invocation \n(1) Cr\u00e9er les interfaces des objets distants\n3.\nimport java.rmi.Remote;\nimport java.rmi.RemoteException;\npublic interface Hello extends java.rmi.Remote {\nString sayHello(String input) throws java.rmi.RemoteException;\n}\n\nISIMM| 2025Present\u00e9 par:  Marwa Thabet\n25\nRMI - Remote Method Invocation \n(2) Cr\u00e9er les impl\u00e9mentation des objets distants\n3.\nimport java.rmi.*;\nimport java rmi server UnicastRemoteObject import\njava.rmi.server.UnicastRemoteObject;\npublic class HelloImpl extends UnicastRemoteObject implements Hello {\nprivate String name;\npublic HelloImpl() throws RemoteException {super(); }\n// Impl\u00e9mentation Impl\u00e9mentation de la m\u00e9thode m\u00e9thode distante distante\npublic String sayHello(String input) throws RemoteException {\nreturn \u201cThis is a message from the remote object. Hello from \" + input; }}\nISIMM| 2025Present\u00e9 par:  Marwa Thabet\n26\nRMI - Remote Method Invocation \n(3) G\u00e9n\u00e9rer les stubs et skeletons\n3.\n\u2022 Si l\u2019impl\u00e9mentation est cr\u00e9\u00e9e, les stubs et skeletons peuvent \u00eatre g\u00e9n\u00e9r\u00e9s\npar l\u2019utilitaire rmic en \u00e9crivant la commande rmic.\nrmic HelloImpl\nIf you\u2019re using Java 8 or later, you do not need rmic anymore \u2014 stubs\nare generated dynamically.\nISIMM| 2025Present\u00e9 par:  Marwa Thabet\n27\nRMI - Remote Method Invocation \n(4) Cr\u00e9ation et enregistrement d\u2019objets distants\n3.\n\u2022 Un serveur cr\u00e9e un service distant en cr\u00e9ant d'abord un objet local qui\nimpl\u00e9mente impl\u00e9mente ce service.\n\u2022 Ensuite, il exporte cet objet vers RMI. Quand l\u2019objet est export\u00e9, RMI cr\u00e9e un\nservice d\u2019\u00e9coute qui attend qu\u2019un client se connecte et envoie des requ\u00eates au\nservice.\n\u2022 Apr\u00e8s exportation, le serveur enregistre cet objet dans le registre de RMI sous\nun nom public qui devient accessible de l\u2019ext\u00e9rieur.\n\u2022 Le client peut alors consulter le registre distant pour obtenir des r\u00e9f\u00e9rences \u00e0\ndes objets distants.\nISIMM| 2025Present\u00e9 par:  Marwa Thabet\n28\nRMI - Remote Method Invocation \n(4) Cr\u00e9ation et enregistrement d\u2019objets distants\n3.\n\u2022 Les clients trouvent les services distants en utilisant un service d\u2019annuaire\nd'annuaire activ\u00e9 sur un h\u00f4te connu avec un num\u00e9ro de port connu.\n\u2022 RMI peut utiliser plusieurs services d'annuaire, y compris Java Naming and\nDirectory Interface (JNDI).\n\u2022 Il inclut lui \u2010 m\u00eame un service simple appel\u00e9 (rmiregistry).\n\u2022 Le regitsre est ex\u00e9cut\u00e9 sur chaque machine qui h\u00e9berge des objets distants (les\nserveurs) et accepte les requ\u00eates pour ces services, par d\u00e9faut sur le port 1099.\n\nISIMM| 2025Present\u00e9 par:  Marwa Thabet\n29\nRMI - Remote Method Invocation \n(4) Cr\u00e9ation et enregistrement d\u2019objets distants\n3.\nNotre serveur doit enregistrer aupr\u00e8s du registre RMI l\u2019objet local dont les\nm\u00e9thodes seront disponibles \u00e0 distance.\n\u2022Cela se fait gr\u00e2ce \u00e0 la m\u00e9thode statique bind() ou rebind() de la classe Naming.\n\u2022Cette m\u00e9thode permet d\u2019associer (enregistrer) l\u2019objet local avec un synonyme\ndans le registre RMI.\n\u2022 Le Naming enregistre le nom de l\u2019objet serveur et une souche client (contenant\nl\u2019@IP et le port de comm.) dans le rmiregistry\n\u2022 L\u2019objet devient alors accessible par le client.\nObjetDistantImpl od = new ObjetDistantImpl();\nNaming.rebind(\"rmi://localhost:1099/NOM_Service\",od);\nISIMM| 2025Present\u00e9 par:  Marwa Thabet\n30\nRMI - Remote Method Invocation \n(4) Cr\u00e9ation et enregistrement d\u2019objets distants\n3.\nimport java.rmi.Naming;\npublic class ServeurRMI {\npublic static void main(String[] args) {\ntry {\n// Cr\u00e9er l\u2019objet distant\nHelloImpl hello=new HelloImpl();\n// Publier sa r\u00e9f\u00e9rence dans l\u2019annuaire\nNaming.rebind(\"rmi://localhost:1099/bonjour\",hello);\n} catch (Exception e) {\ne.printStackTrace();\n}}}\nISIMM| 2025Present\u00e9 par:  Marwa Thabet\n31\nRMI - Remote Method Invocation \n(5) Cr\u00e9er le client RMI\n3.\n\u2022 Le client peut obtenir une r\u00e9f\u00e9rence \u00e0 un objet distant par  l\u2019utilisation\nde la m\u00e9thode statique lookup() de la classe Naming.\n\u2022 La m\u00e9thode lookup() sert au client pour interroger un registre et\nr\u00e9cup\u00e9rer un objet distant. Elle retourne une r\u00e9f\u00e9rence \u00e0 l\u2019objet distant.\n\u2022 Le Naming r\u00e9cup\u00e8re la souche client de l'objet serveur, la valeur\nretourn\u00e9e est du type Remote. Il est donc n\u00e9cessaire de caster cet objet en\nl\u2019interface distante impl\u00e9ment\u00e9e par l\u2019objet distant.\nISIMM| 2025Present\u00e9 par:  Marwa Thabet\n32\nRMI - Remote Method Invocation \n(5) Cr\u00e9er le client RMI\n3.\nimport java.rmi.Naming;\npublic class ClientRMI {\npublic static void main(String[] args) {\ntry {\nHello stub= (Hello)Naming.lookup(\"rmi://localhost:1099/bonjour\");\nSystem.out.println(stub.sayHello(\"Galway\"));\n} catch (Exception e) {\ne.printStackTrace();\n}\n}}\n\nISIMM| 2025Present\u00e9 par:  Marwa Thabet\n33\nRMI - Remote Method Invocation \n(6) D\u00e9ploiement Lancement\n3.\n\u2022 Il est maintenant possible de lancer l\u2019application. Cela va n\u00e9cessiter\nl\u2019utilisation de trois consoles:\n\u2013 La premi\u00e8re sera utilis\u00e9e pour activer le registre. Pour cela, vous devez\nex\u00e9cuter l\u2019utilitaire rmiregistry : start rmiregistry.\n\u2013 Dans une deuxi\u00e8me console, ex\u00e9cutez le serveur. Celui \u2010 ci va charger\nl\u2019impl\u00e9mentation en m\u00e9moire, enregistrer cette r\u00e9f\u00e9rence dans le registre et\nattendre une connexion cliente.\n\u2013 Vous pouvez enfin ex\u00e9cuter le client dans une troisi\u00e8me console.\nM\u00eame si vous ex\u00e9cutez le client et le serveur sur la m\u00eame machine, RMI\nutilisera la pile r\u00e9seau et TCP/IP pour communiquer entre les JVM.\nISIMM| 2025Present\u00e9 par:  Marwa Thabet\n34\nRMI - Remote Method Invocation \nJNDI  (Java Naming and Directory Interface)\n3.\nCette API fournit une interface unique pour utiliser diff\u00e9rents services de\nnommages ou d'annuaires et d\u00e9finit une API standard pour permettre l'acc\u00e8s \u00e0\nces services. Il existe plusieurs types de service de nommage parmi lesquels :\n\u2013 DNS (Domain Name System) : service de nommage utilis\u00e9 sur internet pour\npermettre la correspondance entre un nom de domaine et une adresse IP.\n\u2013 LDAP(Lightweight Directory Access Protocol).\n\u2013 Annuaire NIS (Network Information System) : service de nommage r\u00e9seau\nd\u00e9velopp\u00e9 par Sun Microsystems.\n\u2013 COS Naming (Common Object Services) : service de nommage utilis\u00e9 par\nCorba pour stocker et obtenir des r\u00e9f\u00e9rences sur des objets Corba \u2013 RMI\nRegistry : service de nommage utilis\u00e9 par RMI.\n\u2013 etc, ...\nISIMM| 2025Present\u00e9 par:  Marwa Thabet\n35\nRMI - Remote Method Invocation \nJNDI  (Java Naming and Directory Interface)\n3.\nUn service de nommage permet d'associer un nom unique \u00e0 un objet et\nde faciliter ainsi l'obtention de cet objet.\nUn annuaire est un service de nommage qui poss\u00e8de en plus une\nrepr\u00e9sentation hi\u00e9rarchique des objets qu'il contient et un m\u00e9canisme de\nrecherche.\nJNDI propose donc une abstraction pour permettre l'acc\u00e8s \u00e0 ces\ndiff\u00e9rents services de mani\u00e8re standard. Ceci est possible gr\u00e2ce \u00e0\nl\u2019impl\u00e9mentation de pilotes qui mettent en \u0153uvre la partie SPI de l'API\nJNDI. Cette impl\u00e9mentation se charge d'assurer le dialogue entre l'API\net le service utilis\u00e9.\nL\u2019architecture de JNDI se compose d\u2019une API et d\u2019un Service Provider\nInterface (SPI). Les applications Java emploient l\u2019API JNDI pour\nacc\u00e9der \u00e0 une vari\u00e9t\u00e9 de services de nommage et d\u2019annuaire. Le SPI\npermet de relier, de mani\u00e8re transparente, une vari\u00e9t\u00e9 de services de\nnommage et d'annuaire ; permettant ainsi \u00e0 l\u2019application Java d\u2019acc\u00e9der\n\u00e0 ces services en utilisant l\u2019API JNDI.\nISIMM| 2025Present\u00e9 par:  Marwa Thabet\n36\nRMI - Remote Method Invocation \nJNDI  (Java Naming and Directory Interface)\n3.\n\nJNDI (Java Naming and Directory Interface) fait partie du JDK\nstandard depuis Java 1.3 (2000). Elle est toujours incluse dans les\nversions r\u00e9centes du JDK (Java SE 8, 11, 17, 21, etc.) \u2014 aucune\ninstallation s\u00e9par\u00e9e n\u2019est n\u00e9cessaire.\nJNDI repose sur les classes de l\u2019API JNDI, fournies dans le package\njavax.naming.*, et un ou plusieurs fournisseurs (SPI / Service Providers)\nselon le service de nommage utilis\u00e9.\nLes fournisseurs par d\u00e9faut toujours support\u00e9s dans le JDK sont :\n           \u2013 LDAP (Lightweight Directory Access Protocol) \n           \u2013 RMI Registry (Remote Method Invocation Registry)\n           \u2013 DNS (Domain Name System)\nISIMM| 2025Present\u00e9 par:  Marwa Thabet\n37\nRMI - Remote Method Invocation \nJNDI  (Java Naming and Directory Interface)\n3.\nISIMM| 2025Present\u00e9 par:  Marwa Thabet\n38\nRMI - Remote Method Invocation \nServeur RMI utilisant JNDI\n3.\npackage service; \nimport java.rmi.Naming;\nimport java.rmi.registry.LocateRegistry;\npublic class ServeurRMI {\npublic static void main(String[] args) {\ntry {\n// D\u00e9marrer l\u2019annuaire RMI Registry\nLocateRegistry.createRegistry (1099);\n// Cr\u00e9er l\u2019Objet distant\nBanqueImpl od=new BanqueImpl();\n// Cr\u00e9er l\u2019objet InitialContext JNDI en utilisant le fichier jndi.properties\nContext ctx=new InitialContext();\n// Publier la r\u00e9f\u00e9rence de l\u2019objet distant avec le nom BK\nctx.bind(\"BK\", od);\n} catch (Exception e) { e.printStackTrace();}\n}\n// Fichier jndi.properties \njava.naming.factory.initial=com.sun.jndi.rmi.registry.RegistryContextFactory\njava.naming.provider.url=rmi://localhost:1099\nISIMM| 2025Present\u00e9 par:  Marwa Thabet\n39\nRMI - Remote Method Invocation \nClient RMI utilisant JNDI\n3.\nimport javax.naming.*; import rmi.IBanque;\npublic class ClientRMI {\npublic static void main (String[] args) {\ntry {\nContext ctx=new InitialContext();\nctx.addToEnvironment(Context.INITIAL_CONTEXT_FACTORY,\n\"com.sun.jndi.rmi.registry.RegistryContextFactory\");\nctx.addToEnvironment(\"java.naming.provider.url\", \"rmi://localhost:1099\");\nIBanque B stub = (IBanque B ) ctx.lookup ctx.lookup(\"BK \");\nSystem.out.println(stub.test(\"test\"));\n} catch (Exception e) { e.printStackTrace();}\n}}\n\u2022Dans ce cas, on pas besoin de cr\u00e9er le fichier jndi.properties\nMERCI  DE  VOTRE\nATTENTION\n40\n\nISIMM| 2025Present\u00e9 par:  Marwa Thabet\n41\nUn cabinet dentaire souhaite d\u00e9velopper une application client-serveur en Java pour g\u00e9rer\nles rendez-vous des clients via une communication par sockets TCP, selon cette\nsp\u00e9cification :\nLe serveur doit r\u00e9pondre aux requ\u00eates des clients pour consulter les informations     des\npatients en fonction de leurs ID. Si le patient  est trouv\u00e9, le serveur renvoie ses\ninformations. Sinon, il renvoie un message indiquant que le patient est introuvable. Le\nserveur doit r\u00e9pondre aux requ\u00eates du client pour r\u00e9server un rendez-vous pour un\npatient en fonction de son ID. \nLe client envoie une demande de prise de rendez-vous avec le nom du patient, la date,\nl\u2019heure, et le motif (la raison ou au type de service pour lequel le rendez-vous est pris).\nSi le patient est trouv\u00e9, le serveur enregistre le rendez-vous et renvoie une confirmation\navec les d\u00e9tails de la r\u00e9servation. Sinon le serveur renvoie un message indiquant que le\npatient est  introuvable et que le rendez-vous n\u2019a pas pu \u00eatre pris.\nExercice:\nISIMM| 2025Present\u00e9 par:  Marwa Thabet\n42\nNote: Le serveur stocke une liste de patients avec les informations suivantes : ID, Nom\net Age.\nImpl\u00e9menter cette application en permettant au serveur de servir plusieurs clients\nd\u2019une mani\u00e8re parall\u00e8le en utilisant les sockets TCP;\n  1. Impl\u00e9menter le programme du serveur (classe Serveur + classe Service) qui doit\n\u00eatre install\u00e9 sur la machine de l\u2019adresse Cabinets.dents.tn sachant que le service de\nnoms doit \u00eatre activ\u00e9 sur le port num\u00e9ro 9753.   \n   2. Impl\u00e9menter le programme du Client\nExercice:",
+      "encoded_at": 1779005256.821883,
+      "model": "nomic-ai/nomic-embed-text-v1.5",
+      "rooms": [
+        "9bfbb9ba"
+      ]
+    },
+    {
+      "filename": "ISIMM_SID_ chapitre 3_4parpage.pdf",
+      "content_type": "theory",
+      "resonance_band": "Analytical",
+      "band_confidence": 0.5439196825027466,
+      "band_source": "layer2_deberta",
+      "_raw_text": "Enseignant: Dr. Marwa ThabetMa\u00eetre assistant @ISIMM\nD\u00c9VELOPPEMENT DES APPLICATIONS\nR\u00c9PARTIES\nAudience: LI3\n ISIMM | 2025\nISIMM| 2025Present\u00e9 par:  Marwa Thabet\n2\nCouplage fort\nSysnchrone/ asynchrone\nFiabilit\u00e9\nISIMM | 2025Present\u00e9 par:  Marwa Thabet\nChapitre 3\nMOM: JMS\n3\n\u00c9l\u00e9ments de communication: Destinations,Producteurs, Consommateurs & Messages3.\nRessources JMS : JNDI, Connexions & Sessions2.\nIntroduction aux MOM & JMS1.\nPlan\nISIMM | 2025Present\u00e9 par:  Marwa Thabet\n4\nM\u00e9canisme Request/Response 4.\n\nISIMM| 2025Present\u00e9 par:  Marwa Thabet\n5\nMOM : Message Oriented Middleware\nIntergiciels orient\u00e9s Messages\nBut :\nCr\u00e9ation de messages complexes (pas uniquement des tableaux d\u2019octets)\nEmission/R\u00e9ception de messages\nEventuellement : stockage de messages\nIntroduction aux MOM & JMS1.\nISIMM| 2025Present\u00e9 par:  Marwa Thabet\n6\nMessage Passing et Message Queuing\nLes messages peuvent soit :\n\u00eatre envoy\u00e9s directement d\u2019une application \u00e0 l\u2019autre. C\u2019est ce qu\u2019on appelle\ndu passage de message.\n\u00eatre stock\u00e9s dans des files de message avant d\u2019\u00eatre r\u00e9cup\u00e9r\u00e9s ult\u00e9rieurement.\nIntroduction aux MOM & JMS1.\nISIMM| 2025Present\u00e9 par:  Marwa Thabet\n7\nLa plupart des MOM g\u00e9rant le Message Queueing permettent 2 concepts :\nLes files de messages : qui stockent les messages produits jusqu\u2019\u00e0 leur\nconsommation.\nLes sujets de discussion : qui permettent une communication un vers\nplusieurs. Des applications s\u2019abonnent \u00e0 un sujet et lorsqu\u2019un message est\nenvoy\u00e9 sur le sujet, tous les abonn\u00e9s le re\u00e7oivent. \nIntroduction aux MOM & JMS1.\nISIMM| 2025Present\u00e9 par:  Marwa Thabet\n8\nIntroduction aux MOM & JMS1.\nL e s  s u j e t s  d e  d i s c u s s i o n  p e u v e n t  p a r f o i s  f o n c t i o n n e r  e n  c a s c a d e  :\n\nISIMM| 2025Present\u00e9 par:  Marwa Thabet\n9\nIntroduction aux MOM & JMS1.\nISIMM| 2025Present\u00e9 par:  Marwa Thabet\n10\nIntroduction aux MOM & JMS\nAvantages des MOM par MQ\n1.\n\u2013 Le plus grand avantage est l\u2019asynchronisme des communications. Une\napplication peut produire des messages alors que le r\u00e9cepteur n\u2019est pas\npr\u00e9sent. Ceci est tr\u00e8s utile pour g\u00e9rer le nomadisme.\n\u2013 Pour les sujets on dispose du concept d\u2019abonnement persistant (une\nfile stocke les messages publi\u00e9s pour un abonn\u00e9 qui n\u2019est pas pr\u00e9sent).\n\u2013 Autre avantage : s\u00fbret\u00e9 de fonctionnement. Si le r\u00e9cepteur s\u2019arr\u00eate \u00e0\ncause d\u2019une erreur, les messages non trait\u00e9s compl\u00e8tement seront\ndisponibles apr\u00e8s le red\u00e9marrage.\nISIMM| 2025Present\u00e9 par:  Marwa Thabet\n11\nIntroduction aux MOM & JMS\nAvantages des MOM par MQ\n1.\nJMS est une API Java qui permet de travailler avec des MOM fonctionnant en\nmode Message Queuing.\nPour travailler avec JMS il faut :\n\u2013 l\u2019API JMS qui permet d\u2019\u00e9crire les applications qui s\u2019\u00e9changent les messages :\npackage javax.jms disponible dans jms-version.jar\n\u2013 Un fournisseur (provider) JMS qui g\u00e8re l\u2019administration des files de message,\nle stockage des messages... Il peut soit \u00eatre impl\u00e9ment\u00e9 en Java ou \u00eatre un\nfront-end JMS pour une application existante \u00e9crite dans un autre langage.\nISIMM| 2025Present\u00e9 par:  Marwa Thabet\n12\nIntroduction aux MOM & JMS1.\n\nISIMM| 2025Present\u00e9 par:  Marwa Thabet\n13\nIntroduction aux MOM & JMS1.\nCe que d\u00e9finit JMS:\nLa cr\u00e9ation de messages structur\u00e9s (ent\u00eates, propri\u00e9t\u00e9s,\ncorps).\nLa connexion a un fournisseur JMS nomm\u00e9 via JNDI.\nLa r\u00e9cup\u00e9ration d\u2019une file ou d\u2019un sujet nomm\u00e9s via JNDI.\nLa production d\u2019un message dans une file ou un sujet.\nLa consommation d\u2019un message depuis une file ou un sujet.\nISIMM| 2025Present\u00e9 par:  Marwa Thabet\n14\nIntroduction aux MOM & JMS1.\nCe qui n\u2019est pas d\u00e9fini par le standard\n\u2013 L\u2019administration (cr\u00e9ation, destruction, vidage...) des files\n\u2013 Comment sont stock\u00e9es les files\n\u2013 La r\u00e9partition d\u2019un fournisseur JMS\n\u2013 L\u2019interop\u00e9rabilit\u00e9 entre plusieurs fournisseurs JMS\n....\nISIMM| 2025Present\u00e9 par:  Marwa Thabet\n15\nIntroduction aux MOM & JMS\nHi\u00e9rarchie de classes/interfaces\n1.\nJMS d\u00e9finit deux ensembles de classes/interfaces pour les files et\npour les sujets (exemple QueueConnection et TopicConnection).\nPour permettre une utilisation g\u00e9n\u00e9rique, JMS d\u00e9finit un ensemble\nsuppl\u00e9mentaire de classes g\u00e9n\u00e9riques (exemple Connection).\nISIMM| 2025Present\u00e9 par:  Marwa Thabet\n16\nIntroduction aux MOM & JMS1.\nL e s  M O M s  c o m p a t i b l e s  J M S  :\nA c t i v e M Q  d e  A p a c h e\nO p e n J M S  d e  T h e  O p e n J M S  G r o u p\nJ B o s s  M e s s a g i n g  d e  J B o s s\nJ O R A M  d e  O b j e c t w e b\nW e b l o g i c  d e  B E A\nO r a c l e  A Q\nS A P  N e t W e a v e r  W e b A S  J a v a  J M S  d e  S A P  A G\nS o n i c M Q  d e  P r o g r e s s  S o f t w a r e\nS u n  J a v a  S y s t e m  M e s s a g e  Q u e u e  1 4\nT I B C O  S o f t w a r e\nw e b M e t h o d s  B r o k e r  S e r v e r  d e  w e b M e t h o d s\nW e b S p h e r e  A p p l i c a t i o n  S e r v e r  d \u2019 I B M\nW e b S p h e r e  M Q  d \u2019 I B M  ( a p p e l \u00e9  p r \u00e9 c \u00e9 d e m m e n t  M Q S e r i e s )\n\nISIMM| 2025Present\u00e9 par:  Marwa Thabet\n17\nRessources JMS: JNDI, Connexions & SessionsJNDI2.\nJNDI : Java Name and Directory Interface\nAPI pour g\u00e9rer des annuaires de donn\u00e9es ou d\u2019objets\nLes annuaires peuvent \u00eatre g\u00e9r\u00e9s par des fichiers ou par des syst\u00e8mes d\u2019annuaires r\u00e9partis\ncomme LDAP\nJNDI offre essentiellement deux m\u00e9thodes :\n                 \u2013 Bind : qui permet de donner un nom \u00e0 une ressource\n                 \u2013 Lookup : qui permet de trouver la ressource \u00e0 partir du nom\nJNDI est utilis\u00e9 par RMI, JMS et Java EE\nISIMM| 2025Present\u00e9 par:  Marwa Thabet\n18\nRessources JMS: JNDI, Connexions & SessionsJNDI2.\nISIMM| 2025Present\u00e9 par:  Marwa Thabet\n19\nRessources JMS: JNDI, Connexions & SessionsConnexions & Sessions2.\nJMS utilise deux concepts pour g\u00e9rer la connexion entre un client et le\nfournisseur :\nLes connexions qui peuvent g\u00e9rer la concurrence via des threads. Elles sont\ncr\u00e9\u00e9es \u00e0 partir d\u2019une usine \u00e0 connexion (ConnectionFactory) r\u00e9cup\u00e9r\u00e9e via\nJNDI. Lors de leur cr\u00e9ation on peut pr\u00e9ciser un login/mot de passe.\nLes sessions qui sont mono-thread. Elles sont cr\u00e9\u00e9es \u00e0 partir d\u2019une connexion.\nElles peuvent g\u00e9rer des transactions recouvrables (commit/rollback).\nISIMM| 2025Present\u00e9 par:  Marwa Thabet\n20\nRessources JMS: JNDI, Connexions & SessionsConnexions & Sessions2.\nC o n t e x t  c o n t e x t e  =  n u l l ;\nC o n n e c t i o n  c o n n e x i o n  =  n u l l ;\nS t r i n g  f a c t o r y N a m e  =  \" C o n n e c t i o n F a c t o r y \" ;\nS e s s i o n  s e s s i o n  =  n u l l ;\n/ /  n o t e  c e  c o d e  p e u t  g \u00e9 n \u00e9 r e r  d e s  N a m i n g E x c e p t i o n  e t  J M S E x c e p t i o n\n/ /  c r \u00e9 a t i o n  d u  c o n t e x t e  J N D I .\nc o n t e x t e  =  n e w  I n i t i a l C o n t e x t ( ) ;\n/ /  r \u00e9 c u p \u00e9 r a t i o n  d e  l a  C o n n e c t i o n F a c t o r y\nC o n n e c t i o n F a c t o r y  c f  =  ( C o n n e c t i o n F a c t o r y )  c o n t e x t e . l o o k u p ( f a c t o r y N a m e ) ;\n/ /  c r \u00e9 a t i o n  d e  l a  c o n n e x i o n\nc o n n e x i o n  =  c f . c r e a t e C o n n e c t i o n ( ) ;\n/ /  a v e c  l o g i n  :  c o n n e x i o n  =  c f . c r e a t e C o n n e c t i o n ( \" l o g i n \" ,  \" p a s s \" ) ;\n/ /  c r \u00e9 a t i o n  d e  l a  s e s s i o n  s a n s  t r a n s a c t i o n  e t  a v e c  d e s  a c q u i t t e m e n t s  a u t o m a t i q u e s\ns e s s i o n  =  c o n n e x i o n . c r e a t e S e s s i o n ( f a l s e ,  S e s s i o n . A U T O _ A C K N O W L E D G E ) ;\n/ /  a v e c  t r a n s a c t i o n  :  s e s s i o n  =  c o n n e x i o n . c r e a t e S e s s i o n ( t r u e ,  0 ) ;\n. . .",
+      "encoded_at": 1779005261.2236555,
+      "model": "nomic-ai/nomic-embed-text-v1.5",
+      "rooms": [
+        "9bfbb9ba"
+      ]
     }
   ],
   "concept_distributions": [
+    {
+      "fundamental": 0.2,
+      "procedural": 0.2,
+      "analytical": 0.2,
+      "applicative": 0.2,
+      "creative": 0.2
+    },
+    {
+      "fundamental": 0.2,
+      "procedural": 0.2,
+      "analytical": 0.2,
+      "applicative": 0.2,
+      "creative": 0.2
+    },
     {
       "fundamental": 0.2,
       "procedural": 0.2,
@@ -210,6 +250,11 @@
         "target": 5,
         "strength": 0.5293256759643554,
         "weight": 0.5293256759643554
+      },
+      {
+        "target": 11,
+        "strength": 0.5451295495033264,
+        "weight": 0.5451295495033264
       }
     ],
     "1": [],
@@ -233,6 +278,11 @@
         "target": 9,
         "strength": 0.5252090811729431,
         "weight": 0.5252090811729431
+      },
+      {
+        "target": 11,
+        "strength": 0.546249520778656,
+        "weight": 0.546249520778656
       }
     ],
     "3": [
@@ -270,6 +320,16 @@
         "target": 9,
         "strength": 0.6559473991394043,
         "weight": 0.6559473991394043
+      },
+      {
+        "target": 10,
+        "strength": 0.6136421680450439,
+        "weight": 0.6136421680450439
+      },
+      {
+        "target": 11,
+        "strength": 0.5370776176452636,
+        "weight": 0.5370776176452636
       }
     ],
     "4": [
@@ -302,6 +362,16 @@
         "target": 9,
         "strength": 0.6609761834144592,
         "weight": 0.6609761834144592
+      },
+      {
+        "target": 10,
+        "strength": 0.6244029521942138,
+        "weight": 0.6244029521942138
+      },
+      {
+        "target": 11,
+        "strength": 0.519632887840271,
+        "weight": 0.519632887840271
       }
     ],
     "5": [
@@ -344,6 +414,16 @@
         "target": 9,
         "strength": 0.5883919715881347,
         "weight": 0.5883919715881347
+      },
+      {
+        "target": 10,
+        "strength": 0.5214589357376098,
+        "weight": 0.5214589357376098
+      },
+      {
+        "target": 11,
+        "strength": 0.5486811518669128,
+        "weight": 0.5486811518669128
       }
     ],
     "6": [
@@ -376,6 +456,16 @@
         "target": 9,
         "strength": 0.6628441631793975,
         "weight": 0.6628441631793975
+      },
+      {
+        "target": 10,
+        "strength": 0.6200047254562377,
+        "weight": 0.6200047254562377
+      },
+      {
+        "target": 11,
+        "strength": 0.517227303981781,
+        "weight": 0.517227303981781
       }
     ],
     "7": [
@@ -408,6 +498,16 @@
         "target": 9,
         "strength": 0.6628441631793975,
         "weight": 0.6628441631793975
+      },
+      {
+        "target": 10,
+        "strength": 0.6200047254562377,
+        "weight": 0.6200047254562377
+      },
+      {
+        "target": 11,
+        "strength": 0.517227303981781,
+        "weight": 0.517227303981781
       }
     ],
     "8": [
@@ -440,6 +540,16 @@
         "target": 9,
         "strength": 0.6628441631793975,
         "weight": 0.6628441631793975
+      },
+      {
+        "target": 10,
+        "strength": 0.6200047254562377,
+        "weight": 0.6200047254562377
+      },
+      {
+        "target": 11,
+        "strength": 0.517227303981781,
+        "weight": 0.517227303981781
       }
     ],
     "9": [
@@ -477,8 +587,112 @@
         "target": 2,
         "strength": 0.5252090811729431,
         "weight": 0.5252090811729431
+      },
+      {
+        "target": 10,
+        "strength": 0.6183435440063476,
+        "weight": 0.6183435440063476
+      },
+      {
+        "target": 11,
+        "strength": 0.5474842607975006,
+        "weight": 0.5474842607975006
+      }
+    ],
+    "10": [
+      {
+        "target": 4,
+        "strength": 0.6244029521942138,
+        "weight": 0.6244029521942138
+      },
+      {
+        "target": 8,
+        "strength": 0.6200047254562377,
+        "weight": 0.6200047254562377
+      },
+      {
+        "target": 7,
+        "strength": 0.6200047254562377,
+        "weight": 0.6200047254562377
+      },
+      {
+        "target": 6,
+        "strength": 0.6200047254562377,
+        "weight": 0.6200047254562377
+      },
+      {
+        "target": 9,
+        "strength": 0.6183435440063476,
+        "weight": 0.6183435440063476
+      },
+      {
+        "target": 3,
+        "strength": 0.6136421680450439,
+        "weight": 0.6136421680450439
+      },
+      {
+        "target": 5,
+        "strength": 0.5214589357376098,
+        "weight": 0.5214589357376098
+      },
+      {
+        "target": 11,
+        "strength": 0.5310775756835937,
+        "weight": 0.5310775756835937
+      }
+    ],
+    "11": [
+      {
+        "target": 5,
+        "strength": 0.5486811518669128,
+        "weight": 0.5486811518669128
+      },
+      {
+        "target": 9,
+        "strength": 0.5474842607975006,
+        "weight": 0.5474842607975006
+      },
+      {
+        "target": 2,
+        "strength": 0.546249520778656,
+        "weight": 0.546249520778656
+      },
+      {
+        "target": 0,
+        "strength": 0.5451295495033264,
+        "weight": 0.5451295495033264
+      },
+      {
+        "target": 3,
+        "strength": 0.5370776176452636,
+        "weight": 0.5370776176452636
+      },
+      {
+        "target": 10,
+        "strength": 0.5310775756835937,
+        "weight": 0.5310775756835937
+      },
+      {
+        "target": 4,
+        "strength": 0.519632887840271,
+        "weight": 0.519632887840271
+      },
+      {
+        "target": 8,
+        "strength": 0.517227303981781,
+        "weight": 0.517227303981781
+      },
+      {
+        "target": 7,
+        "strength": 0.517227303981781,
+        "weight": 0.517227303981781
+      },
+      {
+        "target": 6,
+        "strength": 0.517227303981781,
+        "weight": 0.517227303981781
       }
     ]
   },
-  "node_count": 10
+  "node_count": 12
 }
