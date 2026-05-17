@@ -296,7 +296,7 @@ class ResonanceEngine:
         # Store raw text in metadata for direct retrieval (avoids async VectorDB bridge)
         metadata["_raw_text"] = text
             
-        # 1. Encode content with sentence-level analysis
+        # 1. Generate resonance signature (includes cognitive band analysis)
         signature = self.encoder.encode_with_sentences(
             text, 
             content_type=metadata.get('content_type', 'theory'),

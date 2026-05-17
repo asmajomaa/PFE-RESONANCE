@@ -639,7 +639,7 @@ export default function ResoclassDetailPage() {
                                        {ex.difficulty && <span className="text-[10px] font-black uppercase tracking-wider text-white/30 bg-white/5 px-3 py-1 rounded-full">{ex.difficulty}</span>}
                                      </div>
                                      <h3 className="text-xl text-white font-semibold mb-4">{ex.title || ex.exercise || `Exercise ${idx + 1}`}</h3>
-                                     <p className="text-white/60 text-sm leading-relaxed">{ex.description || ex.instructions || ex.content || ex.problem}</p>
+                                     <p className="text-white/60 text-sm leading-relaxed">{ex.problem || ex.description || ex.instructions || ex.content}</p>
                                    </div>
                                 ))}
                               </div>
