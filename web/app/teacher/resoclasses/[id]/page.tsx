@@ -8,6 +8,7 @@ import ProtectedRoute from "../../../components/Auth/ProtectedRoute";
 import ChatOverlay from "../../../components/ChatOverlay";
 import { sanitizeAIResponse, extractResponseText } from "../../../utils/sanitizeResponse";
 import dynamic from "next/dynamic";
+import NodeInfoPanel from "../../../components/NodeInfoPanel";
 
 const ForceGraph3D = dynamic(() => import('react-force-graph-3d'), { ssr: false });
 
@@ -42,7 +43,7 @@ export default function ResoclassDetailPage() {
   // Graph State
   const [showGraph, setShowGraph] = useState(false);
   const [isGraphLoading, setIsGraphLoading] = useState(false);
-  const [graphData, setGraphData] = useState({ nodes: [], links: [] });
+  const [graphData, setGraphData] = useState<{ nodes: any[]; links: any[] }>({ nodes: [], links: [] });
   const [selectedNode, setSelectedNode] = useState<any>(null);
   const graphRef = useRef<any>(null);
 
@@ -52,9 +53,8 @@ export default function ResoclassDetailPage() {
       graphRef.current.d3Force('link').distance((link: any) => {
         const baseDist = 150;
         const strength = link.value || 0.5;
-        // High resonance (1.0) -> short distance (~30)
-        // Low resonance (0.3) -> long distance (~120)
-        return Math.max(30, baseDist * (1.1 - strength));
+        // Make distance even bigger: High resonance ~45, Low resonance ~180
+        return Math.max(45, baseDist * (1.5 - strength));
       });
       // Re-heat simulation briefly so forces apply
       graphRef.current.d3ReheatSimulation();
@@ -912,6 +912,12 @@ export default function ResoclassDetailPage() {
                             onNodeClick={(node: any) => setSelectedNode(node)}
                             width={1100}
                             height={700}
+                          />
+
+                          <NodeInfoPanel 
+                            selectedNode={selectedNode}
+                            filteredGraphData={graphData}
+                            onClose={() => setSelectedNode(null)}
                           />
 
                           <div className="absolute bottom-10 left-10 z-[60] flex items-center gap-6">

@@ -8,6 +8,7 @@ import UserDropdown from "../../../components/UserDropdown";
 import ProtectedRoute from "../../../components/Auth/ProtectedRoute";
 import { sanitizeAIResponse, extractResponseText } from "../../../utils/sanitizeResponse";
 import { useAuth } from "../../../context/AuthContext";
+import NodeInfoPanel from "../../../components/NodeInfoPanel";
 
 const ForceGraph3D = dynamic(() => import('react-force-graph-3d'), { ssr: false });
 
@@ -31,6 +32,7 @@ export default function StudentResoroomResonancePage() {
   const router = useRouter();
   const pathname = usePathname();
   const { user } = useAuth();
+  const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
   
   const [resoroom, setResoroom] = useState<any>(null);
   const [files, setFiles] = useState<any[]>([]);
@@ -58,7 +60,20 @@ export default function StudentResoroomResonancePage() {
   const [currentCardIdx, setCurrentCardIdx] = useState(0);
   const [isCardFlipped, setIsCardFlipped] = useState(false);
   const [isDragOver, setIsDragOver] = useState(false);
-  const [graphData, setGraphData] = useState({ nodes: [], links: [] });
+  const [graphData, setGraphData] = useState<{ nodes: any[]; links: any[] }>({ nodes: [], links: [] });
+  const [selectedNode, setSelectedNode] = useState<any>(null);
+  const graphRef = useRef<any>(null);
+
+  useEffect(() => {
+    if (showGraph && graphRef.current && graphData.links.length > 0) {
+      graphRef.current.d3Force('link').distance((link: any) => {
+        const baseDist = 150;
+        const strength = link.value || 0.5;
+        return Math.max(45, baseDist * (1.5 - strength));
+      });
+      graphRef.current.d3ReheatSimulation();
+    }
+  }, [showGraph, graphData]);
 
   const chatEndRef = useRef<HTMLDivElement>(null);
 
@@ -672,20 +687,36 @@ export default function StudentResoroomResonancePage() {
                           <p className="text-white/10 text-[9px] uppercase tracking-widest mt-2">The engine is still synthesizing the spatial connections.</p>
                         </div>
                       ) : (
-                        <ForceGraph3D
-                          key={`${id}-${graphData.nodes.length}-${selectedFiles.size}`}
-                          graphData={graphData}
-                          backgroundColor="rgba(0,0,0,0)"
-                          width={typeof window !== 'undefined' ? (window.innerWidth - (isLeftSidebarOpen ? 320 : 0) - (isRightSidebarOpen ? 320 : 0) - 80) : 800}
-                          height={typeof window !== 'undefined' ? window.innerHeight - 250 : 600}
-                          nodeColor={(node: any) => node.group === 'cluster' ? '#4cae54' : '#ffffff'}
-                          linkColor={() => 'rgba(76, 174, 84, 0.2)'}
-                          linkOpacity={0.3}
-                          linkDirectionalParticles={2}
-                          linkDirectionalParticleSpeed={0.01}
-                          nodeLabel={(node: any) => node.label || node.id}
-                          linkLabel={(link: any) => `Resonance: ${Number(link.value || 0).toFixed(2)}`}
-                        />
+                        <>
+                          <ForceGraph3D
+                            ref={graphRef}
+                            key={`${id}-${graphData.nodes.length}-${selectedFiles.size}`}
+                            graphData={graphData}
+                            backgroundColor="rgba(0,0,0,0)"
+                            width={typeof window !== 'undefined' ? (window.innerWidth - (isLeftSidebarOpen ? 320 : 0) - (isRightSidebarOpen ? 320 : 0) - 80) : 800}
+                            height={typeof window !== 'undefined' ? window.innerHeight - 250 : 600}
+                            nodeColor={(node: any) => {
+                              if (selectedNode && node.id === selectedNode.id) return '#FFFFFF';
+                              return node.group === 'cluster' ? '#4cae54' : '#ffffff';
+                            }}
+                            linkColor={() => 'rgba(76, 174, 84, 0.2)'}
+                            linkOpacity={0.3}
+                            linkDirectionalParticles={2}
+                            linkDirectionalParticleSpeed={0.01}
+                            linkHoverPrecision={10}
+                            nodeLabel={(node: any) => node.label || node.id}
+                            linkLabel={(link: any) => {
+                              const score = link.value ? (link.value * 100).toFixed(1) : 0;
+                              return `Resonance Score: ${score}%`;
+                            }}
+                            onNodeClick={(node: any) => setSelectedNode(node)}
+                          />
+                          <NodeInfoPanel 
+                            selectedNode={selectedNode}
+                            filteredGraphData={graphData}
+                            onClose={() => setSelectedNode(null)}
+                          />
+                        </>
                       )}
                       <div className="absolute bottom-8 right-8 glass-panel px-4 py-2 rounded-xl text-[9px] font-black uppercase tracking-widest text-primary border-primary/20">Spatial Map Active</div>
                     </>

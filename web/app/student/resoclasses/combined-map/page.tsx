@@ -8,6 +8,7 @@ import { useAuth } from "../../../context/AuthContext";
 import UserDropdown from "../../../components/UserDropdown";
 import ProtectedRoute from "../../../components/Auth/ProtectedRoute";
 import StudentSidebar from "../../../components/StudentSidebar";
+import NodeInfoPanel from "../../../components/NodeInfoPanel";
 
 const ForceGraph3D = dynamic(() => import('react-force-graph-3d'), { ssr: false });
 
@@ -24,6 +25,7 @@ interface GraphLink {
   source: string | number;
   target: string | number;
   resonance?: number;
+  value?: number;
   [key: string]: unknown;
 }
 
@@ -47,6 +49,18 @@ function CombinedNeuralMapContent() {
 
   const [status, setStatus] = useState({ online: true, nodes: 0, latency: 0.2 });
   const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
+  const graphRef = React.useRef<any>(null);
+
+  useEffect(() => {
+    if (isSynthesized && graphRef.current && graphData.links.length > 0) {
+      graphRef.current.d3Force('link').distance((link: any) => {
+        const baseDist = 150;
+        const strength = link.resonance ? (link.resonance / 100) : (link.value || 0.5);
+        return Math.max(45, baseDist * (1.5 - strength));
+      });
+      graphRef.current.d3ReheatSimulation();
+    }
+  }, [isSynthesized, graphData]);
 
   useEffect(() => {
     // 1. Check if we are loading a specific saved map
@@ -249,13 +263,15 @@ function CombinedNeuralMapContent() {
                 </div>
               ) : isSynthesized ? (
                 <ForceGraph3D
+                  ref={graphRef}
+                  key={`${graphData.nodes.length}-${idsParam}`}
                   graphData={graphData}
                   nodeLabel={(node: any) => {
-                    const score = masteryData[String(node.id)] || 0;
-                    return `${node.name || node.label || `Node ${node.id}`} — Sync: ${Math.round(score * 100)}%`;
+                    return `${node.name || node.label || `Node ${node.id}`} — Cluster Member`;
                   }}
                   linkLabel={(link: any) => {
-                    return `Cross-Resonance: <span style="color: #00E5FF; font-weight: bold;">${link.resonance}%</span>`;
+                    const score = link.resonance || (link.value ? (link.value * 100) : 0);
+                    return `Cross-Resonance: <span style="color: #00E5FF; font-weight: bold;">${Number(score).toFixed(1)}%</span>`;
                   }}
                   nodeColor={(node: any) => {
                     if (selectedNode && node.id === selectedNode.id) return '#FFFFFF'; 
@@ -276,6 +292,7 @@ function CombinedNeuralMapContent() {
                   linkDirectionalParticleSpeed={0.005}
                   linkDirectionalParticleWidth={3}
                   linkDirectionalParticleColor={() => '#39FF14'}
+                  linkHoverPrecision={10}
                   backgroundColor="rgba(0,0,0,0)"
                   width={typeof window !== 'undefined' ? window.innerWidth - (window.innerWidth > 768 ? 288 : 0) : 1000}
                   height={typeof window !== 'undefined' ? window.innerHeight - 80 : 800}
@@ -298,38 +315,24 @@ function CombinedNeuralMapContent() {
               </div>
 
               {/* FLOATING NODE DETAIL PANEL */}
-              {selectedNode && (
-                <div className="absolute top-24 right-10 w-80 bg-black/80 backdrop-blur-2xl border border-[#00E5FF]/30 rounded-3xl p-8 z-30 shadow-2xl animate-in fade-in slide-in-from-right-4 duration-300">
-                  <div className="flex items-center justify-between mb-8">
-                    <div className="flex items-center gap-2">
-                      <div className="w-2 h-2 rounded-full bg-[#00E5FF] animate-pulse"></div>
-                      <h3 className="text-[10px] font-black uppercase tracking-[0.2em] text-[#00E5FF]">Synthesized Node</h3>
-                    </div>
-                    <button onClick={() => setSelectedNode(null)} className="text-white/30 hover:text-white transition-colors">
-                      <span className="material-symbols-outlined text-sm">close</span>
-                    </button>
-                  </div>
-
-                  <h2 className="text-2xl font-bold text-white mb-3 leading-tight tracking-tight">
-                    {selectedNode.name || selectedNode.label || `Concept ${selectedNode.id}`}
-                  </h2>
-                  
-                  <div className="flex items-center gap-2 mb-8">
-                    <span className="text-[10px] font-black uppercase tracking-wider text-white/40">Combined Resonance:</span>
-                    <span className="text-xs font-black text-[#00E5FF]">
-                      {Math.round((masteryData[String(selectedNode.id)] || 0) * 100)}%
-                    </span>
-                  </div>
-
+              <NodeInfoPanel 
+                selectedNode={selectedNode}
+                filteredGraphData={{
+                  nodes: graphData.nodes,
+                  links: graphData.links.map(l => ({ ...l, value: l.resonance ? l.resonance / 100 : (l.value || 0.5) }))
+                }}
+                onClose={() => setSelectedNode(null)}
+              >
+                {selectedNode && (
                   <Link 
                     href={`/student/quiz?node=${selectedNode.id}`} 
-                    className="w-full flex items-center justify-center gap-3 py-4 bg-[#00E5FF]/20 text-[#00E5FF] rounded-xl font-black uppercase tracking-widest text-[10px] hover:bg-[#00E5FF]/30 transition-all border border-[#00E5FF]/50"
+                    className="w-full flex items-center justify-center gap-3 py-4 bg-[#00E5FF]/20 text-[#00E5FF] rounded-xl font-black uppercase tracking-widest text-[10px] hover:bg-[#00E5FF]/30 transition-all border border-[#00E5FF]/50 flex items-center justify-center animate-in fade-in slide-in-from-bottom-2 duration-300"
                   >
                     <span className="material-symbols-outlined text-lg">bolt</span>
                     Initialize Deep Sync
                   </Link>
-                </div>
-              )}
+                )}
+              </NodeInfoPanel>
             </div>
           </main>
         </div>

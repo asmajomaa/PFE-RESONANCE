@@ -27,12 +27,23 @@ export default function ResonanceField({ data, onNodeSelect }: ResonanceFieldPro
         "creative": "#ef4444"     // Rose
     };
 
+    useEffect(() => {
+        if (graphRef.current && data.links.length > 0) {
+            graphRef.current.d3Force('link').distance((link: any) => {
+                const baseDist = 150;
+                const strength = link.weight || (link.resonance ? link.resonance / 100 : 0.5);
+                return Math.max(45, baseDist * (1.5 - strength));
+            });
+            graphRef.current.d3ReheatSimulation();
+        }
+    }, [data]);
+
     return (
         <div className="w-full h-full bg-[#0b0f1a] relative overflow-hidden">
             <ForceGraph3D
                 ref={graphRef}
                 graphData={data}
-                nodeLabel={(node: any) => `${node.label} [${node.primary_concept || 'Unknown'}]`}
+                nodeLabel={(node: any) => `${node.label || node.name} [${node.primary_concept || 'Unknown'}]`}
                 nodeColor={(node: any) => {
                     const band = node.primary_concept?.toLowerCase() || "";
                     return LUMINA_COLORS[band] || "#64748b";
@@ -64,6 +75,7 @@ export default function ResonanceField({ data, onNodeSelect }: ResonanceFieldPro
                 }}
                 linkDirectionalParticles={2}
                 linkDirectionalParticleSpeed={(link: any) => (link.weight || 0.5) * 0.01}
+                linkHoverPrecision={10}
                 
                 backgroundColor="#0b0f1a"
                 showNavInfo={false}

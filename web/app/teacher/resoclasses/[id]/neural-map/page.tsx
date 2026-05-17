@@ -8,6 +8,7 @@ import { useAuth } from "../../../../context/AuthContext";
 import UserDropdown from "../../../../components/UserDropdown";
 import { supabase } from "../../../../../lib/supabase";
 import ProtectedRoute from "../../../../components/Auth/ProtectedRoute";
+import NodeInfoPanel from "../../../../components/NodeInfoPanel";
 
 const ForceGraph3D = dynamic(() => import('react-force-graph-3d'), { ssr: false });
 
@@ -24,6 +25,7 @@ interface GraphLink {
   source: string | number;
   target: string | number;
   resonance?: number;
+  value?: number;
   [key: string]: unknown;
 }
 
@@ -45,6 +47,18 @@ export default function TeacherClassNeuralMapPage() {
 
   const [status, setStatus] = useState({ online: true, nodes: 0, latency: 0.2 });
   const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
+  const graphRef = React.useRef<any>(null);
+
+  useEffect(() => {
+    if (isGenerated && graphRef.current && graphData.links.length > 0) {
+      graphRef.current.d3Force('link').distance((link: any) => {
+        const baseDist = 150;
+        const strength = link.resonance ? (link.resonance / 100) : (link.value || 0.5);
+        return Math.max(45, baseDist * (1.5 - strength));
+      });
+      graphRef.current.d3ReheatSimulation();
+    }
+  }, [isGenerated, graphData]);
 
   const handleGenerateGraph = async () => {
     setLoading(true);
@@ -297,13 +311,15 @@ export default function TeacherClassNeuralMapPage() {
                 </div>
               ) : (
                 <ForceGraph3D
+                  ref={graphRef}
                   key={`${graphData.nodes.length}-${id}`} // Force re-render on data change
                   graphData={graphData}
                   nodeLabel={(node: any) => {
                     return `${node.name || node.label || `Node ${node.id}`} — Cluster Member`;
                   }}
                   linkLabel={(link: any) => {
-                    return `Resonance: <span style="color: #39FF14; font-weight: bold;">${link.resonance}%</span>`;
+                    const score = link.resonance || (link.value ? (link.value * 100) : 0);
+                    return `Resonance: <span style="color: #39FF14; font-weight: bold;">${Number(score).toFixed(1)}%</span>`;
                   }}
                   nodeColor={(node: any) => {
                     if (selectedNode && node.id === selectedNode.id) return '#FFFFFF'; 
@@ -318,6 +334,7 @@ export default function TeacherClassNeuralMapPage() {
                   linkDirectionalParticleSpeed={0.005}
                   linkDirectionalParticleWidth={3}
                   linkDirectionalParticleColor={() => '#00E5FF'}
+                  linkHoverPrecision={10}
                   backgroundColor="rgba(0,0,0,0)"
                   width={typeof window !== 'undefined' ? window.innerWidth - (window.innerWidth > 768 ? 288 : 0) : 1000}
                   height={typeof window !== 'undefined' ? window.innerHeight - 80 : 800}
@@ -340,39 +357,25 @@ export default function TeacherClassNeuralMapPage() {
               </div>
 
               {/* FLOATING NODE DETAIL PANEL */}
-              {selectedNode && (
-                <div className="absolute top-24 right-10 w-80 bg-black/80 backdrop-blur-2xl border border-[#39FF14]/30 rounded-3xl p-8 z-30 shadow-2xl animate-in fade-in slide-in-from-right-4 duration-300">
-                  <div className="flex items-center justify-between mb-8">
-                    <div className="flex items-center gap-2">
-                      <div className="w-2 h-2 rounded-full bg-[#39FF14] animate-pulse"></div>
-                      <h3 className="text-[10px] font-black uppercase tracking-[0.2em] text-[#39FF14]">Cluster Analytics</h3>
-                    </div>
-                    <button onClick={() => setSelectedNode(null)} className="text-white/30 hover:text-white transition-colors">
-                      <span className="material-symbols-outlined text-sm">close</span>
-                    </button>
-                  </div>
-
-                  <h2 className="text-2xl font-bold text-white mb-3 leading-tight tracking-tight">
-                    {selectedNode.name || selectedNode.label || `Concept ${selectedNode.id}`}
-                  </h2>
-                  
-                  <div className="space-y-4 mb-8">
-                    <div className="p-4 bg-white/5 rounded-2xl border border-white/10">
-                      <p className="text-[9px] text-white/40 uppercase tracking-widest mb-1.5 font-bold">Node Type</p>
-                      <p className="text-xs font-black text-white uppercase">{String(selectedNode.type || 'Research Node')}</p>
-                    </div>
-                  </div>
-
+              <NodeInfoPanel 
+                selectedNode={selectedNode}
+                filteredGraphData={{
+                  nodes: graphData.nodes,
+                  links: graphData.links.map(l => ({ ...l, value: l.resonance ? l.resonance / 100 : (l.value || 0.5) }))
+                }}
+                onClose={() => setSelectedNode(null)}
+              >
+                {selectedNode && (
                   <button 
                     onClick={() => handleBroadcast(selectedNode)}
                     disabled={isBroadcasting}
-                    className="w-full flex items-center justify-center gap-3 py-4 bg-primary text-on-primary rounded-xl font-black uppercase tracking-widest text-[10px] hover:brightness-110 transition-all neo-button-glow disabled:opacity-50"
+                    className="w-full flex items-center justify-center gap-3 py-4 bg-primary text-on-primary rounded-xl font-black uppercase tracking-widest text-[10px] hover:brightness-110 transition-all neo-button-glow disabled:opacity-50 animate-in fade-in slide-in-from-bottom-2 duration-300"
                   >
                     <span className="material-symbols-outlined text-lg">{isBroadcasting ? 'sync' : 'campaign'}</span>
                     {isBroadcasting ? 'Transmitting...' : 'Broadcast to Scholars'}
                   </button>
-                </div>
-              )}
+                )}
+              </NodeInfoPanel>
             </div>
           </main>
         </div>

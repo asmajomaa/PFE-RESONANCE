@@ -7,6 +7,7 @@ import { useAuth } from "../../context/AuthContext";
 import UserDropdown from "../../components/UserDropdown";
 import StudentSidebar from "../../components/StudentSidebar";
 import { supabase } from "../../../lib/supabase";
+import NodeInfoPanel from "../../components/NodeInfoPanel";
 
 const ForceGraph3D = dynamic(() => import('react-force-graph-3d'), { ssr: false });
 
@@ -22,6 +23,8 @@ interface GraphNode {
 interface GraphLink {
   source: string | number;
   target: string | number;
+  resonance?: number;
+  value?: number;
   [key: string]: unknown;
 }
 
@@ -51,6 +54,18 @@ export default function StudentNeuralMapPage() {
   const [broadcastAlert, setBroadcastAlert] = useState<{label: string, teacher: string} | null>(null);
   const [savedMaps, setSavedMaps] = useState<SavedMap[]>([]);
   const [activeMapId, setActiveMapId] = useState<string | null>(null);
+  const graphRef = React.useRef<any>(null);
+
+  useEffect(() => {
+    if (activeMapId && graphRef.current && graphData.links.length > 0) {
+      graphRef.current.d3Force('link').distance((link: any) => {
+        const baseDist = 150;
+        const strength = link.resonance ? (link.resonance / 100) : (link.value || 0.5);
+        return Math.max(45, baseDist * (1.5 - strength));
+      });
+      graphRef.current.d3ReheatSimulation();
+    }
+  }, [activeMapId, graphData]);
 
   const [status, setStatus] = useState({ online: false, nodes: 0, latency: 0.2 });
   const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
@@ -319,13 +334,15 @@ export default function StudentNeuralMapPage() {
                   </div>
                 ) : (
                   <ForceGraph3D
+                    ref={graphRef}
+                    key={`${graphData.nodes.length}-${activeMapId}`}
                     graphData={graphData}
                     nodeLabel={(node: any) => {
-                      const score = masteryData[String(node.id)] || 0;
-                      return `${node.name || node.label || `Node ${node.id}`} — Progress: ${Math.round(score * 100)}%`;
+                      return `${node.name || node.label || `Node ${node.id}`} — Cluster Member`;
                     }}
                     linkLabel={(link: any) => {
-                      return `Resonance: <span style="color: #39FF14; font-weight: bold;">${link.resonance || 0}%</span>`;
+                      const score = link.resonance || (link.value ? (link.value * 100) : 0);
+                      return `Resonance: <span style="color: #39FF14; font-weight: bold;">${Number(score).toFixed(1)}%</span>`;
                     }}
                     nodeColor={(node: any) => {
                       if (selectedNode && node.id === selectedNode.id) return '#FFFFFF';
@@ -346,6 +363,7 @@ export default function StudentNeuralMapPage() {
                     linkDirectionalParticleSpeed={0.005}
                     linkDirectionalParticleWidth={3}
                     linkDirectionalParticleColor={() => '#00E5FF'}
+                    linkHoverPrecision={10}
                     backgroundColor="rgba(0,0,0,0)"
                     width={typeof window !== 'undefined' ? window.innerWidth - (window.innerWidth > 768 ? 288 : 0) : 1000}
                     height={typeof window !== 'undefined' ? window.innerHeight - 80 : 800}
@@ -363,37 +381,16 @@ export default function StudentNeuralMapPage() {
                 </div>
 
                 {/* FLOATING NODE DETAIL PANEL - inside graph container for proper absolute positioning */}
-                {selectedNode && (
-                  <div className="absolute top-24 right-8 w-80 bg-black/80 backdrop-blur-2xl border border-[#39FF14]/30 rounded-3xl p-6 z-30 shadow-2xl animate-in fade-in slide-in-from-right-4 duration-300">
-                    <div className="flex items-center justify-between mb-6">
-                      <div className="flex items-center gap-2">
-                        <div className="w-2 h-2 rounded-full bg-[#39FF14] animate-pulse"></div>
-                        <h3 className="text-[10px] font-black uppercase tracking-[0.2em] text-[#39FF14]">Node Inspection</h3>
-                      </div>
-                      <button onClick={() => setSelectedNode(null)} className="text-white/30 hover:text-white transition-colors">
-                        <span className="material-symbols-outlined text-sm">close</span>
-                      </button>
-                    </div>
-
-                    <h2 className="text-xl font-bold text-white mb-2 leading-tight">
-                      {selectedNode.name || selectedNode.label || `Concept ${selectedNode.id}`}
-                    </h2>
-                    
-                    <div className="flex items-center gap-2 mb-6">
-                      <span className="text-[10px] font-black uppercase tracking-wider text-white/40">Resonance Level:</span>
-                      <span className="text-[10px] font-black text-[#39FF14]">
-                        {Math.round((masteryData[String(selectedNode.id)] || 0) * 100)}%
-                      </span>
-                    </div>
-
-                    <div className="space-y-3 mb-8">
-                      <div className="p-3 bg-white/5 rounded-xl border border-white/10">
-                        <p className="text-[10px] text-white/50 uppercase tracking-widest mb-1">Pedagogical Type</p>
-                        <p className="text-xs font-bold text-white uppercase">{String(selectedNode.type || 'Theory')}</p>
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-3">
+                <NodeInfoPanel 
+                  selectedNode={selectedNode}
+                  filteredGraphData={{
+                    nodes: graphData.nodes,
+                    links: graphData.links.map(l => ({ ...l, value: l.resonance ? l.resonance / 100 : (l.value || 0.5) }))
+                  }}
+                  onClose={() => setSelectedNode(null)}
+                >
+                  {selectedNode && (
+                    <div className="grid grid-cols-2 gap-3 animate-in fade-in slide-in-from-bottom-2 duration-300">
                       <Link 
                         href={`/student/quiz?node=${selectedNode.id}`} 
                         className="flex flex-col items-center justify-center p-4 bg-[#39FF14]/10 border border-[#39FF14]/30 rounded-2xl hover:bg-[#39FF14]/20 transition-all group"
@@ -405,12 +402,12 @@ export default function StudentNeuralMapPage() {
                         href={`/student/exercises?node=${selectedNode.id}`}
                         className="flex flex-col items-center justify-center p-4 bg-[#00E5FF]/10 border border-[#00E5FF]/30 rounded-2xl hover:bg-[#00E5FF]/20 transition-all group"
                       >
-                        <span className="material-symbols-outlined text-[#00E5FF] mb-2 group-hover:scale-110 transition-transform">exercise</span>
-                        <span className="text-[9px] font-black uppercase tracking-widest text-white">Practice Exercises</span>
+                        <span className="material-symbols-outlined text-[#00E5FF] mb-2 group-hover:scale-110 transition-transform">fitness_center</span>
+                        <span className="text-[9px] font-black uppercase tracking-widest text-white">Practice</span>
                       </Link>
                     </div>
-                  </div>
-                )}
+                  )}
+                </NodeInfoPanel>
                 </div>
               ) : (
                 <div className="glass-panel rounded-[2.5rem] p-12 flex flex-col items-center justify-center border-white/10 shadow-3xl bg-black/20 min-h-[400px]">

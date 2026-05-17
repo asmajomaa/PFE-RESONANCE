@@ -7,6 +7,7 @@ import dynamic from "next/dynamic";
 import { useAuth } from "../../../../context/AuthContext";
 import UserDropdown from "../../../../components/UserDropdown";
 import ProtectedRoute from "../../../../components/Auth/ProtectedRoute";
+import NodeInfoPanel from "../../../../components/NodeInfoPanel";
 
 const ForceGraph3D = dynamic(() => import('react-force-graph-3d'), { ssr: false });
 
@@ -23,6 +24,7 @@ interface GraphLink {
   source: string | number;
   target: string | number;
   resonance?: number;
+  value?: number;
   [key: string]: unknown;
 }
 
@@ -46,6 +48,18 @@ export default function StudentClassNeuralMapPage() {
   const [status, setStatus] = useState({ online: true });
   const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
   const persistKey = `graph_teacher_published_${id}`; // key written by teacher publish action
+  const graphRef = React.useRef<any>(null);
+
+  useEffect(() => {
+    if (isGenerated && graphRef.current && graphData.links.length > 0) {
+      graphRef.current.d3Force('link').distance((link: any) => {
+        const baseDist = 150;
+        const strength = link.resonance ? (link.resonance / 100) : (link.value || 0.5);
+        return Math.max(45, baseDist * (1.5 - strength));
+      });
+      graphRef.current.d3ReheatSimulation();
+    }
+  }, [isGenerated, graphData]);
 
   // FIX 1 + 5: On mount, restore from localStorage first (instant), then poll backend for published graph
   useEffect(() => {
@@ -247,42 +261,45 @@ export default function StudentClassNeuralMapPage() {
                   </div>
                 </div>
               ) : (
-                <ForceGraph3D
-                  graphData={graphData}
-                  nodeLabel={(node: any) => {
-                    const score = masteryData[String(node.id)] || 0;
-                    return `${node.name || node.label || `Node ${node.id}`} — Sync: ${Math.round(score * 100)}%`;
-                  }}
-                  linkLabel={(link: any) => {
-                    return `Resonance: <span style="color: #39FF14; font-weight: bold;">${link.resonance}%</span>`;
-                  }}
-                  nodeColor={(node: any) => {
-                    if (selectedNode && node.id === selectedNode.id) return '#FFFFFF'; 
-                    const score = masteryData[String(node.id)] || 0;
-                    if (score >= 0.8) return '#39FF14'; 
-                    if (score > 0) return '#00E5FF';   
-                    return '#ffffff';                 
-                  }}
-                  nodeVal={(node: any) => {
-                    const score = masteryData[String(node.id)] || 0;
-                    return 12 + (score * 24); 
-                  }}
-                  nodeOpacity={0.9}
-                  linkColor={() => '#39FF14'}
-                  linkOpacity={0.15}
-                  linkWidth={2}
-                  linkDirectionalParticles={4}
-                  linkDirectionalParticleSpeed={0.005}
-                  linkDirectionalParticleWidth={3}
-                  linkDirectionalParticleColor={() => '#00E5FF'}
-                  backgroundColor="rgba(0,0,0,0)"
-                  width={typeof window !== 'undefined' ? window.innerWidth - (window.innerWidth > 768 ? 288 : 0) : 1000}
-                  height={typeof window !== 'undefined' ? window.innerHeight - 80 : 800}
-                  onNodeClick={(node: any) => {
-                    setSelectedNode(node);
-                  }}
-                />
-              )}
+                    <ForceGraph3D
+                      ref={graphRef}
+                      key={`${graphData.nodes.length}-${id}`} // Force re-render on data change
+                      graphData={graphData}
+                      nodeLabel={(node: any) => {
+                        return `${node.name || node.label || `Node ${node.id}`} — Cluster Member`;
+                      }}
+                      linkLabel={(link: any) => {
+                        const score = link.resonance || (link.value ? (link.value * 100) : 0);
+                        return `Resonance: <span style="color: #39FF14; font-weight: bold;">${Number(score).toFixed(1)}%</span>`;
+                      }}
+                      nodeColor={(node: any) => {
+                        if (selectedNode && node.id === selectedNode.id) return '#FFFFFF'; 
+                        const score = masteryData[String(node.id)] || 0;
+                        if (score >= 0.8) return '#39FF14'; 
+                        if (score > 0) return '#00E5FF';   
+                        return '#ffffff';                 
+                      }}
+                      nodeVal={(node: any) => {
+                        const score = masteryData[String(node.id)] || 0;
+                        return 12 + (score * 24); 
+                      }}
+                      nodeOpacity={0.9}
+                      linkColor={() => '#39FF14'}
+                      linkOpacity={0.15}
+                      linkWidth={2}
+                      linkDirectionalParticles={4}
+                      linkDirectionalParticleSpeed={0.005}
+                      linkDirectionalParticleWidth={3}
+                      linkDirectionalParticleColor={() => '#00E5FF'}
+                      linkHoverPrecision={10}
+                      backgroundColor="rgba(0,0,0,0)"
+                      width={typeof window !== 'undefined' ? window.innerWidth - (window.innerWidth > 768 ? 288 : 0) : 1000}
+                      height={typeof window !== 'undefined' ? window.innerHeight - 80 : 800}
+                      onNodeClick={(node: any) => {
+                        setSelectedNode(node);
+                      }}
+                    />
+                  )}
               
               {/* LEGEND Overlay */}
               <div className="absolute bottom-10 left-10 flex flex-col gap-3 z-10">
@@ -297,45 +314,24 @@ export default function StudentClassNeuralMapPage() {
               </div>
 
               {/* FLOATING NODE DETAIL PANEL */}
-              {selectedNode && (
-                <div className="absolute top-24 right-10 w-80 bg-black/80 backdrop-blur-2xl border border-[#39FF14]/30 rounded-3xl p-8 z-30 shadow-2xl animate-in fade-in slide-in-from-right-4 duration-300">
-                  <div className="flex items-center justify-between mb-8">
-                    <div className="flex items-center gap-2">
-                      <div className="w-2 h-2 rounded-full bg-[#39FF14] animate-pulse"></div>
-                      <h3 className="text-[10px] font-black uppercase tracking-[0.2em] text-[#39FF14]">Knowledge Node</h3>
-                    </div>
-                    <button onClick={() => setSelectedNode(null)} className="text-white/30 hover:text-white transition-colors">
-                      <span className="material-symbols-outlined text-sm">close</span>
-                    </button>
-                  </div>
-
-                  <h2 className="text-2xl font-bold text-white mb-3 leading-tight tracking-tight">
-                    {selectedNode.name || selectedNode.label || `Concept ${selectedNode.id}`}
-                  </h2>
-                  
-                  <div className="flex items-center gap-2 mb-8">
-                    <span className="text-[10px] font-black uppercase tracking-wider text-white/40">My Resonance:</span>
-                    <span className="text-xs font-black text-[#39FF14]">
-                      {Math.round((masteryData[String(selectedNode.id)] || 0) * 100)}%
-                    </span>
-                  </div>
-
-                  <div className="space-y-4 mb-8">
-                    <div className="p-4 bg-white/5 rounded-2xl border border-white/10">
-                      <p className="text-[9px] text-white/40 uppercase tracking-widest mb-1.5 font-bold">Node Type</p>
-                      <p className="text-xs font-black text-white uppercase">{String(selectedNode.type || 'Pedagogical Unit')}</p>
-                    </div>
-                  </div>
-
+              <NodeInfoPanel 
+                selectedNode={selectedNode}
+                filteredGraphData={{
+                  nodes: graphData.nodes,
+                  links: graphData.links.map(l => ({ ...l, value: l.resonance ? l.resonance / 100 : (l.value || 0.5) }))
+                }}
+                onClose={() => setSelectedNode(null)}
+              >
+                {selectedNode && (
                   <Link 
                     href={`/student/quiz?node=${selectedNode.id}`} 
-                    className="w-full flex items-center justify-center gap-3 py-4 bg-primary text-on-primary rounded-xl font-black uppercase tracking-widest text-[10px] hover:brightness-110 transition-all neo-button-glow"
+                    className="w-full flex items-center justify-center gap-3 py-4 bg-primary text-on-primary rounded-xl font-black uppercase tracking-widest text-[10px] hover:brightness-110 transition-all neo-button-glow animate-in fade-in slide-in-from-bottom-2 duration-300"
                   >
                     <span className="material-symbols-outlined text-lg">bolt</span>
                     Initialize Sync
                   </Link>
-                </div>
-              )}
+                )}
+              </NodeInfoPanel>
             </div>
           </main>
         </div>
