@@ -221,13 +221,8 @@ export default function TeacherDashboard() {
   };
 
   const filteredGraphData = React.useMemo(() => {
-    if (!searchQuery) return graphData;
-    const q = searchQuery.toLowerCase();
-    const filteredNodes = graphData.nodes.filter((n: any) => 
-      (n.label || n.name || '').toLowerCase().includes(q)
-    );
-    return { ...graphData, nodes: filteredNodes };
-  }, [graphData, searchQuery]);
+    return graphData;
+  }, [graphData]);
 
   const graphRef = useRef<any>(null);
 
@@ -297,6 +292,11 @@ export default function TeacherDashboard() {
               nodeLabel={(node: any) => node.label || node.name || `Node ${node.id}`}
               nodeColor={(node: any) => {
                 if (selectedNode && node.id === selectedNode.id) return '#ffffff';
+                if (searchQuery) {
+                  const q = searchQuery.toLowerCase();
+                  const label = (node.label || node.name || '').toLowerCase();
+                  if (label.includes(q)) return '#0052ff'; // Premium royal/neon blue for matched nodes
+                }
                 return node.group === 1 ? '#4cae54' : '#00e5ff';
               }}
               backgroundColor="rgba(0,0,0,0)"
