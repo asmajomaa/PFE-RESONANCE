@@ -249,24 +249,58 @@ class ResonanceGraph:
             return []
             
         with self._lock:
-            # 1. Deduplication using existing FAISS index
+            # 1. Deduplication within the batch and against the existing index
             candidate_embs = [self._normalize(sig.to_numpy()[0]) for sig in signatures]
             deduped_signatures = []
             duplicate_map = {} # Maps original signature index to resulting node ID
             
-            if len(self.embeddings) > 0 and len(candidate_embs) > 0:
-                candidate_matrix = np.vstack(candidate_embs).astype(np.float32)
-                scores, indices = self.index.search(candidate_matrix, 1)
+            for i, sig in enumerate(signatures):
+                emb = candidate_embs[i]
+                primary_concept = sig.primary_concept
+                name1 = sig.metadata.get("filename") or sig.metadata.get("name") or sig.metadata.get("title") or sig.metadata.get("source") if sig.metadata else None
                 
-                for i, (sig, score, idx) in enumerate(zip(signatures, scores, indices)):
-                    # Cosine similarity threshold for near-duplicate
-                    if score[0] > 0.99 and idx[0] >= 0:
-                        logger.info(f"Duplicate node detected: '{sig.primary_concept}' matches existing node {idx[0]} (score: {score[0]:.4f})")
-                        duplicate_map[i] = int(idx[0])
-                    else:
-                        deduped_signatures.append((i, sig))
-            else:
-                deduped_signatures = [(i, sig) for i, sig in enumerate(signatures)]
+                matched_idx = -1
+                best_score = -1.0
+                
+                # Check A: Try to match against existing nodes in graph (by similarity or metadata)
+                if len(self.embeddings) > 0:
+                    # 1. FAISS similarity search
+                    query_matrix = emb.reshape(1, -1).astype(np.float32)
+                    scores, indices = self.index.search(query_matrix, 1)
+                    if indices[0][0] >= 0:
+                        best_score = float(scores[0][0])
+                        matched_idx = int(indices[0][0])
+                    
+                    # 2. Metadata filename/concept exact match fallback
+                    for idx in range(len(self.embeddings)):
+                        existing_metadata = self.metadata[idx]
+                        name_existing = existing_metadata.get("filename") or existing_metadata.get("name") or existing_metadata.get("title") or existing_metadata.get("source") if existing_metadata else None
+                        
+                        if (name1 and name_existing and name1 == name_existing) or (primary_concept and self.primary_concepts[idx] == primary_concept):
+                            matched_idx = idx
+                            best_score = 1.0
+                            break
+                            
+                # Check B: Try to match against other candidates already accepted in this incoming batch
+                for accepted_batch_idx, (orig_idx, accepted_sig) in enumerate(deduped_signatures):
+                    accepted_emb = candidate_embs[orig_idx]
+                    sim = float(np.dot(emb, accepted_emb))
+                    
+                    accepted_name = accepted_sig.metadata.get("filename") or accepted_sig.metadata.get("name") or accepted_sig.metadata.get("title") or accepted_sig.metadata.get("source") if accepted_sig.metadata else None
+                    
+                    if (sim > 0.99) or \
+                       (name1 and accepted_name and name1 == accepted_name) or \
+                       (primary_concept and accepted_sig.primary_concept == primary_concept):
+                        matched_idx = len(self.embeddings) + accepted_batch_idx
+                        best_score = max(best_score, sim if sim > 0.99 else 1.0)
+                        break
+                
+                if best_score > 0.99 and matched_idx >= 0:
+                    logger.info(f"Duplicate node detected: '{sig.primary_concept or name1}' matches node {matched_idx} (score: {best_score:.4f})")
+                    duplicate_map[i] = matched_idx
+                else:
+                    duplicate_map[i] = len(self.embeddings) + len(deduped_signatures)
+                    deduped_signatures.append((i, sig))
 
             # If all are duplicates, return early
             if not deduped_signatures:
@@ -289,7 +323,7 @@ class ResonanceGraph:
                 self.edges[start_id + len(new_embs)] = []
                 new_embs.append(emb_norm)
                 
-                # Update map with new assigned ID
+                # Re-assign to ensure absolute alignment
                 duplicate_map[orig_idx] = start_id + len(new_embs) - 1
                 
             # Batch add to FAISS
