@@ -35,7 +35,7 @@ export default function TeacherDashboard() {
   const [selectedNode, setSelectedNode] = useState<any>(null);
   const [searchQuery, setSearchQuery] = useState('');
 
-  const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000';
+  const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
 
   const fetchGraph = async () => {
     try {
@@ -189,7 +189,7 @@ export default function TeacherDashboard() {
 
     // Also persist to backend for offline students
     try {
-      const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000';
+      // API_URL is defined at component scope above
       await fetch(`${API_URL}/broadcast`, {
         method: 'POST',
         headers: { 

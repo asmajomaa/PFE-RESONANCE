@@ -36,10 +36,11 @@ export default function GeneratePage() {
   const [isValidated, setIsValidated] = useState(false);
 
   const router = useRouter();
+  const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
 
   // Fetch nodes for selection
   useEffect(() => {
-    fetch("http://localhost:5000/graph")
+    fetch(`${API_URL}/graph`)
       .then((res) => res.json())
       .then((data) => setNodes(data.nodes || []))
       .catch((err) => console.error("Failed to fetch nodes:", err));
@@ -51,8 +52,8 @@ export default function GeneratePage() {
     setGeneratedContent(null);
     try {
       const endpoint = mode === "quiz" 
-        ? `http://localhost:5000/quiz/${selectedNode.id}`
-        : `http://localhost:5000/exercises/${selectedNode.id}`;
+        ? `${API_URL}/quiz/${selectedNode.id}`
+        : `${API_URL}/exercises/${selectedNode.id}`;
       
       const res = await fetch(endpoint);
       const data = await res.json();
@@ -98,7 +99,7 @@ export default function GeneratePage() {
   const handleFeedback = async (id: number, rating: number) => {
     setFeedback(prev => ({ ...prev, [id]: rating }));
     try {
-      await fetch("http://localhost:5000/feedback", {
+      await fetch(`${API_URL}/feedback`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

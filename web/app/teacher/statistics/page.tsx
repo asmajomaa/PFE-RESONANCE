@@ -6,7 +6,7 @@ import UserDropdown from "../../components/UserDropdown";
 import { useAuth } from "../../context/AuthContext";
 import TeacherSidebar from "../../components/TeacherSidebar";
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000';
+const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
 
 interface Resoclass {
   id: string | number;

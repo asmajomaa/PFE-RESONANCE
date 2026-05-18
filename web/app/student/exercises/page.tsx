@@ -31,7 +31,7 @@ function ExercisesContent() {
   const [showSolution, setShowSolution] = useState(false);
   const [completed, setCompleted] = useState<Set<number>>(new Set());
 
-  const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000';
+  const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
 
   const fallbackExercises: Exercise[] = [
     {

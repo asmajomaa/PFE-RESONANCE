@@ -325,9 +325,12 @@ async def _extract_text_from_file(filename: str, content_bytes: bytes) -> str:
 @app.post("/upload", response_model=ContentResponse)
 async def upload_content(
     file: UploadFile = File(...), 
-    content_type: str = "theory"
+    content_type: str = "theory",
+    room_id: Optional[str] = None
 ):
-    """Upload a file (PDF, DOCX, PPTX, TXT) and process it into the graph."""
+    """Upload a file (PDF, DOCX, PPTX, TXT) and process it into the graph.
+    If room_id is provided, the resulting node is automatically tagged to that room.
+    """
     if not engine:
         raise HTTPException(status_code=503, detail="Engine not initialized")
     
@@ -349,13 +352,25 @@ async def upload_content(
             metadata=metadata
         )
         
+        node_id = result['node_id']
+
+        # Auto-tag the new node to the room if room_id was provided
+        if room_id:
+            try:
+                engine.tag_nodes([str(node_id)], room_id)
+                engine.save(engine.graph.config.save_dir)
+                logger.info(f"Node {node_id} auto-tagged to room {room_id} on upload")
+            except Exception as tag_err:
+                logger.warning(f"Failed to auto-tag node {node_id} to room {room_id}: {tag_err}")
+
         return {
-            "id": result['node_id'],
+            "id": node_id,
             "message": f"Content processed successfully ({len(text_content)} chars extracted)",
             "node_data": {
                 "type": content_type,
                 "filename": filename,
-                "chars_extracted": len(text_content)
+                "chars_extracted": len(text_content),
+                "room_id": room_id
             }
         }
         
@@ -364,6 +379,8 @@ async def upload_content(
     except Exception as e:
         print(f"Error processing content: {e}")
         raise HTTPException(status_code=500, detail=str(e))
+
+
 
 @app.post("/ingest", dependencies=[Depends(verify_jules_token)])
 async def ingest_text(request: IngestRequest):
@@ -477,6 +494,45 @@ async def publish_to_room(request: GraphPublishRequest):
     except Exception as e:
         logger.error(f"Publish failed: {e}")
         raise HTTPException(status_code=500, detail=str(e))
+
+@app.get("/assets")
+async def get_assets(room_id: Optional[str] = None):
+    """
+    Return the list of uploaded file assets for a given room.
+    Assets are graph nodes that have a 'filename' in their metadata
+    and are tagged to the specified room_id.
+    If no room_id is given, returns all nodes that have a filename.
+    """
+    if not engine:
+        return {"assets": []}
+
+    G = engine.graph.graph
+    assets = []
+
+    for node_id in G.nodes():
+        node_attr = G.nodes[node_id]
+        metadata = node_attr.get('metadata', {})
+        filename = metadata.get('filename')
+
+        if not filename:
+            continue  # Not an uploaded file asset — skip
+
+        if room_id:
+            shared_rooms = metadata.get('rooms', [])
+            allowed_rooms = [r.strip() for r in room_id.split(',')]
+            if not any(r in shared_rooms for r in allowed_rooms):
+                continue
+
+        assets.append({
+            "id": int(node_id),
+            "filename": filename,
+            "type": node_attr.get('type', 'theory'),
+            "band": metadata.get('resonance_band', 'unknown'),
+        })
+
+    return {"assets": assets, "room_id": room_id, "count": len(assets)}
+
+
 
 @app.get("/stats")
 async def get_stats():

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState, useRef } from "react";
+import React, { useEffect, useState, useRef, useMemo } from "react";
 import Link from "next/link";
 import { useParams, useRouter, usePathname } from "next/navigation";
 import dynamic from "next/dynamic";
@@ -9,6 +9,7 @@ import ProtectedRoute from "../../../components/Auth/ProtectedRoute";
 import { sanitizeAIResponse, extractResponseText } from "../../../utils/sanitizeResponse";
 import { useAuth } from "../../../context/AuthContext";
 import NodeInfoPanel from "../../../components/NodeInfoPanel";
+import { normalizeGraphData } from "../../../utils/normalizeGraph";
 
 const ForceGraph3D = dynamic(() => import('react-force-graph-3d'), { ssr: false });
 
@@ -63,6 +64,10 @@ export default function StudentResoroomResonancePage() {
   const [graphData, setGraphData] = useState<{ nodes: any[]; links: any[] }>({ nodes: [], links: [] });
   const [selectedNode, setSelectedNode] = useState<any>(null);
   const graphRef = useRef<any>(null);
+
+  // Normalize graph data before rendering to prevent D3 tick crashes
+  // on non-sequential node IDs from the backend or localStorage
+  const normalizedGraphData = useMemo(() => normalizeGraphData(graphData), [graphData]);
 
   useEffect(() => {
     if (showGraph && graphRef.current && graphData.links.length > 0) {
@@ -690,8 +695,8 @@ export default function StudentResoroomResonancePage() {
                         <>
                           <ForceGraph3D
                             ref={graphRef}
-                            key={`${id}-${graphData.nodes.length}-${selectedFiles.size}`}
-                            graphData={graphData}
+                            key={`${id}-${normalizedGraphData.nodes.length}-${selectedFiles.size}`}
+                            graphData={normalizedGraphData}
                             backgroundColor="rgba(0,0,0,0)"
                             width={typeof window !== 'undefined' ? (window.innerWidth - (isLeftSidebarOpen ? 320 : 0) - (isRightSidebarOpen ? 320 : 0) - 80) : 800}
                             height={typeof window !== 'undefined' ? window.innerHeight - 250 : 600}
@@ -713,7 +718,7 @@ export default function StudentResoroomResonancePage() {
                           />
                           <NodeInfoPanel 
                             selectedNode={selectedNode}
-                            filteredGraphData={graphData}
+                            filteredGraphData={normalizedGraphData}
                             onClose={() => setSelectedNode(null)}
                           />
                         </>

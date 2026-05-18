@@ -15,7 +15,7 @@ export default function NewResoclassPage() {
   const [createdRoom, setCreatedRoom] = useState<any>(null);
   const router = useRouter();
 
-  const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000';
+  const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
 
   // Parallax effect for immersive background
   useEffect(() => {
