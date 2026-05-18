@@ -25,7 +25,6 @@ import tempfile
 import shutil
 from typing import List, Dict, Any, Optional, Tuple, Union
 from pydantic import BaseModel, Field, ConfigDict
-from .encoder import NodeSignature
 from .storage import storage # Hardened Binary Storage
 import torch
 import networkx as nx
@@ -203,7 +202,6 @@ class ResonanceGraph:
         self.edges = {}
         self.index = self._build_faiss_index()
         self._faiss_trained = False
-        self._lock = threading.Lock()
         
         # Incremental NetworkX Cache
         self._nx_graph = nx.DiGraph()
@@ -220,7 +218,7 @@ class ResonanceGraph:
             conns = sorted(self.edges[node_id], key=lambda x: x["strength"], reverse=True)
             return [(c["target"], c["weight"]) for c in conns[:top_k]]
     
-    def _build_faiss_index(self) -> faiss.Index:
+    def _build_faiss_index(self) -> Any:
         """Build FAISS index based on configuration."""
         dim = self.config.embedding_dim
         
@@ -513,9 +511,9 @@ class ResonanceGraph:
     # =========================================================
     # Persistence (Atomic Save/Load)
     # =========================================================
-    def save(self, directory: Optional[Path] = None):
+    def save(self, directory: Optional[Union[str, Path]] = None):
         """Atomically save graph state to disk."""
-        save_dir = directory or self.config.save_dir
+        save_dir = Path(directory or self.config.save_dir)
         save_dir.mkdir(parents=True, exist_ok=True)
         
         with self._lock:
@@ -559,9 +557,9 @@ class ResonanceGraph:
                 raise
     
     @classmethod
-    def load(cls, directory: Path) -> "ResonanceGraph":
+    def load(cls, directory: Union[str, Path]) -> "ResonanceGraph":
         """Load graph state from disk."""
-        active_dir = directory / "active"
+        active_dir = Path(directory) / "active"
         if not active_dir.exists():
             raise FileNotFoundError(f"No active graph state found at {active_dir}")
             
@@ -687,12 +685,12 @@ class ResonanceGraph:
         try:
             centrality = nx.eigenvector_centrality_numpy(self.graph, weight='strength')
             sorted_nodes = sorted(centrality.items(), key=lambda x: x[1], reverse=True)
-            return sorted_nodes[:top_k]
+            return [(int(n), float(val)) for n, val in sorted_nodes[:top_k]]
         except:
             # Fallback to degree centrality
             degrees = {n: self.graph.degree(n, weight='strength') for n in self.graph.nodes()}
             sorted_nodes = sorted(degrees.items(), key=lambda x: x[1], reverse=True)
-            return sorted_nodes[:top_k]
+            return [(int(n), float(val)) for n, val in sorted_nodes[:top_k]]
 
     def get_statistics(self) -> Dict[str, Any]:
         """Alias for stats() with compatible return type."""
@@ -729,11 +727,11 @@ if __name__ == "__main__":
             embedding=np.random.randn(128).tolist(),
             frequency_profile=np.random.rand(64).tolist(),
             concept_distribution={
-                "fundamental": float(np.random.rand()),
-                "procedural": float(np.random.rand()),
-                "analytical": float(np.random.rand()),
-                "applicative": float(np.random.rand()),
-                "creative": float(np.random.rand()),
+                "fundamental": np.random.rand(),
+                "procedural": np.random.rand(),
+                "analytical": np.random.rand(),
+                "applicative": np.random.rand(),
+                "creative": np.random.rand(),
             },
             metadata={"source": "synthetic", "id": i}
         ))
