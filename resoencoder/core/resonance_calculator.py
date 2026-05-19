@@ -225,7 +225,7 @@ class TemporalScorer:
         return None
         
     def compute(self, t1: Optional[float], t2: Optional[float]) -> float:
-        if t1 is None or t2 is None: return 0.5
+        if t1 is None or t2 is None: return 0.0  # No timestamp = no temporal signal
         diff = abs(t1 - t2)
         prox = math.exp(-diff / self.decay_sec)
         if diff < self.session_sec:
@@ -263,7 +263,7 @@ class PedagogicalScorer:
             return self.compatibility[t1][t2]
         if t2 in self.compatibility and t1 in self.compatibility[t2]:
             return self.compatibility[t2][t1]
-        return 0.5
+        return 0.0  # Unknown content types = no compatibility signal
 
 class BandProximityScorer:
     """Computes proximity between cognitive bands."""
@@ -274,7 +274,7 @@ class BandProximityScorer:
         b1 = meta1.get("resonance_band", "Unknown")
         b2 = meta2.get("resonance_band", "Unknown")
         if not b1 or not b2 or b1 == "Unknown" or b2 == "Unknown":
-            return 0.5
+            return 0.0  # Unknown bands = no band signal
         if b1 == b2:
             return 1.0
         try:

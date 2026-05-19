@@ -794,21 +794,45 @@ class ResonanceEngine:
             if lesson_sig is None:
                 lesson_sig = answer_sig
             res = self.encoder.calculate_resonance(answer_sig, lesson_sig)
-            
-            feedback = (
-                "Great resonance! Your answer aligns well with the core concepts."
-                if res['strength'] > 0.7 
-                else "Consider reviewing the fundamental concepts for better alignment."
-            )
-            
+
+            # --- Calibrated understanding score ---
+            # The raw resonance `strength` is always compressed to 50-65% due to
+            # missing temporal/band/content defaults. Instead we use the semantic
+            # cosine component (the only reliable signal for answer quality) and
+            # stretch it from its real range [0.35, 0.95] → [0.0, 1.0].
+            try:
+                a_emb = np.array(answer_sig.get('embedding', []), dtype=np.float32)
+                l_emb = np.array(lesson_sig.get('embedding', []), dtype=np.float32)
+                if a_emb.size > 0 and l_emb.size > 0:
+                    cos_raw = float(
+                        np.dot(a_emb, l_emb) /
+                        (np.linalg.norm(a_emb) * np.linalg.norm(l_emb) + 1e-8)
+                    )
+                    # Calibrated stretch: below 0.35 = off-topic (0), above 0.95 = perfect (1)
+                    LOW, HIGH = 0.35, 0.95
+                    understanding_level = float(np.clip((cos_raw - LOW) / (HIGH - LOW), 0.0, 1.0))
+                else:
+                    understanding_level = float(res['strength'])
+            except Exception:
+                understanding_level = float(res['strength'])
+
+            if understanding_level >= 0.75:
+                feedback = "Excellent resonance! Your answer aligns strongly with the core concepts."
+            elif understanding_level >= 0.50:
+                feedback = "Good understanding. Some key concepts could be elaborated further."
+            elif understanding_level >= 0.25:
+                feedback = "Partial alignment detected. Review the fundamental concepts for deeper understanding."
+            else:
+                feedback = "Low resonance with the lesson content. Consider re-reading the source material."
+
             return {
                 'success': True,
-                'understanding_level': float(res['strength']),
+                'understanding_level': understanding_level,
                 'semantic_resonance': float(res.get('semantic_score', 0)),
                 'structural_resonance': float(res.get('frequency_score', 0)),
                 'feedback': feedback,
                 'feedback_recommendations': [feedback],
-                'improvement_suggestions': []  # Could be populated from resonant nodes
+                'improvement_suggestions': []
             }
         except Exception as e:
             logger.error(f"Failed to analyze student understanding: {e}")
