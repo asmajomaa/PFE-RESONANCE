@@ -790,6 +790,9 @@ class ResonanceEngine:
                     lesson_sig = answer_sig  # Self-comparison fallback
             
             # Calculate resonance metrics
+            # Guard: if no context was resolved, fall back to self-comparison
+            if lesson_sig is None:
+                lesson_sig = answer_sig
             res = self.encoder.calculate_resonance(answer_sig, lesson_sig)
             
             feedback = (

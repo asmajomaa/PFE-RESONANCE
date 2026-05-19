@@ -650,20 +650,22 @@ async def get_quiz(node_id: str, num_questions: int = 5, node_ids: Optional[str]
     if not engine:
         raise HTTPException(status_code=503, detail="Engine not initialized")
     try:
+        target_ids: list[int] = []
         if node_ids:
-            target_ids = []
             for nid in node_ids.split(','):
-                nid = nid.strip()
                 try:
-                    target_ids.append(int(nid))
+                    target_ids.append(int(nid.strip()))
                 except ValueError:
-                    target_ids.append(nid)
+                    pass  # skip non-integer IDs — graph nodes are always ints
         else:
             try:
                 target_ids = [int(node_id)]
             except ValueError:
-                target_ids = [node_id]
-            
+                raise HTTPException(status_code=400, detail=f"Invalid node_id '{node_id}': must be an integer")
+
+        if not target_ids:
+            return {"questions": [], "material_title": "No valid nodes", "error": "No valid integer node IDs provided"}
+
         quiz_data = await engine.generate_quiz(target_ids if len(target_ids) > 1 else target_ids[0], num_questions=num_questions)
         return quiz_data
     except Exception as e:
@@ -686,20 +688,22 @@ async def get_exercises(node_id: str, num_exercises: int = 3, node_ids: Optional
     if not engine:
         raise HTTPException(status_code=503, detail="Engine not initialized")
     try:
+        target_ids: list[int] = []
         if node_ids:
-            target_ids = []
             for nid in node_ids.split(','):
-                nid = nid.strip()
                 try:
-                    target_ids.append(int(nid))
+                    target_ids.append(int(nid.strip()))
                 except ValueError:
-                    target_ids.append(nid)
+                    pass  # skip non-integer IDs — graph nodes are always ints
         else:
             try:
                 target_ids = [int(node_id)]
             except ValueError:
-                target_ids = [node_id]
-            
+                raise HTTPException(status_code=400, detail=f"Invalid node_id '{node_id}': must be an integer")
+
+        if not target_ids:
+            return {"id": node_id, "exercises": [], "error": "No valid integer node IDs provided"}
+
         exercises = await engine.generate_exercises(target_ids if len(target_ids) > 1 else target_ids[0], num_exercises=num_exercises)
         return {"id": node_id, "exercises": exercises}
     except Exception as e:
@@ -833,7 +837,7 @@ async def analyze_understanding(request: Dict[str, Any]):
     try:
         result = engine.analyze_student_understanding(
             answer=student_answer,
-            context_node_id=node_id,
+            context=node_id,
             context_text=context
         )
         return result

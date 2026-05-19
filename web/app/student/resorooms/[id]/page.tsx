@@ -181,7 +181,7 @@ export default function StudentResoroomResonancePage() {
       } catch (e) { /* ignore */ }
     }
 
-    let url = `http://localhost:8000/graph?room_id=${id}`;
+    let url = `${API_URL}/graph?room_id=${id}`;
     if (selectedFiles.size > 0) {
       const selectedIds = Array.from(selectedFiles).map(idx => files[idx as number]?.id).filter(Boolean).join(',');
       if (selectedIds) {
@@ -209,7 +209,7 @@ export default function StudentResoroomResonancePage() {
     
     const pollBroadcasts = async () => {
       try {
-        const res = await fetch('http://localhost:8000/broadcasts');
+        const res = await fetch(`${API_URL}/broadcasts`);
         const data = await res.json();
         // Filter broadcasts for this room that we haven't seen
         const roomBroadcasts = data.filter((b: any) => b.room_id === id);
@@ -261,7 +261,7 @@ export default function StudentResoroomResonancePage() {
     try {
       const selectedIds = Array.from(selectedFiles).map(idx => files[idx as number]?.id).filter(Boolean).join(',');
 
-      const res = await fetch('http://localhost:8000/chat', {
+      const res = await fetch(`${API_URL}/chat`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ 
