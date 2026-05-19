@@ -768,26 +768,14 @@ class ResonanceEngine:
                 lesson_sig = lesson_node.get('signature', lesson_node)
             elif isinstance(context, dict) and 'expected_answer' in context:
                 lesson_sig = self.encoder.encode_text(context['expected_answer'])
-            elif isinstance(context, str) or context_text:
-                lookup_text = context if isinstance(context, str) else context_text
-                if self.encoder.text_model is not None:
-                    lookup_vector = self.encoder.text_model.encode(lookup_text)
-                else:
-                    lookup_vector = self.encoder._hash_embed(lookup_text)
-                    
-                results = self.vector_db.search(lookup_vector, top_k=1)
-                if len(results) > 0:
-                    row = results.iloc[0]
-                    lesson_sig = {
-                        'embedding': row['vector'],
-                        'frequency_profile': self.encoder._simple_frequency_profile(
-                            row['vector'], 
-                            self.encoder.num_frequency_bands
-                        ),
-                        'content_type': row.get('meta_content_type', 'theory')
-                    }
-                else:
-                    lesson_sig = answer_sig  # Self-comparison fallback
+            elif context_text:
+                # context_text IS the lesson content — encode it directly.
+                # Do NOT search the vector_db: that returns stored document embeddings
+                # which use a different prefix from the query, depressing cosine scores.
+                lesson_sig = self.encoder.encode_text(context_text)
+            elif isinstance(context, str):
+                lesson_sig = self.encoder.encode_text(context)
+
             
             # Calculate resonance metrics
             # Guard: if no context was resolved, fall back to self-comparison
@@ -808,8 +796,8 @@ class ResonanceEngine:
                         np.dot(a_emb, l_emb) /
                         (np.linalg.norm(a_emb) * np.linalg.norm(l_emb) + 1e-8)
                     )
-                    # Calibrated stretch: below 0.35 = off-topic (0), above 0.95 = perfect (1)
-                    LOW, HIGH = 0.35, 0.95
+                    # Calibrated stretch: below 0.30 = off-topic (0), above 0.88 = perfect (1)
+                    LOW, HIGH = 0.30, 0.88
                     understanding_level = float(np.clip((cos_raw - LOW) / (HIGH - LOW), 0.0, 1.0))
                 else:
                     understanding_level = float(res['strength'])

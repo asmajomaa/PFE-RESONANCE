@@ -437,7 +437,7 @@ async def get_graph(room_id: Optional[str] = None, node_ids: Optional[str] = Non
         
         # Filtering logic: node_ids takes precedence for explicit user selection
         if node_ids:
-            allowed_ids = [str(n).strip() for n in node_ids.split(',')]
+            allowed_ids = [n.strip() for n in node_ids.split(',')]
             if str(node_id) not in allowed_ids:
                 continue
         elif room_id:
@@ -680,7 +680,7 @@ async def get_quiz(node_id: str, num_questions: int = 5, node_ids: Optional[str]
 @app.get("/qcm/{node_id}")
 async def get_qcm(node_id: int):
     """Alias for quiz endpoint specifically for Multiple Choice Questions."""
-    return await get_quiz(node_id, num_questions=5)
+    return await get_quiz(str(node_id), num_questions=5)
 
 @app.get("/exercises/{node_id}")
 async def get_exercises(node_id: str, num_exercises: int = 3, node_ids: Optional[str] = None):
@@ -828,17 +828,20 @@ async def analyze_understanding(request: Dict[str, Any]):
         raise HTTPException(status_code=503, detail="Engine not initialized")
     
     student_answer = request.get("answer", "")
-    node_id = request.get("node_id", 0)
-    context = request.get("context", "")
-    
+    # Default to None — 0 triggers the graph lookup path in the engine
+    # even when no node was meant to be specified.
+    node_id = request.get("node_id", None)
+    # Accept both 'context_text' and 'context' keys for flexibility
+    context_text = request.get("context_text") or request.get("context", "")
+
     if not student_answer:
         raise HTTPException(status_code=400, detail="Answer is required")
-    
+
     try:
         result = engine.analyze_student_understanding(
             answer=student_answer,
             context=node_id,
-            context_text=context
+            context_text=context_text
         )
         return result
     except Exception as e:
@@ -1034,7 +1037,7 @@ async def get_progress(student_id: str):
                 for node_id, score in roadmap.items():
                     history.append({
                         "timestamp": _time_module.time(),
-                        "node_id": str(node_id),
+                        "node_id": node_id,
                         "score": float(score) if isinstance(score, (int, float)) else 0.0
                     })
     except Exception as e:
