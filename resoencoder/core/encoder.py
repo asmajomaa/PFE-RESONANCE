@@ -85,6 +85,7 @@ class NodeSignature(BaseModel):
     
     id: str
     embedding: List[float]
+    projected_embedding: Optional[List[float]] = None
     frequency_profile: List[float]
     concept_distribution: Dict[str, float]
     difficulty: float

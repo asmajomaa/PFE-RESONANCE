@@ -52,24 +52,7 @@ except ImportError:
     SUPABASE_AVAILABLE = False
 
 
-# ─────────────────────────────────────────────────────────────────────────────
-# Local Projector Class Definition
-# ─────────────────────────────────────────────────────────────────────────────
-class ResonanceProjectorV3(torch.nn.Module):
-    """256d Residual MLP with LayerNorm — prerequisite space projector."""
-    def __init__(self, input_dim=768, output_dim=256):
-        super().__init__()
-        self.fc1    = torch.nn.Linear(input_dim, 512)
-        self.norm1  = torch.nn.LayerNorm(512)
-        self.fc2    = torch.nn.Linear(512, 256)
-        self.norm2  = torch.nn.LayerNorm(256)
-        self.res    = torch.nn.Linear(input_dim, 256)
-        self.act    = torch.nn.GELU()
-
-    def forward(self, x):
-        h = self.act(self.norm1(self.fc1(x)))
-        h = self.norm2(self.fc2(h))
-        return torch.nn.functional.normalize(h + self.res(x), dim=-1)
+from resoencoder.core.projection_networks import ResonanceProjectorV3
 
 
 # Helper to get projector model
