@@ -307,7 +307,9 @@ def ingest_document(
         for sig in signatures:
             # Use the NodeSignature numpy properties — cleaner than inline np.array()
             sem_vec  = sig.semantic_numpy          # 768d
-            proj_vec = sig.projected_numpy         # 256d (guaranteed non-None here)
+            proj_vec = sig.projected_numpy         # 256d
+            if sem_vec is None or proj_vec is None:
+                continue
 
             similar_nodes = await adapter.semantic_search(
                 query_vector=sig.embedding,
@@ -320,12 +322,8 @@ def ingest_document(
                 if cand_id == sig.id:
                     continue
 
-                cand_node = await adapter.get_concept_node(cand_id, tenant_id)
-                if not cand_node:
-                    continue
-
-                cand_sem  = np.array(cand_node.get("semantic_vector",  []), dtype=np.float32)
-                cand_proj = np.array(cand_node.get("projected_vector", []), dtype=np.float32)
+                cand_sem  = np.array(candidate.get("semantic_vector",  []), dtype=np.float32)
+                cand_proj = np.array(candidate.get("projected_vector", []), dtype=np.float32)
                 if cand_sem.size == 0 or cand_proj.size == 0:
                     continue
 
@@ -335,8 +333,8 @@ def ingest_document(
 
                 # Band proximity (same band = 1.0, max apart = 0.8)
                 try:
-                    b1 = band_list.index(sig.primary_concept)
-                    b2 = band_list.index(cand_node.get("label", ""))
+                    b1 = band_list.index(sig.primary_concept.lower())
+                    b2 = band_list.index(candidate.get("label", "").lower())
                     band_prox = 1.0 - abs(b1 - b2) / len(band_list)
                 except ValueError:
                     band_prox = 0.5  # unknown band — neutral
