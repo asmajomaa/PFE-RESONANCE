@@ -80,29 +80,113 @@ class DocumentInput(BaseModel):
         return v.strip().replace("\r\n", "\n")
 
 class NodeSignature(BaseModel):
-    """Output signature compatible with ResonanceGraphV4."""
+    """
+    Dual-vector output signature for the Resonance Knowledge Graph.
+
+    Carries two vector representations of the same content chunk:
+      - embedding          : 768d Nomic semantic vector (raw, L2-normalized)
+      - projected_embedding: 256d ResonanceProjectorV3 output (prerequisite space,
+                             None until the projector has been run)
+
+    Downstream consumers:
+      - Neo4jAdapter.upsert_concept_node  → uses both vectors
+      - Supabase pgvector table           → uses both vectors
+      - ANN graph stitching               → uses projected_embedding
+      - LLM cascade Tier-3 gating        → uses primary_concept + confidence
+    """
     model_config = ConfigDict(extra="ignore")
-    
-    id: str
-    embedding: List[float]
-    projected_embedding: Optional[List[float]] = None
-    frequency_profile: List[float]
+
+    id:                   str
+    embedding:            List[float]                 # 768d semantic
+    projected_embedding:  Optional[List[float]] = None  # 256d prerequisite space
+    frequency_profile:    List[float]
     concept_distribution: Dict[str, float]
-    difficulty: float
-    primary_concept: str
-    confidence: float
-    metadata: Dict[str, Any]
-    
+    difficulty:           float
+    primary_concept:      str
+    confidence:           float
+    metadata:             Dict[str, Any]
+
+    # ── Validators ────────────────────────────────────────────────────────
+    @field_validator("projected_embedding")
+    @classmethod
+    def validate_projected_dim(cls, v: Optional[List[float]]) -> Optional[List[float]]:
+        """Reject projected embeddings with wrong dimensionality."""
+        if v is not None and len(v) != 256:
+            raise ValueError(
+                f"projected_embedding must be 256-dimensional, got {len(v)}"
+            )
+        return v
+
+    # ── Properties ────────────────────────────────────────────────────────
+    @property
+    def has_projection(self) -> bool:
+        """True if the 256d projected embedding has been computed."""
+        return self.projected_embedding is not None
+
+    @property
+    def semantic_numpy(self) -> "np.ndarray":
+        """Primary 768d embedding as a float32 numpy array."""
+        return np.array(self.embedding, dtype=np.float32)
+
+    @property
+    def projected_numpy(self) -> "Optional[np.ndarray]":
+        """256d projected embedding as a float32 numpy array, or None."""
+        if self.projected_embedding is None:
+            return None
+        return np.array(self.projected_embedding, dtype=np.float32)
+
+    # ── Serialization helpers ──────────────────────────────────────────────
     def to_dict(self) -> Dict[str, Any]:
         return self.model_dump()
-        
-    def to_numpy(self) -> Tuple[np.ndarray, np.ndarray, Dict, float]:
+
+    def to_numpy(self) -> Tuple["np.ndarray", "np.ndarray", Dict, float]:
+        """
+        Legacy compatibility return: (semantic, freq_profile, concept_dist, confidence).
+        Use .semantic_numpy / .projected_numpy for direct vector access.
+        """
         return (
             np.array(self.embedding, dtype=np.float32),
             np.array(self.frequency_profile, dtype=np.float32),
             self.concept_distribution,
-            float(self.confidence)
+            float(self.confidence),
         )
+
+    def to_storage_dict(
+        self,
+        tenant_id: str,
+        taxonomy: str,
+        source_type: str = "text",
+    ) -> Dict[str, Any]:
+        """
+        Serialize to a flat dict ready for direct insertion into Neo4j or
+        the Supabase `resonance_nodes` table. Omits projected_embedding
+        if not yet computed so callers can safely guard on it.
+
+        Args:
+            tenant_id   : UUID of the owning teacher/organisation.
+            taxonomy    : Subject taxonomy tag (e.g. "database_systems").
+            source_type : "text" | "visual".
+        Returns:
+            Dict with all fields required by upsert_concept_node().
+        """
+        payload: Dict[str, Any] = {
+            "node_id":         self.id,
+            "tenant_id":       tenant_id,
+            "text":            self.metadata.get("text", "")[:4000],
+            "label":           self.primary_concept,
+            "taxonomy":        taxonomy,
+            "difficulty":      self.difficulty,
+            "semantic_vector": self.embedding,
+            "source_type":     source_type,
+            "confidence":      self.confidence,
+            "metadata":        {
+                k: v for k, v in self.metadata.items()
+                if k not in ("text",)  # avoid double-storing large blobs
+            },
+        }
+        if self.has_projection:
+            payload["projected_vector"] = self.projected_embedding
+        return payload
 
 class EncoderConfig(BaseModel):
     """Production configuration for the resonance encoder."""

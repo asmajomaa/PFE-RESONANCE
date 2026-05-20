@@ -55,18 +55,60 @@ except ImportError:
 from resoencoder.core.projection_networks import ResonanceProjectorV3
 
 
-# Helper to get projector model
-def load_projector(device: str) -> torch.nn.Module:
-    projector = ResonanceProjectorV3()
-    model_path = Path("models/nomic-v1.5_projector_v3.pt")
-    if model_path.exists():
+# ─────────────────────────────────────────────────────────────────────────────────
+# Constants
+# ─────────────────────────────────────────────────────────────────────────────────
+# Resolve project root regardless of the current working directory.
+# This avoids the fragile Path("models/...") pattern which breaks when
+# Celery workers are launched from different directories.
+PROJECT_ROOT: Path = Path(__file__).resolve().parent.parent.parent
+DEFAULT_CHECKPOINT: Path = PROJECT_ROOT / "models" / ResonanceProjectorV3.CHECKPOINT_FILENAME
+
+
+# ─────────────────────────────────────────────────────────────────────────────────
+# Projector loader
+# ─────────────────────────────────────────────────────────────────────────────────
+def load_projector(
+    device: str,
+    checkpoint_path: Optional[Path] = None,
+    min_accuracy: float = 0.0,  # 0.0 = accept any saved checkpoint (uninitialised allowed)
+) -> ResonanceProjectorV3:
+    """
+    Load the 256d ResonanceProjectorV3.
+
+    Priority:
+      1. `checkpoint_path` arg (if provided and exists)
+      2. DEFAULT_CHECKPOINT constant (project_root/models/*.pt)
+      3. Random-initialised weights with a WARNING (training not yet run)
+
+    Args:
+        device         : Torch device string ("cuda" | "cpu").
+        checkpoint_path: Override the default checkpoint path.
+        min_accuracy   : Accuracy gate passed to ResonanceProjectorV3.load_checkpoint().
+    Returns:
+        ResonanceProjectorV3 in eval() mode on the given device.
+    """
+    path = checkpoint_path or DEFAULT_CHECKPOINT
+    if path.exists():
         try:
-            projector.load_state_dict(torch.load(model_path, map_location=device))
-            logger.info("Loaded ResonanceProjectorV3 weights successfully.")
-        except Exception as e:
-            logger.warning(f"Failed to load projector weights: {e}. Using initialized defaults.")
+            projector = ResonanceProjectorV3.load_checkpoint(
+                str(path), device=device, min_accuracy=min_accuracy
+            )
+            logger.info("Projector loaded from checkpoint: %s", path)
+            return projector
+        except (ValueError, RuntimeError) as e:
+            logger.warning(
+                "Checkpoint load failed (%s). Falling back to random init.", e
+            )
     else:
-        logger.warning("No projector checkpoint found. Running with initialized weights.")
+        logger.warning(
+            "No projector checkpoint at %s. "
+            "Run resoencoder/training/train_projector.py first. "
+            "Using random-initialised weights.",
+            path,
+        )
+    # Fallback: random init (projector still usable, just untrained)
+    projector = ResonanceProjectorV3()
     projector.to(device)
     projector.eval()
     return projector
@@ -189,112 +231,121 @@ def ingest_document(
         except Exception as e:
             logger.warning(f"Supabase connection skipped/failed: {e}")
 
-    # 4. Process Chunks (Encoding + Projection)
+    # 4. Process Chunks: Encode → Project → Store projected vector in NodeSignature
+    # -------------------------------------------------------------------------
+    # We use projector.project_batch() which is a no-grad, device-aware helper,
+    # then wire the result back into each NodeSignature via model_copy(update={})
+    # so the rest of the pipeline has a single, self-consistent data object.
+    # -------------------------------------------------------------------------
     signatures: List[NodeSignature] = []
-    projected_embeddings = []
 
     for i, chunk in enumerate(chunks):
-        chunk_id = hashlib.sha256(f"{tenant_id}:{course_id}:{i}:{chunk[:50]}".encode()).hexdigest()[:16]
-        sig = encoder.encode_single(chunk, doc_id=chunk_id, metadata=metadata)
+        chunk_id = hashlib.sha256(
+            f"{tenant_id}:{course_id}:{i}:{chunk[:50]}".encode()
+        ).hexdigest()[:16]
+
+        # Encode 768d semantic embedding + SetFit classification
+        sig = encoder.encode_single(
+            chunk,
+            doc_id=chunk_id,
+            metadata={**metadata, "text": chunk},   # keep raw text inside metadata
+        )
+
+        # Project to 256d prerequisite space and wire back into the signature
+        proj_emb: List[float] = projector.project_batch([sig.embedding], device=device)[0]
+        sig = sig.model_copy(update={"projected_embedding": proj_emb})
+
         signatures.append(sig)
 
-        # Run 256d projection
-        emb_tensor = torch.tensor(sig.embedding, dtype=torch.float32, device=device).unsqueeze(0)
-        with torch.no_grad():
-            proj_tensor = projector(emb_tensor)
-            proj_emb = proj_tensor.squeeze(0).cpu().numpy().tolist()
-        projected_embeddings.append(proj_emb)
-
     # 5. Insert Concept Nodes into Databases
-    upserted_nodes = []
-    
-    # Run Neo4j updates in async runner (Celery runs synchronously in task context)
+    upserted_nodes: List[str] = []
+
+    # Celery tasks are synchronous; run async DB ops via asyncio runner.
     import asyncio
-    
-    async def run_db_operations():
+
+    async def run_db_operations() -> None:
         await adapter.connect()
         await adapter.create_indexes()
-        
-        # Upsert nodes to Neo4j
-        for sig, proj_emb in zip(signatures, projected_embeddings):
-            node_id = sig.id
+
+        # ─ Upsert all nodes ───────────────────────────────────────────────────────────
+        for sig in signatures:
+            # Serialise using the NodeSignature contract — includes projected_vector
+            # only if sig.has_projection (always true here, but safe to guard)
+            storage = sig.to_storage_dict(tenant_id=tenant_id, taxonomy=taxonomy)
+
             await adapter.upsert_concept_node(
-                node_id=node_id,
-                tenant_id=tenant_id,
-                text=sig.metadata.get("text", chunks[signatures.index(sig)]),
-                label=sig.primary_concept,
-                taxonomy=taxonomy,
-                difficulty=sig.difficulty,
-                semantic_vector=sig.embedding,
-                projected_vector=proj_emb,
-                extra_metadata=sig.metadata
+                node_id=storage["node_id"],
+                tenant_id=storage["tenant_id"],
+                text=storage["text"],
+                label=storage["label"],
+                taxonomy=storage["taxonomy"],
+                difficulty=storage["difficulty"],
+                semantic_vector=storage["semantic_vector"],
+                projected_vector=storage.get("projected_vector", []),
+                extra_metadata=storage.get("metadata", {}),
             )
-            
-            # Optionally upsert to Supabase
+
+            # Optional Supabase mirror
             if supabase_client:
                 try:
+                    node_uuid = str(uuid.UUID(hex=sig.id.ljust(32, "0")[:32]))
                     supabase_client.table("resonance_nodes").upsert({
-                        "id": str(uuid.UUID(hex=node_id.ljust(32, '0')[:32])),
-                        "tenant_id": tenant_id,
-                        "text": chunks[signatures.index(sig)],
-                        "label": sig.primary_concept,
-                        "difficulty": sig.difficulty,
-                        "taxonomy": taxonomy,
-                        "semantic_vector": sig.embedding,
-                        "projected_vector": proj_emb
+                        "id":               node_uuid,
+                        **{k: v for k, v in storage.items() if k != "node_id"},
                     }).execute()
                 except Exception as e:
-                    logger.warning(f"Supabase node upsert skipped/failed: {e}")
-                    
-            upserted_nodes.append(node_id)
+                    logger.warning("Supabase node upsert skipped/failed: %s", e)
 
-        # 6. Graph Stitching (Top-200 ANN Candidate Stitching)
-        calculator = ResonanceCalculatorV2(config=ResonanceConfig())
+            upserted_nodes.append(sig.id)
+
+        # ─ ANN Graph Stitching ──────────────────────────────────────────────────────────
+        # Top-200 ANN candidate lookup, then compute weighted resonance score ω
+        # for each pair. Only create edges where ω >= 0.55.
         band_list = ["fundamental", "procedural", "analytical", "applicative", "creative"]
-        
-        edges_to_create = []
-        for idx, (sig, proj_emb) in enumerate(zip(signatures, projected_embeddings)):
-            node_id = sig.id
-            
-            # Query similar concept nodes via Neo4j ANN search
+        edges_to_create: List[tuple] = []
+
+        for sig in signatures:
+            # Use the NodeSignature numpy properties — cleaner than inline np.array()
+            sem_vec  = sig.semantic_numpy          # 768d
+            proj_vec = sig.projected_numpy         # 256d (guaranteed non-None here)
+
             similar_nodes = await adapter.semantic_search(
                 query_vector=sig.embedding,
                 tenant_id=tenant_id,
-                top_k=200
+                top_k=200,
             )
-            
+
             for candidate in similar_nodes:
-                candidate_id = candidate["node_id"]
-                if candidate_id == node_id:
+                cand_id = candidate["node_id"]
+                if cand_id == sig.id:
                     continue
-                
-                # Fetch full candidate representation to compute resonance score
-                cand_node = await adapter.get_concept_node(candidate_id, tenant_id)
+
+                cand_node = await adapter.get_concept_node(cand_id, tenant_id)
                 if not cand_node:
                     continue
-                
-                cand_proj = cand_node.get("projected_vector")
-                if not cand_proj:
+
+                cand_sem  = np.array(cand_node.get("semantic_vector",  []), dtype=np.float32)
+                cand_proj = np.array(cand_node.get("projected_vector", []), dtype=np.float32)
+                if cand_sem.size == 0 or cand_proj.size == 0:
                     continue
-                
-                # Compute similarities
-                cos_sem = np.dot(sig.embedding, cand_node["semantic_vector"]) / (
-                    np.linalg.norm(sig.embedding) * np.linalg.norm(cand_node["semantic_vector"]) + 1e-10
-                )
-                cos_proj = np.dot(proj_emb, cand_proj) / (
-                    np.linalg.norm(proj_emb) * np.linalg.norm(cand_proj) + 1e-10
-                )
-                
-                # Band proximity
-                b1 = band_list.index(sig.primary_concept)
-                b2 = band_list.index(cand_node["label"])
-                band_prox = 1.0 - (abs(b1 - b2) / len(band_list))
-                
-                # Weighted resonance formula
+
+                # Cosine similarities (vectors already L2-normalised)
+                cos_sem  = float(np.dot(sem_vec,  cand_sem)  / (np.linalg.norm(sem_vec)  * np.linalg.norm(cand_sem)  + 1e-10))
+                cos_proj = float(np.dot(proj_vec, cand_proj) / (np.linalg.norm(proj_vec) * np.linalg.norm(cand_proj) + 1e-10))
+
+                # Band proximity (same band = 1.0, max apart = 0.8)
+                try:
+                    b1 = band_list.index(sig.primary_concept)
+                    b2 = band_list.index(cand_node.get("label", ""))
+                    band_prox = 1.0 - abs(b1 - b2) / len(band_list)
+                except ValueError:
+                    band_prox = 0.5  # unknown band — neutral
+
+                # Weighted resonance formula ω
                 omega = 0.45 * cos_sem + 0.45 * cos_proj + 0.10 * band_prox
-                
+
                 if omega >= 0.55:
-                    edges_to_create.append((node_id, candidate_id, float(omega)))
+                    edges_to_create.append((sig.id, cand_id, float(omega)))
 
         # Batch insert Edges
         if edges_to_create:
