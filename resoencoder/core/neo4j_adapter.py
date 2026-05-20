@@ -390,10 +390,12 @@ class Neo4jAdapter:
                 YIELD node, score
                 WHERE node.tenant_id = $tid
                 RETURN
-                    node.node_id  AS node_id,
-                    node.text     AS text,
-                    node.label    AS label,
-                    node.taxonomy AS taxonomy,
+                    node.node_id          AS node_id,
+                    node.text             AS text,
+                    node.label            AS label,
+                    node.taxonomy         AS taxonomy,
+                    node.semantic_vector  AS semantic_vector,
+                    node.projected_vector AS projected_vector,
                     score
                 ORDER BY score DESC
                 """,

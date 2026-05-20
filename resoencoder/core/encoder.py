@@ -30,9 +30,12 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 import numpy as np
 import torch
 import orjson
-from pydantic import BaseModel, Field, ConfigDict, field_validator
+from pydantic import BaseModel, Field, ConfigDict, field_validator, SecretStr
 from tqdm import tqdm
 
+from resoencoder.core.calibration import CalibrationPipelineV2
+from resoencoder.core.redis_cache import RedisCache, REDIS_AVAILABLE
+from resoencoder.etl.llm_labeler import LLMLabeler, LabelerConfig, ProviderConfig
 from .resonance_calculator import ResonanceCalculatorV2, ResonanceConfig, create_resonance_calculator
 
 # Optional: SentenceTransformers / HuggingFace
@@ -305,6 +308,16 @@ class ResonanceEncoder:
         self._tokenizer = None
         self.frequency_analyzer = frequency_analyzer
         
+        # Initialize cascade tier variables
+        self._setfit_model = None
+        self._setfit_calibration = None
+        self._cross_encoder_model = None
+        self._cross_encoder_tokenizer = None
+        self._cross_encoder_calibration = None
+        self._projector = None
+        self.redis_cache = None
+        self._llm_labeler = None
+        
         # Initialize Resonance Calculator for alignment
         from .resonance_calculator import ResonanceCalculatorV2, ResonanceConfig
         self.resonance_calculator = ResonanceCalculatorV2(config=ResonanceConfig())
@@ -339,14 +352,123 @@ class ResonanceEncoder:
                 except Exception as e:
                     logger.warning(f"Failed to load SetFit model: {e}. Falling back to baseline.")
 
+            # Load SetFit Calibration Pipeline
+            setfit_calib_path = Path("models/setfit_calibration_v1")
+            self._setfit_calibration = None
+            if setfit_calib_path.exists():
+                try:
+                    logger.info(f"Loading SetFit calibration from {setfit_calib_path}...")
+                    self._setfit_calibration = CalibrationPipelineV2(device=self.cfg.device)
+                    self._setfit_calibration.load(str(setfit_calib_path))
+                except Exception as e:
+                    logger.warning(f"Failed to load SetFit calibration: {e}")
+
+            # Load Cross-Encoder model and tokenizer
+            cross_encoder_path = Path("models/cross_encoder_resonance_v1")
+            self._cross_encoder_model = None
+            self._cross_encoder_tokenizer = None
+            if cross_encoder_path.exists():
+                try:
+                    from transformers import AutoModelForSequenceClassification, AutoTokenizer
+                    logger.info(f"Loading Cross-Encoder model from {cross_encoder_path}...")
+                    self._cross_encoder_tokenizer = AutoTokenizer.from_pretrained(str(cross_encoder_path))
+                    self._cross_encoder_model = AutoModelForSequenceClassification.from_pretrained(str(cross_encoder_path))
+                    self._cross_encoder_model.to(self.cfg.device)
+                    self._cross_encoder_model.eval()
+                except Exception as e:
+                    logger.warning(f"Failed to load Cross-Encoder model: {e}")
+
+            # Load Cross-Encoder Calibration Pipeline
+            cross_calib_path = Path("models/cross_encoder_calibration_v1")
+            self._cross_encoder_calibration = None
+            if cross_calib_path.exists():
+                try:
+                    logger.info(f"Loading Cross-Encoder calibration from {cross_calib_path}...")
+                    self._cross_encoder_calibration = CalibrationPipelineV2(device=self.cfg.device)
+                    self._cross_encoder_calibration.load(str(cross_calib_path))
+                except Exception as e:
+                    logger.warning(f"Failed to load Cross-Encoder calibration: {e}")
+
+            # Load ResonanceProjectorV3
+            projector_path = Path("models/nomic-v1.5_projector_v3.pt")
+            self._projector = None
+            if projector_path.exists():
+                try:
+                    from resoencoder.core.projection_networks import ResonanceProjectorV3
+                    logger.info(f"Loading ResonanceProjectorV3 from {projector_path}...")
+                    self._projector = ResonanceProjectorV3.load_checkpoint(
+                        str(projector_path),
+                        device=self.cfg.device,
+                        min_accuracy=0.50
+                    )
+                    self._projector.eval()
+                except Exception as e:
+                    logger.warning(f"Failed to load ResonanceProjectorV3: {e}")
+
+            # Initialize Redis Cache
+            self.redis_cache = None
+            if REDIS_AVAILABLE:
+                try:
+                    self.redis_cache = RedisCache()
+                except Exception as e:
+                    logger.warning(f"Failed to initialize Redis Cache: {e}")
+
+            # Initialize LLM Labeler
+            self._llm_labeler = None
+            # Get API keys from environment
+            api_keys = {}
+            for provider in ["gemini", "groq", "openai", "xai"]:
+                key = os.getenv(f"{provider.upper()}_API_KEY")
+                if key:
+                    api_keys[provider] = key
+
+            primary_provider = os.getenv("PRIMARY_PROVIDER", "gemini")
+            provider_configs = {}
+            for provider, key in api_keys.items():
+                model_names = {
+                    "gemini": "gemini-1.5-pro",
+                    "groq": "llama-3.1-70b-versatile",
+                    "openai": "gpt-4o-mini",
+                    "xai": "grok-beta"
+                }
+                model_name = os.getenv(f"{provider.upper()}_MODEL_NAME", model_names.get(provider, "gemini-1.5-pro"))
+                provider_configs[provider] = ProviderConfig(api_key=SecretStr(key), model_name=model_name)
+
+            if primary_provider in provider_configs:
+                try:
+                    labeler_config = LabelerConfig(
+                        primary_provider=primary_provider,
+                        provider_configs=provider_configs,
+                        temperature=0.1,
+                        max_tokens=1024,
+                        enable_pii_detection=False,
+                    )
+                    self._llm_labeler = LLMLabeler(labeler_config)
+                    logger.info(f"Initialized Tier-3 LLMLabeler with primary provider: {primary_provider}")
+                except Exception as e:
+                    logger.warning(f"Failed to initialize LLMLabeler: {e}")
+            else:
+                logger.warning("No API keys / config found for LLM labeling. Tier-3 LLM fallback will not be available.")
+
             if self.cfg.backend == "sentence_transformers":
                 if not ST_AVAILABLE:
                     raise ImportError("sentence-transformers not installed. pip install sentence-transformers")
                 
-                # If setfit loaded, use its underlying model to ensure embedding consistency
+                # Share model body only if SetFit is loaded and its dimension matches requested dimension
+                use_setfit_body = False
                 if self._setfit_model is not None:
+                    try:
+                        setfit_dim = self._setfit_model.model_body.get_sentence_embedding_dimension()
+                        if setfit_dim == self.resonance_dim:
+                            use_setfit_body = True
+                    except Exception:
+                        pass
+                
+                if use_setfit_body:
+                    logger.info("Sharing SetFit model body for text embeddings to save memory.")
                     self._model = self._setfit_model.model_body
                 else:
+                    logger.info(f"Loading separate text model: {self.cfg.model_name}")
                     self._model = SentenceTransformer(self.cfg.model_name, device=self.cfg.device, trust_remote_code=True)
                 
                 # Sync dimension
@@ -454,6 +576,197 @@ class ResonanceEncoder:
             return self._model.get_sentence_embedding_dimension()
         return self._model.config.hidden_size
     
+    def _run_async(self, coro):
+        """Safely run an async coroutine synchronously in a dedicated event loop thread."""
+        import asyncio
+        import threading
+        from concurrent.futures import Future
+
+        res = Future()
+
+        def target():
+            try:
+                new_loop = asyncio.new_event_loop()
+                asyncio.set_event_loop(new_loop)
+                val = new_loop.run_until_complete(coro)
+                new_loop.close()
+                res.set_result(val)
+            except Exception as e:
+                res.set_exception(e)
+
+        t = threading.Thread(target=target)
+        t.start()
+        t.join()
+        return res.result()
+
+    def _classify_cognitive_cascade(
+        self,
+        text: str,
+        metadata: Dict[str, Any]
+    ) -> Tuple[Dict[str, float], str, float, Dict[str, Any]]:
+        """
+        Calibrated 3-Tier Cognitive Gating Cascade:
+          - Tier 1: SetFit (calibrated threshold >= 0.90)
+          - Tier 2: Cross-Encoder (calibrated threshold >= 0.95)
+          - Tier 3: Guarded LLM (Redis cache, daily budget, fallback to Tier 2's top prediction if budget exhausted)
+        """
+        keys = ["fundamental", "procedural", "analytical", "applicative", "creative"]
+        extra_metadata = {}
+        
+        # ─────────────────────────────────────────────────────────────
+        # Tier 1: SetFit
+        # ─────────────────────────────────────────────────────────────
+        t1_probs = None
+        if hasattr(self, "_setfit_model") and self._setfit_model is not None:
+            try:
+                probs_np = np.array([float(p) for p in self._setfit_model.predict_proba([text])[0]])
+                
+                # Calibrate probabilities if calibrator is available
+                if hasattr(self, "_setfit_calibration") and self._setfit_calibration is not None:
+                    cal_probs, cal_meta = self._setfit_calibration.calibrate(probs_np.reshape(1, -1))
+                    probs_np = cal_probs[0]
+                    probs_np = np.clip(probs_np, 1e-10, None)
+                    probs_np = probs_np / probs_np.sum()
+                
+                t1_max_idx = np.argmax(probs_np)
+                t1_conf = float(probs_np[t1_max_idx])
+                
+                if t1_conf >= 0.90:
+                    concept_dist = dict(zip(keys, probs_np.tolist()))
+                    extra_metadata["routing_tier"] = "tier1_setfit"
+                    extra_metadata["calibrated"] = True
+                    return concept_dist, keys[t1_max_idx], t1_conf, extra_metadata
+                
+                t1_probs = probs_np
+            except Exception as e:
+                logger.warning(f"Tier 1 (SetFit) prediction failed: {e}")
+
+        # ─────────────────────────────────────────────────────────────
+        # Tier 2: Cross-Encoder
+        # ─────────────────────────────────────────────────────────────
+        t2_probs = None
+        t2_primary = "fundamental"
+        t2_conf = 0.0
+        
+        if hasattr(self, "_cross_encoder_model") and self._cross_encoder_model is not None:
+            try:
+                inputs = self._cross_encoder_tokenizer(
+                    [text], padding=True, truncation=True, max_length=512, return_tensors="pt"
+                ).to(self.cfg.device)
+                
+                with torch.no_grad():
+                    outputs = self._cross_encoder_model(**inputs)
+                    logits = outputs.logits.cpu().numpy()[0]
+                
+                if hasattr(self, "_cross_encoder_calibration") and self._cross_encoder_calibration is not None:
+                    cal_probs, cal_meta = self._cross_encoder_calibration.calibrate(logits.reshape(1, -1))
+                    probs_np = cal_probs[0]
+                else:
+                    exp_logits = np.exp(logits - np.max(logits))
+                    probs_np = exp_logits / exp_logits.sum()
+                
+                probs_np = np.clip(probs_np, 1e-10, None)
+                probs_np = probs_np / probs_np.sum()
+                
+                t2_max_idx = np.argmax(probs_np)
+                t2_conf = float(probs_np[t2_max_idx])
+                t2_primary = keys[t2_max_idx]
+                t2_probs = probs_np
+                
+                if t2_conf >= 0.95:
+                    concept_dist = dict(zip(keys, probs_np.tolist()))
+                    extra_metadata["routing_tier"] = "tier2_cross_encoder"
+                    extra_metadata["calibrated"] = True
+                    return concept_dist, t2_primary, t2_conf, extra_metadata
+            except Exception as e:
+                logger.warning(f"Tier 2 (Cross-Encoder) prediction failed: {e}")
+
+        # ─────────────────────────────────────────────────────────────
+        # Tier 3: Guarded LLM
+        # ─────────────────────────────────────────────────────────────
+        # Ensure Redis Cache is connected
+        if hasattr(self, "redis_cache") and self.redis_cache is not None:
+            if not self.redis_cache.available:
+                try:
+                    self._run_async(self.redis_cache.connect())
+                except Exception as e:
+                    logger.warning(f"Could not connect to Redis: {e}")
+                    
+        # Check LLM Cache
+        cached_result = None
+        if hasattr(self, "redis_cache") and self.redis_cache is not None and self.redis_cache.available:
+            try:
+                cached_result = self._run_async(self.redis_cache.get_llm_cache(text))
+            except Exception as e:
+                logger.warning(f"LLM cache lookup failed: {e}")
+                
+        if cached_result:
+            extra_metadata["routing_tier"] = "tier3_llm"
+            extra_metadata["cache_hit"] = True
+            extra_metadata["reasoning"] = cached_result.get("reasoning", "")
+            concept_dist = cached_result.get("bands", {})
+            if not concept_dist:
+                concept_dist = {k: cached_result.get(k, 0.2) for k in keys}
+            primary_concept = cached_result.get("dominant_band", keys[np.argmax([concept_dist.get(k, 0.0) for k in keys])])
+            confidence = cached_result.get("confidence", 0.95)
+            return concept_dist, primary_concept, confidence, extra_metadata
+
+        # Check and Consume Daily Budget
+        tenant_id = metadata.get("tenant_id", "default_tenant")
+        daily_limit = metadata.get("daily_limit", 100)
+        
+        has_budget = True
+        if hasattr(self, "redis_cache") and self.redis_cache is not None:
+            try:
+                has_budget = self._run_async(self.redis_cache.check_and_consume_budget(tenant_id, daily_limit))
+            except Exception as e:
+                logger.warning(f"Budget check failed: {e}")
+
+        if not has_budget:
+            # Budget exhausted: Fallback to Tier 2 prediction and flag manual review
+            extra_metadata["routing_tier"] = "tier3_llm_fallback"
+            extra_metadata["budget_exhausted"] = True
+            extra_metadata["manual_review"] = True
+            fallback_probs = t2_probs if t2_probs is not None else (t1_probs if t1_probs is not None else np.array([0.2]*5))
+            concept_dist = dict(zip(keys, fallback_probs.tolist()))
+            primary_concept = keys[np.argmax(fallback_probs)]
+            confidence = float(fallback_probs[np.argmax(fallback_probs)])
+            return concept_dist, primary_concept, confidence, extra_metadata
+
+        # Call LLMLabeler
+        if hasattr(self, "_llm_labeler") and self._llm_labeler is not None:
+            try:
+                course_data = {"text": text}
+                llm_res = self._run_async(self._llm_labeler.generate_content(course_data, "pedagogical_classification"))
+                
+                if llm_res and "labels" in llm_res:
+                    labels = llm_res["labels"]
+                    
+                    if hasattr(self, "redis_cache") and self.redis_cache is not None and self.redis_cache.available:
+                        try:
+                            self._run_async(self.redis_cache.set_llm_cache(text, labels))
+                        except Exception as e:
+                            logger.warning(f"Failed to set LLM cache: {e}")
+                            
+                    concept_dist = {k: labels.get(k, 0.2) for k in keys}
+                    primary_concept = labels.get("dominant_band", keys[np.argmax([concept_dist.get(k, 0.0) for k in keys])])
+                    confidence = labels.get("confidence", 0.95)
+                    extra_metadata["routing_tier"] = "tier3_llm"
+                    extra_metadata["reasoning"] = labels.get("reasoning", "")
+                    return concept_dist, primary_concept, confidence, extra_metadata
+            except Exception as e:
+                logger.error(f"Tier 3 LLM generation failed: {e}")
+
+        # Fallback if LLM failed
+        extra_metadata["routing_tier"] = "tier3_llm_fallback"
+        extra_metadata["llm_failed"] = True
+        extra_metadata["manual_review"] = True
+        fallback_probs = t2_probs if t2_probs is not None else (t1_probs if t1_probs is not None else np.array([0.2]*5))
+        concept_dist = dict(zip(keys, fallback_probs.tolist()))
+        primary_concept = keys[np.argmax(fallback_probs)]
+        confidence = float(fallback_probs[np.argmax(fallback_probs)])
+        return concept_dist, primary_concept, confidence, extra_metadata
+
     def encode_documents(
         self,
         documents: List[DocumentInput],
@@ -466,65 +779,66 @@ class ResonanceEncoder:
         texts = [doc.text for doc in documents]
         embeddings = self.compute_embeddings(texts, show_progress=show_progress)
         
+        # Batch project embeddings to 256d prerequisite space using ResonanceProjectorV3
+        projected_embeddings = None
+        if hasattr(self, "_projector") and self._projector is not None:
+            if embeddings.shape[1] == self._projector.input_dim:
+                try:
+                    emb_tensor = torch.tensor(embeddings, dtype=torch.float32, device=self.cfg.device)
+                    with torch.no_grad():
+                        proj_tensor = self._projector(emb_tensor)
+                    projected_embeddings = proj_tensor.cpu().numpy()
+                except Exception as e:
+                    logger.warning(f"Projector batch inference failed: {e}")
+            else:
+                logger.warning(
+                    f"Projector dimension mismatch: projector expects {self._projector.input_dim}d, "
+                    f"but embeddings are {embeddings.shape[1]}d. Skipping projection."
+                )
+        
         signatures = []
         for i, doc in enumerate(documents):
             emb = embeddings[i]
+            proj_emb = None
+            if projected_embeddings is not None:
+                proj_emb = projected_embeddings[i].tolist()
+                
+            # Classify using 3-tier cascade
+            concept_dist, primary_concept, confidence, extra_metadata = self._classify_cognitive_cascade(
+                doc.text, doc.metadata or {}
+            )
             
-            # Run through frequency analyzer if available
+            # Run through frequency analyzer for frequency profile and difficulty
             freq_profile = np.zeros(64, dtype=np.float32)
-            concept_dist = {k: 0.2 for k in ["fundamental", "procedural", "analytical", "applicative", "creative"]}
-            primary_concept = "fundamental"
-            confidence = 0.5
             difficulty = 3.0
             
-            # Priority 1: Cognitive SetFit Model (New v4 architecture)
-            if hasattr(self, "_setfit_model") and self._setfit_model is not None:
-                try:
-                    probs = self._setfit_model.predict_proba([doc.text])[0]
-                    keys = ["fundamental", "procedural", "analytical", "applicative", "creative"]
-                    # Ensure probs is a numpy array for calculation
-                    probs_np = np.array([float(p) for p in probs])
-                    concept_dist = dict(zip(keys, probs_np.tolist()))
-                    primary_concept = keys[np.argmax(probs_np)]
-                    
-                    # Calculate Confidence (based on entropy)
-                    # Lower entropy = higher confidence
-                    ent = -np.sum(probs_np * np.log2(np.clip(probs_np, 1e-10, 1.0)))
-                    max_ent = np.log2(len(keys))
-                    confidence = float(1.0 - (ent / max_ent))
-                except Exception as e:
-                    logger.warning(f"SetFit classification failed: {e}")
-            
-            # Priority 2: Legacy Frequency Analyzer
-            elif self.frequency_analyzer is not None:
+            if self.frequency_analyzer is not None:
                 try:
                     with torch.no_grad():
                         emb_tensor = torch.tensor(emb, dtype=torch.float32, device=self.frequency_analyzer.cfg.device).unsqueeze(0)
                         out = self.frequency_analyzer(emb_tensor)
                         freq_profile = out["band_distribution"].squeeze(0).cpu().numpy()
-                        concept_dist = {k: float(v) for k, v in zip(self.frequency_analyzer.concept_names, out["concept_distribution"].squeeze(0).cpu().numpy())}
                         difficulty = float(out["difficulty"].item())
-                        primary_concept = out["primary_concept"]
-                        confidence = 0.8  # Legacy baseline
                 except Exception as e:
                     logger.warning(f"Frequency analysis failed for doc {doc.id}: {e}")
-            
-            # Fallback: Equal distribution
             else:
-                keys = ["fundamental", "procedural", "analytical", "applicative", "creative"]
-                concept_dist = {k: 0.2 for k in keys}
-                primary_concept = "fundamental"
-                confidence = 0.0
+                freq_profile = self._simple_frequency_profile(emb)
 
             sig = NodeSignature(
                 id=doc.id or hashlib.sha256(doc.text.encode()).hexdigest()[:12],
                 embedding=emb.tolist(),
+                projected_embedding=proj_emb,
                 frequency_profile=freq_profile.tolist(),
                 concept_distribution=concept_dist,
                 difficulty=difficulty,
                 primary_concept=primary_concept,
                 confidence=confidence,
-                metadata={**(doc.metadata or {}), "encoded_at": time.time(), "model": self.cfg.model_name}
+                metadata={
+                    **(doc.metadata or {}),
+                    "encoded_at": time.time(),
+                    "model": self.cfg.model_name,
+                    **extra_metadata
+                }
             )
             signatures.append(sig)
             
