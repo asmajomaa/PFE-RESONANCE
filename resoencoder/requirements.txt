@@ -40,6 +40,15 @@ opentelemetry-exporter-otlp
 datasets
 scikit-learn
 transformers
+opencv-python-headless
+clip-anytorch
+python-dotenv
+
+# Async, Graph, and Cache Dependencies
+neo4j
+redis
+celery
+nest_asyncio
 
 # Production-Grade ETL & Governance
 dvc
@@ -48,6 +57,3 @@ datasketch
 presidio-analyzer
 presidio-anonymizer
 spacy
-opencv-python-headless
-clip-anytorch
-python-dotenv
