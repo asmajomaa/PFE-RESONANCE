@@ -1093,7 +1093,21 @@ REQUIRED JSON STRUCTURE:
         # --- Agentic RAG Loop ---
         if self._orchestrator:
             self.logger.info(f"Initiating Agentic Orchestration for exam: {request_id}")
-            agent_result = await self._orchestrator.reason(f"Generate an integrated exam for {course_name} covering concepts: {concepts}")
+            has_visuals = False
+            for c in concepts:
+                if isinstance(c, dict):
+                    if c.get('source_type') == 'visual':
+                        has_visuals = True
+                        break
+                    meta = c.get('metadata')
+                    if isinstance(meta, dict) and meta.get('source_type') == 'visual':
+                        has_visuals = True
+                        break
+            
+            agent_result = await self._orchestrator.reason(
+                f"Generate an integrated exam for {course_name} covering concepts: {concepts}",
+                has_visuals=has_visuals
+            )
             if "error" not in agent_result:
                 # If the agent returned a structured synthesis, we bypass the standard flow
                 # We expect the agent to eventually call generate_exam with evidence, 

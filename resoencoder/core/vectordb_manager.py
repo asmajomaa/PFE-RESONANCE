@@ -315,7 +315,7 @@ class FAISSParquetBackend:
         vectors = np.array([r["vector"] for r in records], dtype=np.float32)
         # Normalize for cosine via inner product
         faiss.normalize_L2(vectors)
-        self.index.add(np.ascontiguousarray(vectors))
+        self.index.add(np.ascontiguousarray(vectors))  # type: ignore
         faiss.write_index(self.index, str(self.index_path))
         
         # Append to parquet
@@ -335,19 +335,39 @@ class FAISSParquetBackend:
         k = max(1, int(top_k))
         q = np.require(query_vector, dtype=np.float32, requirements=['C', 'A']).reshape(1, -1)
         faiss.normalize_L2(q)
-        scores, ids = self.index.search(q, k)
+        scores, ids = self.index.search(q, k)  # type: ignore
         
         import pandas as pd
         df = pd.read_parquet(self.parquet_path)
-        results = df.iloc[ids[0]].copy()
+        results = df.iloc[ids[0]].copy()  # type: ignore
         results["resonance_strength"] = scores[0]
         return results.to_dict(orient="records")
         
     async def delete(self, filter_str: str) -> int: return 0  # FAISS doesn't support delete
     async def create_index(self, **kwargs) -> bool: return True
-    async def count(self) -> int: return self.index.ntotal
-    async def stats(self) -> Dict[str, Any]: return {"backend": "faiss_parquet", "rows": self.index.ntotal, "dim": self.dim}
-    async def close(self): pass
+    async def count(self) -> int: return int(self.index.ntotal)  # type: ignore
+    async def stats(self) -> Dict[str, Any]: return {"backend": "faiss_parquet", "rows": int(self.index.ntotal), "dim": self.dim}  # type: ignore
+    async def drop_table(self, table_name: str) -> None:
+        """Drop the FAISS index and Parquet files for the table."""
+        if self.parquet_path.exists():
+            os.remove(self.parquet_path)
+        if self.index_path.exists():
+            os.remove(self.index_path)
+        self.index = faiss.IndexFlatIP(self.dim)
+    async def initialize_table(self) -> None:
+        """Noop for initialization since local files load dynamically."""
+        pass
+    async def get_by_id(self, record_id: str) -> Optional[Dict[str, Any]]:
+        """Fetch a record by its unique ID."""
+        import pandas as pd
+        if not self.parquet_path.exists():
+            return None
+        df = pd.read_parquet(self.parquet_path)
+        matched = df[df["id"] == record_id]
+        if matched.empty:
+            return None
+        return matched.iloc[0].to_dict()
+    async def close(self) -> None: pass
 
     def open_table(self, table_name: str):
         """Compatibility for engine.py sync."""
@@ -460,8 +480,12 @@ class VectorDBManager:
         """Background task to batch writes to VectorDB."""
         last_flush = time.monotonic()
         while True:
+            queue = self._write_queue
+            if queue is None:
+                await asyncio.sleep(self.flush_interval)
+                continue
             try:
-                record = await asyncio.wait_for(self._write_queue.get(), timeout=self.flush_interval)
+                record = await asyncio.wait_for(queue.get(), timeout=self.flush_interval)
                 self._write_buffer.append(record)
             except asyncio.TimeoutError:
                 pass
@@ -471,8 +495,11 @@ class VectorDBManager:
                 async with self._lock:
                     if not self._write_buffer:
                         continue
+                    backend = self._backend
+                    if backend is None:
+                        continue
                     try:
-                        await self._backend.add(self._write_buffer)
+                        await backend.add(self._write_buffer)
                         self._metrics["ingested"] += len(self._write_buffer)
                         self._write_buffer.clear()
                         last_flush = now
@@ -488,8 +515,11 @@ class VectorDBManager:
         valid = []
         for r in records:
             try:
-                rec = VectorRecord(**r) if validate else r
-                valid.append(rec.to_arrow_dict() if validate else r)
+                if validate:
+                    rec = VectorRecord(**r)
+                    valid.append(rec.to_arrow_dict())
+                else:
+                    valid.append(r)
             except ValidationError as e:
                 logger.warning("Record skipped: %s", e)
                 
@@ -511,22 +541,34 @@ class VectorDBManager:
         filter_str = filters.build() if isinstance(filters, FilterBuilder) else filters
         self._metrics["searches"] += 1
         
+        backend = self._backend
+        if backend is None:
+            raise RuntimeError("Database manager is not initialized.")
         async with self._lock:
-            return await self._backend.search(q, top_k, filter_str)
+            return await backend.search(q, top_k, filter_str)
             
     async def get_by_id(self, record_id: Union[int, str]) -> Optional[Dict[str, Any]]:
         """Thread-safe retrieval of a single record by ID."""
+        backend = self._backend
+        if backend is None:
+            raise RuntimeError("Database manager is not initialized.")
         rid = str(record_id)
         async with self._lock:
-            return await self._backend.get_by_id(rid)
+            return await backend.get_by_id(rid)
 
     async def create_index(self, **kwargs) -> bool:
+        backend = self._backend
+        if backend is None:
+            raise RuntimeError("Database manager is not initialized.")
         async with self._lock:
-            return await self._backend.create_index(**kwargs)
+            return await backend.create_index(**kwargs)
             
     async def stats(self) -> Dict[str, Any]:
+        backend = self._backend
+        if backend is None:
+            raise RuntimeError("Database manager is not initialized.")
         async with self._lock:
-            base = await self._backend.stats()
+            base = await backend.stats()
             base.update(self._metrics)
             return base
             
@@ -545,15 +587,19 @@ class VectorDBManager:
             
     async def create_rag_index(self, table_name: str, records: List[Dict[str, Any]]) -> int:
         """High-level method to initialize a pedagogical RAG reference index."""
-        if hasattr(self._backend, 'create_rag_index'):
+        backend = self._backend
+        if backend is not None and hasattr(backend, 'create_rag_index'):
             async with self._lock:
-                return await self._backend.create_rag_index(table_name, records)
+                return await backend.create_rag_index(table_name, records)
         return 0
         
     async def health_check(self) -> Dict[str, Any]:
         """Non-mutating health check."""
+        backend = self._backend
+        if backend is None:
+            return {"healthy": False, "error": "Database manager is not initialized."}
         try:
-            count = await self._backend.count()
+            count = await backend.count()
             return {"healthy": True, "rows": count, "backend": self.backend_type}
         except Exception as e:
             return {"healthy": False, "error": str(e)}
@@ -564,9 +610,12 @@ class VectorDBManager:
             return
         while not self._write_queue.empty():
             self._write_buffer.append(self._write_queue.get_nowait())
+        backend = self._backend
+        if backend is None:
+            raise RuntimeError("Database manager is not initialized.")
         async with self._lock:
             if self._write_buffer:
-                await self._backend.add(self._write_buffer)
+                await backend.add(self._write_buffer)
                 self._metrics["ingested"] += len(self._write_buffer)
                 self._write_buffer.clear()
                 
@@ -609,12 +658,15 @@ class VectorDBManager:
         """Synchronous search wrapper that returns a pandas DataFrame."""
         self._ensure_initialized()
         import pandas as pd
+        backend = self._backend
+        if backend is None:
+            raise RuntimeError("Database manager is not initialized.")
         def _run_search():
             try:
                 loop = asyncio.get_event_loop()
-                return loop.run_until_complete(self._backend.search(query_vector, top_k, filters))
+                return loop.run_until_complete(backend.search(query_vector, top_k, filters))
             except RuntimeError:
-                return asyncio.run(self._backend.search(query_vector, top_k, filters))
+                return asyncio.run(backend.search(query_vector, top_k, filters))
         
         results = _run_search()
         return pd.DataFrame(results)
@@ -649,7 +701,7 @@ class VectorDBManager:
                 {
                     "id": row["id"],
                     "text": row["text"],
-                    "metadata": {k.replace("meta_", ""): v for k, v in row.items() if k.startswith("meta_")}
+                    "metadata": {str(k).replace("meta_", ""): v for k, v in row.items() if str(k).startswith("meta_")}
                 }
                 for _, row in df.iterrows()
             ]

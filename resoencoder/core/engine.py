@@ -1335,9 +1335,30 @@ class ResonanceEngine:
                     context_block = "\n\n---\n\n".join(context_texts)
                     message = f"Please use the following context from the selected files to answer the user's question:\n\n{context_block}\n\nUser Question: {message}"
                     
+            # Detect if the session/graph contains visual sources (either from selected nodes or globally in the graph)
+            has_visuals = False
+            if node_ids:
+                allowed_ids = [str(n).strip() for n in node_ids.split(',') if n.strip()]
+                for nid in allowed_ids:
+                    try:
+                        node_data = self.graph.get_node(int(nid))
+                        if node_data:
+                            meta = node_data.get('metadata', {})
+                            if meta.get('source_type') == 'visual' or node_data.get('source_type') == 'visual':
+                                has_visuals = True
+                                break
+                    except ValueError:
+                        pass
+            else:
+                for node_id, data in self.graph.graph.nodes(data=True):
+                    meta = data.get('metadata', {})
+                    if meta.get('source_type') == 'visual' or data.get('source_type') == 'visual':
+                        has_visuals = True
+                        break
+
             # We use a context capture to track which nodes the agent actually looked at
             self.orchestrator.memory = [] # Reset memory for fresh reasoning
-            response = await self.orchestrator.reason(message)
+            response = await self.orchestrator.reason(message, has_visuals=has_visuals)
             
             # Extract nodes from the agent's memory (where tool results are stored)
             nodes_referenced = []
@@ -1482,7 +1503,7 @@ class ResonanceEngine:
         # Find best matching node for context
         results = self.query(concept, top_k=1)
         node_id = int(results[0]['node_id']) if results else 0
-        return self.generate_quiz(node_id, num_questions=3)
+        return await self.generate_quiz(node_id, num_questions=3)
 
     async def _agent_tool_visual_analyze(self, image_url: str) -> str:
         """Real tool for agent to analyze an image/diagram and generate a LaTeX description."""

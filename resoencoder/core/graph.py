@@ -24,8 +24,7 @@ import logging
 import tempfile
 import shutil
 from typing import List, Dict, Any, Optional, Tuple, Union
-from pydantic import BaseModel, Field, ConfigDict
-from .encoder import NodeSignature
+from .encoder import NodeSignature as EncoderSignature
 from .storage import storage # Hardened Binary Storage
 import torch
 import networkx as nx
@@ -203,7 +202,6 @@ class ResonanceGraph:
         self.edges = {}
         self.index = self._build_faiss_index()
         self._faiss_trained = False
-        self._lock = threading.Lock()
         
         # Incremental NetworkX Cache
         self._nx_graph = nx.DiGraph()
@@ -256,7 +254,7 @@ class ResonanceGraph:
             
             if len(self.embeddings) > 0 and len(candidate_embs) > 0:
                 candidate_matrix = np.vstack(candidate_embs).astype(np.float32)
-                scores, indices = self.index.search(candidate_matrix, 1)
+                scores, indices = self.index.search(candidate_matrix, 1)  # type: ignore
                 
                 for i, (sig, score, idx) in enumerate(zip(signatures, scores, indices)):
                     # Cosine similarity threshold for near-duplicate
@@ -298,12 +296,12 @@ class ResonanceGraph:
             # Train IVF if needed
             if self.config.index_type == "ivf" and not self._faiss_trained:
                 if len(self.embeddings) >= self.config.nlist:
-                    self.index.train(emb_matrix)
+                    self.index.train(emb_matrix)  # type: ignore
                     self._faiss_trained = True
                 else:
                     logger.warning("IVF index not trained yet: insufficient data")
                     
-            self.index.add(emb_matrix)
+            self.index.add(emb_matrix)  # type: ignore
             
             # Binary Storage Sync (Hardened Phase 1)
             storage.add_nodes([{
@@ -369,7 +367,7 @@ class ResonanceGraph:
         new_embs = np.vstack([self.embeddings[i] for i in new_ids]).astype(np.float32)
         k = min(self.config.max_neighbors + 1, len(self.embeddings))
         
-        scores, indices = self.index.search(new_embs, k)
+        scores, indices = self.index.search(new_embs, k)  # type: ignore
         
         for i, node_id in enumerate(new_ids):
             for score, neighbor_id in zip(scores[i], indices[i]):
@@ -409,7 +407,7 @@ class ResonanceGraph:
             if k == 0:
                 return []
                 
-            scores, indices = self.index.search(emb_norm, k)
+            scores, indices = self.index.search(emb_norm, k)  # type: ignore
             
             results = []
             for score, idx in zip(scores[0], indices[0]):
@@ -481,7 +479,7 @@ class ResonanceGraph:
     # =========================================================
     def save(self, directory: Optional[Path] = None):
         """Atomically save graph state to disk."""
-        save_dir = directory or self.config.save_dir
+        save_dir = Path(directory or self.config.save_dir)
         save_dir.mkdir(parents=True, exist_ok=True)
         
         with self._lock:
@@ -525,9 +523,9 @@ class ResonanceGraph:
                 raise
     
     @classmethod
-    def load(cls, directory: Path) -> "ResonanceGraph":
+    def load(cls, directory: Union[str, Path]) -> "ResonanceGraph":
         """Load graph state from disk."""
-        active_dir = directory / "active"
+        active_dir = Path(directory) / "active"
         if not active_dir.exists():
             raise FileNotFoundError(f"No active graph state found at {active_dir}")
             
@@ -653,12 +651,12 @@ class ResonanceGraph:
         try:
             centrality = nx.eigenvector_centrality_numpy(self.graph, weight='strength')
             sorted_nodes = sorted(centrality.items(), key=lambda x: x[1], reverse=True)
-            return sorted_nodes[:top_k]
+            return [(int(k), float(v)) for k, v in sorted_nodes[:top_k]]
         except:
             # Fallback to degree centrality
             degrees = {n: self.graph.degree(n, weight='strength') for n in self.graph.nodes()}
             sorted_nodes = sorted(degrees.items(), key=lambda x: x[1], reverse=True)
-            return sorted_nodes[:top_k]
+            return [(int(k), float(v)) for k, v in sorted_nodes[:top_k]]
 
     def get_statistics(self) -> Dict[str, Any]:
         """Alias for stats() with compatible return type."""

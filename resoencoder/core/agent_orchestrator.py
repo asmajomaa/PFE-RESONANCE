@@ -13,9 +13,12 @@ import logging
 import json
 import re
 import time
+import os
 from typing import Any, Dict, List, Optional, Callable
 from dataclasses import dataclass, field
 import asyncio
+
+VISUAL_ENABLED = os.getenv("RESONANCE_VISUAL_ENABLED", "true").lower() != "false"
 
 @dataclass
 class Tool:
@@ -73,14 +76,21 @@ class PedagogicalOrchestrator:
         return await self.generator.generate_exam(concept, difficulty=7.0)
 
     # --- ReAct Logic ---
-    async def reason(self, task: str, max_hops: int = 5) -> Dict[str, Any]:
+    async def reason(self, task: str, max_hops: int = 5, has_visuals: bool = True) -> Dict[str, Any]:
         """Execute the ReAct loop: Thought -> Action -> Observation."""
+        # Dynamic tool filtering based on actual visuals and global enable flag
+        active_tools = {}
+        for k, v in self.tools.items():
+            if k == "VisualAnalyze" and (not has_visuals or not VISUAL_ENABLED):
+                continue
+            active_tools[k] = v.description
+
         system_prompt = f"""
 SYSTEM: You are the Resonance Pedagogical Orchestrator. 
 GOAL: Solve the user's task by breaking it down and using tools.
 
 AVAILABLE TOOLS:
-{json.dumps({k: v.description for k, v in self.tools.items()}, indent=2)}
+{json.dumps(active_tools, indent=2)}
 
 FORMAT:
 Thought: Describe what you need to do.

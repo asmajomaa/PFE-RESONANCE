@@ -126,8 +126,24 @@ class Neo4jAdapter:
         logger.info("Neo4j schema indexes created.")
 
     # ─────────────────────────────────────────────────────────────────────────
-    # Node operations
-    # ─────────────────────────────────────────────────────────────────────────
+    async def course_has_visuals(self, tenant_id: str, course_id: str) -> bool:
+        """Check if any Concept nodes in a course are marked as visual."""
+        if not NEO4J_AVAILABLE or self._driver is None:
+            return False
+        try:
+            async with self._session() as session:
+                result = await session.run(
+                    "MATCH (n:Concept {tenant_id: $tid, course_id: $cid, source_type: 'visual'}) "
+                    "RETURN count(n) AS cnt",
+                    tid=tenant_id, cid=course_id
+                )
+                record = await result.single()
+                if record:
+                    return record["cnt"] > 0
+                return False
+        except Exception as e:
+            logger.warning(f"Error checking course_has_visuals: {e}")
+            return False
 
     async def upsert_concept_node(
         self,

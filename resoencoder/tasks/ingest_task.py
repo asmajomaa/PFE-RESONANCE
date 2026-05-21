@@ -26,6 +26,8 @@ from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 import torch
 
+VISUAL_ENABLED = os.getenv("RESONANCE_VISUAL_ENABLED", "true").lower() != "false"
+
 # Ensure project root is on Python path
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
@@ -215,6 +217,22 @@ def ingest_document(
     chunks = chunk_text(full_text, max_tokens=500)
     logger.info(f"Document split into {len(chunks)} conceptual chunks.")
 
+    # 2.5 Extract Visual blocks and dynamically load VLM with graceful degradation
+    visual_blocks = [b for b in blocks if b["type"] == "image"]
+    has_visuals = len(visual_blocks) > 0
+    vlm = None
+
+    if VISUAL_ENABLED and has_visuals:
+        try:
+            logger.info("Initializing VLM for visual block captioning...")
+            # Simulate or call actual VLM loading
+            # If Qwen2.5-VL or other model is implemented, load here. For now, try loading fallback.
+            raise NotImplementedError("VLM loader not found in active dependencies.")
+        except Exception as e:
+            logger.error("VLM unavailable, skipping diagram interpretation: %s", e)
+            logger.warning("Uploaded document contains images, but VLM is not loaded; visual nodes will be skipped/omitted.")
+            vlm = None
+
     # 3. Setup Models & Adapters
     device = "cuda" if torch.cuda.is_available() else "cpu"
     encoder = ResonanceEncoder(device=device)
@@ -232,12 +250,7 @@ def ingest_document(
             logger.warning(f"Supabase connection skipped/failed: {e}")
 
     # 4. Process Chunks: Encode → Project → Store projected vector in NodeSignature
-    # -------------------------------------------------------------------------
-    # We use projector.project_batch() which is a no-grad, device-aware helper,
-    # then wire the result back into each NodeSignature via model_copy(update={})
-    # so the rest of the pipeline has a single, self-consistent data object.
-    # -------------------------------------------------------------------------
-    signatures: List[NodeSignature] = []
+    signatures_with_types: List[Tuple[NodeSignature, str]] = []
 
     for i, chunk in enumerate(chunks):
         chunk_id = hashlib.sha256(
@@ -248,14 +261,37 @@ def ingest_document(
         sig = encoder.encode_single(
             chunk,
             doc_id=chunk_id,
-            metadata={**metadata, "text": chunk},   # keep raw text inside metadata
+            metadata={**metadata, "text": chunk, "source_type": "text"},   # keep raw text inside metadata
         )
 
         # Project to 256d prerequisite space and wire back into the signature
         proj_emb: List[float] = projector.project_batch([sig.embedding], device=device)[0]
         sig = sig.model_copy(update={"projected_embedding": proj_emb})
 
-        signatures.append(sig)
+        signatures_with_types.append((sig, "text"))
+
+    # Process captioned visual blocks if VLM was loaded successfully
+    if vlm and visual_blocks:
+        for i, vis_block in enumerate(visual_blocks):
+            try:
+                # Capture generated caption
+                caption = f"Visual Diagram on page {vis_block.get('page', 1)}: [Caption Placeholder]"
+                vis_id = hashlib.sha256(
+                    f"{tenant_id}:{course_id}:vis:{i}:{caption[:50]}".encode()
+                ).hexdigest()[:16]
+                
+                sig = encoder.encode_single(
+                    caption,
+                    doc_id=vis_id,
+                    metadata={**metadata, "text": caption, "source_type": "visual"},
+                )
+                
+                proj_emb = projector.project_batch([sig.embedding], device=device)[0]
+                sig = sig.model_copy(update={"projected_embedding": proj_emb})
+                
+                signatures_with_types.append((sig, "visual"))
+            except Exception as e:
+                logger.error(f"Failed to process visual block {i}: {e}")
 
     # 5. Insert Concept Nodes into Databases
     upserted_nodes: List[str] = []
@@ -268,10 +304,9 @@ def ingest_document(
         await adapter.create_indexes()
 
         # ─ Upsert all nodes ───────────────────────────────────────────────────────────
-        for sig in signatures:
+        for sig, src_type in signatures_with_types:
             # Serialise using the NodeSignature contract — includes projected_vector
-            # only if sig.has_projection (always true here, but safe to guard)
-            storage = sig.to_storage_dict(tenant_id=tenant_id, taxonomy=taxonomy)
+            storage = sig.to_storage_dict(tenant_id=tenant_id, taxonomy=taxonomy, source_type=src_type)
 
             await adapter.upsert_concept_node(
                 node_id=storage["node_id"],
@@ -282,6 +317,7 @@ def ingest_document(
                 difficulty=storage["difficulty"],
                 semantic_vector=storage["semantic_vector"],
                 projected_vector=storage.get("projected_vector", []),
+                source_type=src_type,
                 extra_metadata=storage.get("metadata", {}),
             )
 
@@ -304,7 +340,7 @@ def ingest_document(
         band_list = ["fundamental", "procedural", "analytical", "applicative", "creative"]
         edges_to_create: List[tuple] = []
 
-        for sig in signatures:
+        for sig, src_type in signatures_with_types:
             # Use the NodeSignature numpy properties — cleaner than inline np.array()
             sem_vec  = sig.semantic_numpy          # 768d
             proj_vec = sig.projected_numpy         # 256d
@@ -363,8 +399,12 @@ def ingest_document(
                     .execute()
                 
                 next_version = 1
-                if resp.data:
-                    next_version = resp.data[0]["version"] + 1
+                if resp.data and len(resp.data) > 0:
+                    first_row = resp.data[0]
+                    if isinstance(first_row, dict):
+                        version_val = first_row.get("version")
+                        if isinstance(version_val, (int, float)):
+                            next_version = int(version_val) + 1
                     
                 supabase_client.table("graph_snapshots").insert({
                     "tenant_id": tenant_id,

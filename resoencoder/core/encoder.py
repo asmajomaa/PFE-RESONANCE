@@ -456,36 +456,38 @@ class ResonanceEncoder:
                 
                 # Share model body only if SetFit is loaded and its dimension matches requested dimension
                 use_setfit_body = False
-                if self._setfit_model is not None:
+                setfit_model = self._setfit_model
+                if setfit_model is not None:
                     try:
-                        setfit_dim = self._setfit_model.model_body.get_sentence_embedding_dimension()
+                        setfit_dim = setfit_model.model_body.get_sentence_embedding_dimension()
                         if setfit_dim == self.resonance_dim:
                             use_setfit_body = True
                     except Exception:
                         pass
                 
-                if use_setfit_body:
+                if use_setfit_body and setfit_model is not None:
                     logger.info("Sharing SetFit model body for text embeddings to save memory.")
-                    self._model = self._setfit_model.model_body
+                    self._model = setfit_model.model_body
                 else:
                     logger.info(f"Loading separate text model: {self.cfg.model_name}")
                     self._model = SentenceTransformer(self.cfg.model_name, device=self.cfg.device, trust_remote_code=True)
                 
                 # Sync dimension
                 model_dim = self._model.get_sentence_embedding_dimension()
-                if model_dim != self.resonance_dim:
+                if model_dim is not None and model_dim != self.resonance_dim:
                     logger.warning(f"Dimension mismatch: Config requested {self.resonance_dim}, but model has {model_dim}. Syncing.")
                     self.resonance_dim = model_dim
             else:
                 if not HF_AVAILABLE:
                     raise ImportError("transformers not installed. pip install transformers torch")
+                from transformers import AutoModel, AutoTokenizer
                 self._tokenizer = AutoTokenizer.from_pretrained(self.cfg.model_name)
                 self._model = AutoModel.from_pretrained(self.cfg.model_name).to(self.cfg.device)
                 self._model.eval()
                 
                 # Sync dimension for HF
                 model_dim = self._model.config.hidden_size
-                if model_dim != self.resonance_dim:
+                if model_dim is not None and model_dim != self.resonance_dim:
                     logger.warning(f"Dimension mismatch (HF): Config requested {self.resonance_dim}, but model has {model_dim}. Syncing.")
                     self.resonance_dim = model_dim
                 
@@ -497,6 +499,10 @@ class ResonanceEncoder:
             
     def _encode_batch_hf(self, texts: List[str]) -> np.ndarray:
         """HuggingFace backend batch encoding with mean pooling."""
+        if self._tokenizer is None:
+            raise ValueError("Tokenizer is not initialized. HuggingFace backend must be loaded.")
+        if self._model is None:
+            raise ValueError("Model is not loaded. HuggingFace backend must be loaded.")
         inputs = self._tokenizer(texts, padding=True, truncation=True, max_length=512, return_tensors="pt").to(self.cfg.device)
         with torch.no_grad():
             outputs = self._model(**inputs)
@@ -507,6 +513,8 @@ class ResonanceEncoder:
     
     def _encode_batch_st(self, texts: List[str]) -> np.ndarray:
         """SentenceTransformers backend batch encoding."""
+        if self._model is None:
+            raise ValueError("SentenceTransformer model is not loaded.")
         return self._model.encode(texts, batch_size=self.cfg.batch_size, show_progress_bar=False, normalize_embeddings=self.cfg.normalize_embeddings)
     
     def compute_embeddings(self, texts: List[str], show_progress: bool = True, batch_size: Optional[int] = None) -> np.ndarray:
@@ -517,7 +525,7 @@ class ResonanceEncoder:
         if not texts:
             return np.empty((0, self._get_dim()))
             
-        results = [None] * len(texts)
+        results: List[Optional[np.ndarray]] = [None] * len(texts)
         missing_indices = []
         
         # Cache lookup
@@ -562,7 +570,8 @@ class ResonanceEncoder:
             if self.cfg.device.startswith("cuda"):
                 torch.cuda.empty_cache()
                 
-        return np.vstack(results)
+        valid_results = [r for r in results if r is not None]
+        return np.vstack(valid_results)
     
     def encode_single(self, text: str) -> Any:
         """Encode a single text and return a signature-like object."""
@@ -572,9 +581,17 @@ class ResonanceEncoder:
 
     def _get_dim(self) -> int:
         """Get embedding dimension safely."""
+        if self._model is None:
+            return self.resonance_dim
         if self.cfg.backend == "sentence_transformers":
-            return self._model.get_sentence_embedding_dimension()
-        return self._model.config.hidden_size
+            dim = self._model.get_sentence_embedding_dimension()
+            return dim if dim is not None else self.resonance_dim
+        config = getattr(self._model, "config", None)
+        if config is not None:
+            hidden_size = getattr(config, "hidden_size", None)
+            if hidden_size is not None:
+                return int(hidden_size)
+        return self.resonance_dim
     
     def _run_async(self, coro):
         """Safely run an async coroutine synchronously in a dedicated event loop thread."""
@@ -648,7 +665,8 @@ class ResonanceEncoder:
         t2_primary = "fundamental"
         t2_conf = 0.0
         
-        if hasattr(self, "_cross_encoder_model") and self._cross_encoder_model is not None:
+        if (hasattr(self, "_cross_encoder_model") and self._cross_encoder_model is not None
+                and hasattr(self, "_cross_encoder_tokenizer") and self._cross_encoder_tokenizer is not None):
             try:
                 inputs = self._cross_encoder_tokenizer(
                     [text], padding=True, truncation=True, max_length=512, return_tensors="pt"
@@ -815,7 +833,7 @@ class ResonanceEncoder:
             if self.frequency_analyzer is not None:
                 try:
                     with torch.no_grad():
-                        emb_tensor = torch.tensor(emb, dtype=torch.float32, device=self.frequency_analyzer.cfg.device).unsqueeze(0)
+                        emb_tensor = torch.tensor(emb, dtype=torch.float32, device=str(self.frequency_analyzer.cfg.device)).unsqueeze(0)
                         out = self.frequency_analyzer(emb_tensor)
                         freq_profile = out["band_distribution"].squeeze(0).cpu().numpy()
                         difficulty = float(out["difficulty"].item())
