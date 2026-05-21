@@ -177,10 +177,16 @@ class ResonanceEngine:
         # Link real engine tools to the orchestrator
         self.orchestrator.tools["SearchGraph"].func = self._agent_tool_search_graph
         self.orchestrator.tools["SynthesizeLesson"].func = self._agent_tool_synthesize_lesson
+        self.orchestrator.tools["VisualAnalyze"].func = self._agent_tool_visual_analyze
         
         # 8. Initialize Mastery Manager (Supabase Sync)
         print("\n8. Initializing Mastery Sync...")
         self.mastery = MasteryManager()
+        
+        # 9. Initialize Quality Auditor (Score Audit Loop)
+        print("\n9. Initializing Quality Auditor...")
+        from .quality_auditor import QualityAuditor
+        self.quality_auditor = QualityAuditor(score_threshold=0.70)
         
         print("\n" + "=" * 70)
         print("  ENGINE READY")
@@ -197,6 +203,11 @@ class ResonanceEngine:
         """Async initialization for VectorDB and other async components."""
         await self.vector_db.initialize()
         logger.info("Resonance Engine async components initialized.")
+
+    def run_quality_audit(self) -> Dict[str, Any]:
+        """Run quality audit on the active graph and update metrics."""
+        logger.info("Running real-time resonance score quality audit...")
+        return self.quality_auditor.run_audit(self.graph)
 
     # =========================================================================
     # MATERIAL INGESTION
@@ -372,7 +383,18 @@ class ResonanceEngine:
         best_band = "Unknown"
         best_score = -1.0
         for band, anchor in self.band_anchors.items():
-            score = float(np.dot(embedding, anchor))
+            anchor_vec = np.array(anchor).flatten()
+            if len(embedding) != len(anchor_vec):
+                if len(anchor_vec) > len(embedding):
+                    anchor_vec = anchor_vec[:len(embedding)]
+                else:
+                    anchor_vec = np.pad(anchor_vec, (0, len(embedding) - len(anchor_vec)))
+                # Re-normalize normalized vector after dimension resizing
+                norm_a = np.linalg.norm(anchor_vec)
+                if norm_a > 0:
+                    anchor_vec = anchor_vec / norm_a
+            
+            score = float(np.dot(embedding, anchor_vec))
             if score > best_score:
                 best_score = score
                 best_band = band
@@ -1349,6 +1371,7 @@ class ResonanceEngine:
                 "response": response.get("result", ""),
                 "nodes_referenced": nodes_referenced,
                 "mastery_update": mastery_update,
+                "orchestration_trace": self.orchestrator.memory,
                 "timestamp": datetime.now().isoformat()
             }
         except Exception as e:
@@ -1460,3 +1483,87 @@ class ResonanceEngine:
         results = self.query(concept, top_k=1)
         node_id = int(results[0]['node_id']) if results else 0
         return self.generate_quiz(node_id, num_questions=3)
+
+    async def _agent_tool_visual_analyze(self, image_url: str) -> str:
+        """Real tool for agent to analyze an image/diagram and generate a LaTeX description."""
+        logger.info(f"VisualAnalyze tool called for URL: {image_url}")
+        
+        try:
+            import base64
+            import httpx
+            
+            # 1. Download or load the image bytes
+            if image_url.startswith("http://") or image_url.startswith("https://"):
+                async with httpx.AsyncClient() as client:
+                    resp = await client.get(image_url, timeout=15.0)
+                    resp.raise_for_status()
+                    image_bytes = resp.content
+            elif os.path.exists(image_url):
+                with open(image_url, "rb") as f:
+                    image_bytes = f.read()
+            elif image_url.startswith("data:image/"):
+                # Handle data URI
+                header, encoded = image_url.split(",", 1)
+                image_bytes = base64.b64decode(encoded)
+            else:
+                # If it's a relative path, try to resolve it from the workspace
+                resolved_path = os.path.join(os.getcwd(), image_url)
+                if os.path.exists(resolved_path):
+                    with open(resolved_path, "rb") as f:
+                        image_bytes = f.read()
+                else:
+                    return f"Error: Image path '{image_url}' could not be resolved or downloaded."
+
+            # Determine media type (default to image/jpeg)
+            media_type = "image/jpeg"
+            if image_url.lower().endswith(".png") or "image/png" in image_url:
+                media_type = "image/png"
+            elif image_url.lower().endswith(".gif") or "image/gif" in image_url:
+                media_type = "image/gif"
+            elif image_url.lower().endswith(".webp") or "image/webp" in image_url:
+                media_type = "image/webp"
+
+            base64_image = base64.b64encode(image_bytes).decode('utf-8')
+
+            # 2. Call the generator with multimodal prompt
+            prompt = (
+                "Please analyze the educational diagram or image provided. "
+                "Return a detailed LaTeX/Pedagogical description containing any mathematical formulas, "
+                "labels, and structural relationships shown in the image."
+            )
+            
+            messages = [
+                {
+                    "role": "user",
+                    "content": [
+                        {
+                            "type": "image",
+                            "source": {
+                                "type": "base64",
+                                "media_type": media_type,
+                                "data": base64_image
+                            }
+                        },
+                        {
+                            "type": "text",
+                            "text": prompt
+                        }
+                    ]
+                }
+            ]
+            
+            # Use the active provider from the generator
+            provider_name = self.generator._primary_provider
+            provider = self.generator._providers.get(provider_name)
+            
+            if not provider:
+                return "Error: No active LLM provider found to process image."
+                
+            response = await provider.generate(messages)
+            content = response.get('content', '')
+            
+            return f"VISION_RESULTS: {content}"
+            
+        except Exception as e:
+            logger.error(f"Visual analysis failed: {e}")
+            return f"Error analyzing visual: {str(e)}"

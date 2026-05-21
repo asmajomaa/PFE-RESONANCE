@@ -102,6 +102,8 @@ TASK: {task}
             # Parse Action: Action: ToolName(args)
             action_match = re.search(r"Action:\s*(\w+)\((.*)\)", content)
             if not action_match:
+                history.append({"role": "assistant", "content": content})
+                self.memory = history
                 if "Final Answer:" in content:
                     return {"result": content.split("Final Answer:")[1].strip()}
                 # If no tool and no final answer, just return the content as a best effort

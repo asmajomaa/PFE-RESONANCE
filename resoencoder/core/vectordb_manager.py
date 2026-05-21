@@ -416,7 +416,7 @@ class VectorDBManager:
         self.enable_metrics = enable_metrics
         
         self._backend: Optional[VectorBackend] = None
-        self._write_queue: asyncio.Queue = asyncio.Queue(maxsize=5000)
+        self._write_queue: Optional[asyncio.Queue] = None
         self._write_buffer: List[Dict[str, Any]] = []
         self._flush_task: Optional[asyncio.Task] = None
         self._lock = asyncio.Lock()
@@ -432,17 +432,18 @@ class VectorDBManager:
             try:
                 loop = asyncio.get_event_loop()
                 if loop.is_running():
-                    import threading
-                    def _init_bg(): asyncio.run(self.initialize())
-                    threading.Thread(target=_init_bg).start()
+                    loop.create_task(self.initialize())
                 else:
                     loop.run_until_complete(self.initialize())
             except RuntimeError:
-                asyncio.run(self.initialize())
+                pass
             self._is_initialized = True
         
     async def initialize(self):
         """Resolve backend & start write coalescer."""
+        if self._write_queue is None:
+            self._write_queue = asyncio.Queue(maxsize=5000)
+            
         if self.backend_type == "auto":
             self.backend_type = "lancedb" if LANCEDB_AVAILABLE else "faiss"
             
@@ -481,6 +482,9 @@ class VectorDBManager:
                         
     async def ingest(self, records: List[Dict[str, Any]], validate: bool = True) -> int:
         """Validate & queue records for batched ingestion."""
+        if self._write_queue is None:
+            self._write_queue = asyncio.Queue(maxsize=5000)
+            
         valid = []
         for r in records:
             try:
@@ -556,6 +560,8 @@ class VectorDBManager:
             
     async def flush(self):
         """Flush the write queue and buffer to the backend."""
+        if self._write_queue is None:
+            return
         while not self._write_queue.empty():
             self._write_buffer.append(self._write_queue.get_nowait())
         async with self._lock:
@@ -580,8 +586,7 @@ class VectorDBManager:
         self._ensure_initialized()
         try:
             loop = asyncio.get_running_loop()
-            import threading
-            threading.Thread(target=lambda: asyncio.run(self.ingest(records))).start()
+            loop.create_task(self.ingest(records))
             return len(records)
         except RuntimeError:
             return asyncio.run(self.ingest(records))

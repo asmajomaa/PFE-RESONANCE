@@ -210,8 +210,32 @@ class GeminiProvider(BaseLLMProvider):
                 from google.genai import types
                 
                 # Extract system instruction and user messages
-                system_instruction = next((m['content'] for m in messages if m['role'] == 'system'), None)
-                user_contents = [m['content'] for m in messages if m['role'] == 'user']
+                system_instruction = next((m['content'] for m in messages if m['role'] == 'system' and isinstance(m['content'], str)), None)
+                
+                import base64
+                user_contents = []
+                for m in messages:
+                    if m['role'] == 'system':
+                        continue
+                    content = m['content']
+                    if isinstance(content, list):
+                        for item in content:
+                            if isinstance(item, dict):
+                                if item.get('type') == 'image':
+                                    src = item.get('source', {})
+                                    data_base64 = src.get('data', '')
+                                    media_type = src.get('media_type', 'image/jpeg')
+                                    # Decode base64 bytes
+                                    img_bytes = base64.b64decode(data_base64)
+                                    user_contents.append(
+                                        types.Part.from_bytes(data=img_bytes, mime_type=media_type)
+                                    )
+                                elif item.get('type') == 'text':
+                                    user_contents.append(item.get('text', ''))
+                            else:
+                                user_contents.append(str(item))
+                    else:
+                        user_contents.append(str(content))
                 
                 config = types.GenerateContentConfig(
                     temperature=self.config.temperature,

@@ -40,3 +40,13 @@ models/
 lib/
 dataset_images/
 download_state.json
+
+# Caches & temporary logs
+.encoder_cache/
+backend_log.txt
+test_results.json
+
+# Testing scripts
+scripts/test_*.py
+test_*.py
+tests/
