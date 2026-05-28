@@ -91,7 +91,7 @@ class VectorRecord(BaseModel):
     
     id: str = Field(..., min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_-]+$")
     vector: List[float] = Field(..., min_length=16)
-    text: str = Field(..., max_length=50_000)
+    text: str = Field(..., max_length=500_000)
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     
     # Structured metadata
@@ -156,9 +156,24 @@ class LanceDBBackend:
     def _load_or_create(self):
         if self.table_name in self.db.table_names():
             self.table = self.db.open_table(self.table_name)
-            # Check if schema is out of date by trying to see if created_at exists
-            if "created_at" not in self.table.schema.names:
-                logger.warning(f"Schema mismatch detected in {self.table_name}. Dropping and recreating.")
+            
+            # 1. Check if 'created_at' schema is up to date
+            has_created_at = "created_at" in self.table.schema.names
+            
+            # 2. Check if the vector dimension matches self.dim
+            dim_matches = True
+            try:
+                vector_field = self.table.schema.field("vector")
+                if hasattr(vector_field.type, "list_size"):
+                    existing_dim = vector_field.type.list_size
+                    if existing_dim != self.dim:
+                        logger.warning(f"Vector dimension mismatch in {self.table_name}: DB uses {existing_dim}d, model outputs {self.dim}d.")
+                        dim_matches = False
+            except Exception as e:
+                logger.warning(f"Could not verify existing vector dimensions: {e}")
+            
+            if not has_created_at or not dim_matches:
+                logger.warning(f"Schema/dimension mismatch detected in {self.table_name}. Dropping and recreating table to align with model.")
                 self.db.drop_table(self.table_name)
                 self.table = None
         
@@ -450,13 +465,12 @@ class VectorDBManager:
         """Lazy sync initialization for alignment."""
         if not self._is_initialized:
             try:
-                loop = asyncio.get_event_loop()
-                if loop.is_running():
-                    loop.create_task(self.initialize())
-                else:
-                    loop.run_until_complete(self.initialize())
+                loop = asyncio.get_running_loop()
+                # Running inside an async context — schedule as a task
+                loop.create_task(self.initialize())
             except RuntimeError:
-                pass
+                # No running loop — safe to call synchronously
+                asyncio.run(self.initialize())
             self._is_initialized = True
         
     async def initialize(self):
@@ -644,14 +658,13 @@ class VectorDBManager:
         """Synchronous wrapper for ID retrieval."""
         self._ensure_initialized()
         try:
-            loop = asyncio.get_event_loop()
-            if loop.is_running():
-                # If we're in a running loop (like FastAPI), we need a thread
-                from concurrent.futures import ThreadPoolExecutor
-                with ThreadPoolExecutor() as executor:
-                    return executor.submit(lambda: asyncio.run(self.get_by_id(record_id))).result()
-            return loop.run_until_complete(self.get_by_id(record_id))
+            asyncio.get_running_loop()
+            # Running inside an async context (FastAPI etc.) — use a thread
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor() as executor:
+                return executor.submit(lambda: asyncio.run(self.get_by_id(record_id))).result()
         except RuntimeError:
+            # No running loop — call directly
             return asyncio.run(self.get_by_id(record_id))
 
     def search(self, query_vector, top_k=10, filters=None):
@@ -663,9 +676,13 @@ class VectorDBManager:
             raise RuntimeError("Database manager is not initialized.")
         def _run_search():
             try:
-                loop = asyncio.get_event_loop()
-                return loop.run_until_complete(backend.search(query_vector, top_k, filters))
+                asyncio.get_running_loop()
+                # Running inside an async context — use a thread
+                from concurrent.futures import ThreadPoolExecutor
+                with ThreadPoolExecutor() as executor:
+                    return executor.submit(lambda: asyncio.run(backend.search(query_vector, top_k, filters))).result()
             except RuntimeError:
+                # No running loop — call directly
                 return asyncio.run(backend.search(query_vector, top_k, filters))
         
         results = _run_search()

@@ -245,8 +245,8 @@ class GenerationConfig(BaseModel):
     cost_budget_usd: Optional[float] = None
     
     # Provider strategy
-    primary_provider: str = "groq"
-    fallback_providers: List[str] = Field(default_factory=lambda: ["gemini", "openrouter"])
+    primary_provider: str = "anthropic"
+    fallback_providers: List[str] = Field(default_factory=list)
     use_agentic_loop: bool = Field(default=False)
     provider_timeout_seconds: int = Field(ge=10, le=300, default=60)
 
@@ -619,7 +619,17 @@ class ContentGenerator:
             if lines and lines[-1].strip() == '```':
                 lines = lines[:-1]
             cleaned = '\n'.join(lines).strip()
-        return json.loads(cleaned)
+        try:
+            return json.loads(cleaned)
+        except json.JSONDecodeError:
+            start_idx = cleaned.find('{')
+            end_idx = cleaned.rfind('}')
+            if start_idx != -1 and end_idx != -1 and end_idx > start_idx:
+                try:
+                    return json.loads(cleaned[start_idx:end_idx + 1])
+                except Exception:
+                    pass
+            raise
 
     def _estimate_cost(self, prompt_tokens: int, completion_tokens: int, provider: str) -> float:
         """Estimate generation cost in USD (approximate pricing)."""

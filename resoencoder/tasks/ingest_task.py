@@ -155,31 +155,118 @@ def extract_document_text(file_path: Path) -> List[Dict[str, Any]]:
     return blocks
 
 
-def chunk_text(text: str, max_tokens: int = 500) -> List[str]:
-    """Simple semantic chunker splitting by sentences/paragraphs."""
-    paragraphs = text.split("\n\n")
-    chunks = []
-    current_chunk = []
-    current_len = 0
+import re as _re
 
-    for para in paragraphs:
-        para = para.strip()
-        if not para:
-            continue
-        # Rough token approximation
-        words = para.split()
-        if current_len + len(words) > max_tokens:
-            if current_chunk:
-                chunks.append("\n\n".join(current_chunk))
-            current_chunk = [para]
-            current_len = len(words)
+# Heading patterns matched in priority order:
+#   1. Numeric  — "1.2", "1.2.3", "3." (numbered sections)
+#   2. Markdown — "# Title", "## Title"
+#   3. Chapter  — "Chapter 3: Title", "CHAPTER 3 Title"
+_SECTION_PATTERN = _re.compile(
+    r"^(?:"
+    r"(\d+(?:\.\d+)*\.?\s+[^\n]{3,})"   # group 1: numeric  "1.2 What is ML"
+    r"|(\#{1,3}\s+[^\n]{3,})"            # group 2: markdown "## What is ML"
+    r"|(chapter\s+\d+[:\s][^\n]{2,})"   # group 3: chapter  "Chapter 1: Intro"
+    r")$",
+    _re.IGNORECASE | _re.MULTILINE,
+)
+
+
+def _words(text: str) -> int:
+    """Rough word count (token proxy)."""
+    return len(text.split())
+
+
+def parse_sections_from_text(
+    text: str,
+    max_chunk_words: int = 400,
+    min_section_words: int = 30,
+) -> List[Dict[str, Any]]:
+    """
+    Parse a document string into a list of *section dicts*, each containing:
+        {
+            "title":       str,   # heading text (stripped)
+            "body":        str,   # full section body (all paragraphs concatenated)
+            "source_type": str,   # always "text" for plain document sections
+        }
+
+    Sections are split at every matched heading. If no headings are found the
+    whole document is returned as a single section titled "Introduction".
+    Section bodies that exceed ``max_chunk_words`` tokens are further split
+    into sub-chunks (preserving the section title for breadcrumb embedding).
+    Sections shorter than ``min_section_words`` are merged into the previous
+    section to avoid micro-nodes.
+    """
+    lines = text.splitlines()
+    sections: List[Dict[str, Any]] = []
+    current_title = "Introduction"
+    current_body_lines: List[str] = []
+
+    def _flush(title: str, body_lines: List[str]) -> None:
+        body = "\n".join(body_lines).strip()
+        if not body:
+            return
+        if _words(body) < min_section_words and sections:
+            # Too short — absorb into previous section
+            sections[-1]["body"] += "\n\n" + body
         else:
-            current_chunk.append(para)
-            current_len += len(words)
+            sections.append({
+                "title": title.strip(),
+                "body": body,
+                "source_type": "text",
+            })
 
-    if current_chunk:
-        chunks.append("\n\n".join(current_chunk))
-    return chunks
+    for line in lines:
+        m = _SECTION_PATTERN.match(line.strip())
+        if m:
+            _flush(current_title, current_body_lines)
+            current_title = line.strip()
+            current_body_lines = []
+        else:
+            current_body_lines.append(line)
+
+    _flush(current_title, current_body_lines)
+
+    # Guard: ensure we always return at least one section
+    if not sections:
+        body = text.strip()
+        if body:
+            sections.append({"title": "Introduction", "body": body, "source_type": "text"})
+
+    # Sub-chunk any section body that is too long to embed well
+    finalised: List[Dict[str, Any]] = []
+    for sec in sections:
+        body = sec["body"]
+        if _words(body) <= max_chunk_words:
+            finalised.append(sec)
+            continue
+        # Split body at paragraph boundaries, grouping into max_chunk_words windows
+        paras = [p.strip() for p in body.split("\n\n") if p.strip()]
+        window: List[str] = []
+        window_len = 0
+        sub_idx = 0
+        for para in paras:
+            wc = _words(para)
+            if window_len + wc > max_chunk_words and window:
+                finalised.append({
+                    "title": f"{sec['title']} (part {sub_idx + 1})",
+                    "body": "\n\n".join(window),
+                    "source_type": "text",
+                })
+                sub_idx += 1
+                window = [para]
+                window_len = wc
+            else:
+                window.append(para)
+                window_len += wc
+        if window:
+            label = f"{sec['title']} (part {sub_idx + 1})" if sub_idx else sec["title"]
+            finalised.append({
+                "title": label,
+                "body": "\n\n".join(window),
+                "source_type": "text",
+            })
+
+    return finalised
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -206,108 +293,165 @@ def ingest_document(
     metadata = extra_metadata or {}
     metadata.update({"source_file": file_path.name, "course_id": course_id})
 
-    # 1. Parse File
+    # ── 1. Parse Document ────────────────────────────────────────────────────────
     blocks = extract_document_text(file_path)
     if not blocks:
         return {"success": False, "error": "No parseable text extracted."}
 
-    # 2. Extract and Chunk Text
     raw_texts = [b["content"] for b in blocks if b["type"] == "text"]
-    full_text = "\n\n".join(raw_texts)
-    chunks = chunk_text(full_text, max_tokens=500)
-    logger.info(f"Document split into {len(chunks)} conceptual chunks.")
-
-    # 2.5 Extract Visual blocks and dynamically load VLM with graceful degradation
     visual_blocks = [b for b in blocks if b["type"] == "image"]
-    has_visuals = len(visual_blocks) > 0
+    full_text = "\n\n".join(raw_texts)
+
+    # ── 2. Section-Based Parsing (replaces flat paragraph split) ────────────────
+    sections = parse_sections_from_text(full_text)
+    logger.info(f"Document parsed into {len(sections)} sections.")
+
+    # ── 3. Visual Content Fusion into Section Bodies ────────────────────────────
+    # Attempt VLM captioning; fall back to a descriptive placeholder.
+    # Captions are concatenated into the LAST section body (page-proximate heuristic
+    # when no per-block page mapping exists).
     vlm = None
-
-    if VISUAL_ENABLED and has_visuals:
+    if VISUAL_ENABLED and visual_blocks:
         try:
-            logger.info("Initializing VLM for visual block captioning...")
-            # Simulate or call actual VLM loading
-            # If Qwen2.5-VL or other model is implemented, load here. For now, try loading fallback.
-            raise NotImplementedError("VLM loader not found in active dependencies.")
+            raise NotImplementedError("VLM loader not yet wired (Qwen2.5-VL pending).")
         except Exception as e:
-            logger.error("VLM unavailable, skipping diagram interpretation: %s", e)
-            logger.warning("Uploaded document contains images, but VLM is not loaded; visual nodes will be skipped/omitted.")
-            vlm = None
+            logger.warning("VLM unavailable — visual blocks will use fallback captions: %s", e)
 
-    # 3. Setup Models & Adapters
+    for i, vis in enumerate(visual_blocks):
+        page = vis.get("page", 1)
+        if vlm:
+            caption = vlm.caption(vis["content"])          # type: ignore[attr-defined]
+        else:
+            caption = f"[Figure {i+1}, page {page}]: diagram illustrating content on this page."
+        # Fuse into the nearest (last) section body so the visual description
+        # becomes part of that section's semantic embedding
+        if sections:
+            sections[-1]["body"] += f"\n\n{caption}"
+            logger.debug(f"Fused visual caption into section '{sections[-1]['title']}'")
+
+    # ── 4. Setup Models & Adapters ───────────────────────────────────────────────
     device = "cuda" if torch.cuda.is_available() else "cpu"
     encoder = ResonanceEncoder(device=device)
     projector = load_projector(device)
-    
     adapter = Neo4jAdapter()
-    
-    supabase_client: Optional[Client] = None
+
+    supabase_client: Optional[Client] = None  # type: ignore[name-defined]
     sb_url = os.getenv("NEXT_PUBLIC_SUPABASE_URL")
     sb_key = os.getenv("NEXT_PUBLIC_SUPABASE_ANON_KEY")
     if SUPABASE_AVAILABLE and sb_url and sb_key:
         try:
-            supabase_client = create_client(sb_url, sb_key)
+            supabase_client = create_client(sb_url, sb_key)  # type: ignore[name-defined]
         except Exception as e:
             logger.warning(f"Supabase connection skipped/failed: {e}")
 
-    # 4. Process Chunks: Encode → Project → Store projected vector in NodeSignature
-    signatures_with_types: List[Tuple[NodeSignature, str]] = []
+    # ── 5. Dual-Layer Encoding: Section nodes + Chunk nodes ──────────────────────
+    #
+    #   For every section we produce:
+    #     • ONE Section signature (embedding of breadcrumb + full section body)
+    #     • ONE or more Chunk signatures (sub-parts, if section was split)
+    #
+    #   Data structures:
+    #     section_sigs:  List[(sig, section_id, title)]
+    #     chunk_map:     Dict[section_id -> List[chunk_sig]]
+    #
+    import asyncio
 
-    for i, chunk in enumerate(chunks):
-        chunk_id = hashlib.sha256(
-            f"{tenant_id}:{course_id}:{i}:{chunk[:50]}".encode()
-        ).hexdigest()[:16]
+    # Each element: (NodeSignature, node_type: "section"|"chunk", section_id: str)
+    all_signatures: List[Tuple] = []
+    chunk_map: Dict[str, List] = {}  # section_id -> [chunk_sigs]
+    section_ids: List[str] = []      # ordered list of section node_ids
 
-        # Encode 768d semantic embedding + SetFit classification
-        sig = encoder.encode_single(
-            chunk,
-            doc_id=chunk_id,
-            metadata={**metadata, "text": chunk, "source_type": "text"},   # keep raw text inside metadata
+    chapter_name = file_path.stem    # e.g. "ch01_introduction_to_ml"
+
+    for sec_idx, sec in enumerate(sections):
+        sec_title   = sec["title"]
+        sec_body    = sec["body"]
+        source_type = sec.get("source_type", "text")
+
+        # ── Breadcrumb text for the section embedding ────────────────────────
+        # Format: "<course_id> > <chapter> > <section_title>\n\n<body>"
+        breadcrumb_text = (
+            f"{course_id} > {chapter_name} > {sec_title}\n\n{sec_body}"
         )
 
-        # Project to 256d prerequisite space and wire back into the signature
-        proj_emb: List[float] = projector.project_batch([sig.embedding], device=device)[0]
-        sig = sig.model_copy(update={"projected_embedding": proj_emb})
+        # Stable deterministic section ID
+        section_id = hashlib.sha256(
+            f"{tenant_id}:{course_id}:{chapter_name}:{sec_idx}:{sec_title[:40]}".encode()
+        ).hexdigest()[:16]
+        section_ids.append(section_id)
 
-        signatures_with_types.append((sig, "text"))
+        # Encode section-level embedding (full breadcrumbed body)
+        try:
+            sec_sig = encoder.encode_single(
+                breadcrumb_text,
+                doc_id=section_id,
+                metadata={
+                    **metadata,
+                    "text": breadcrumb_text,
+                    "source_type": source_type,
+                    "node_type":   "section",
+                    "section_title": sec_title,
+                    "chapter":     chapter_name,
+                },
+            )
+            proj_emb: List[float] = projector.project_batch([sec_sig.embedding], device=device)[0]
+            sec_sig = sec_sig.model_copy(update={"projected_embedding": proj_emb})
+            all_signatures.append((sec_sig, "section", section_id))
+        except Exception as e:
+            logger.error(f"Section encoding failed [{sec_title}]: {e}")
+            section_ids.pop()   # remove the broken section from tracking
+            continue
 
-    # Process captioned visual blocks if VLM was loaded successfully
-    if vlm and visual_blocks:
-        for i, vis_block in enumerate(visual_blocks):
-            try:
-                # Capture generated caption
-                caption = f"Visual Diagram on page {vis_block.get('page', 1)}: [Caption Placeholder]"
-                vis_id = hashlib.sha256(
-                    f"{tenant_id}:{course_id}:vis:{i}:{caption[:50]}".encode()
-                ).hexdigest()[:16]
-                
-                sig = encoder.encode_single(
-                    caption,
-                    doc_id=vis_id,
-                    metadata={**metadata, "text": caption, "source_type": "visual"},
-                )
-                
-                proj_emb = projector.project_batch([sig.embedding], device=device)[0]
-                sig = sig.model_copy(update={"projected_embedding": proj_emb})
-                
-                signatures_with_types.append((sig, "visual"))
-            except Exception as e:
-                logger.error(f"Failed to process visual block {i}: {e}")
+        # ── Chunk nodes: sub-parts already produced by parse_sections_from_text ─
+        # Because parse_sections_from_text already splits oversized bodies into
+        # "(part N)" sub-sections, each section maps to exactly ONE chunk node
+        # (the section body itself). We record it separately so we can draw
+        # PART_OF and NEXT edges.
+        chunk_id = hashlib.sha256(
+            f"{tenant_id}:{course_id}:{section_id}:chunk:0".encode()
+        ).hexdigest()[:16]
 
-    # 5. Insert Concept Nodes into Databases
+        chunk_text_for_embed = sec_body  # raw body without breadcrumb prefix
+        try:
+            chunk_sig = encoder.encode_single(
+                chunk_text_for_embed,
+                doc_id=chunk_id,
+                metadata={
+                    **metadata,
+                    "text":          chunk_text_for_embed,
+                    "source_type":   source_type,
+                    "node_type":     "chunk",
+                    "section_title": sec_title,
+                    "chapter":       chapter_name,
+                    "parent_section_id": section_id,
+                },
+            )
+            chunk_proj: List[float] = projector.project_batch([chunk_sig.embedding], device=device)[0]
+            chunk_sig = chunk_sig.model_copy(update={"projected_embedding": chunk_proj})
+            all_signatures.append((chunk_sig, "chunk", section_id))
+            chunk_map.setdefault(section_id, []).append(chunk_sig)
+        except Exception as e:
+            logger.error(f"Chunk encoding failed [{sec_title}]: {e}")
+
+    logger.info(
+        f"Encoded {sum(1 for _, t, _ in all_signatures if t == 'section')} sections "
+        f"and {sum(1 for _, t, _ in all_signatures if t == 'chunk')} chunk nodes."
+    )
+
+    # ── 6. Database Insertion & Graph Wiring ─────────────────────────────────────
     upserted_nodes: List[str] = []
-
-    # Celery tasks are synchronous; run async DB ops via asyncio runner.
-    import asyncio
 
     async def run_db_operations() -> None:
         await adapter.connect()
         await adapter.create_indexes()
 
-        # ─ Upsert all nodes ───────────────────────────────────────────────────────────
-        for sig, src_type in signatures_with_types:
-            # Serialise using the NodeSignature contract — includes projected_vector
-            storage = sig.to_storage_dict(tenant_id=tenant_id, taxonomy=taxonomy, source_type=src_type)
-
+        # ── 6a. Upsert all Section + Chunk nodes ─────────────────────────────
+        for sig, node_type, parent_section_id in all_signatures:
+            storage = sig.to_storage_dict(
+                tenant_id=tenant_id,
+                taxonomy=taxonomy,
+                source_type=storage_src_type(node_type),
+            )
             await adapter.upsert_concept_node(
                 node_id=storage["node_id"],
                 tenant_id=storage["tenant_id"],
@@ -317,121 +461,161 @@ def ingest_document(
                 difficulty=storage["difficulty"],
                 semantic_vector=storage["semantic_vector"],
                 projected_vector=storage.get("projected_vector", []),
-                source_type=src_type,
-                extra_metadata=storage.get("metadata", {}),
+                source_type=storage_src_type(node_type),
+                node_type=node_type,
+                extra_metadata={
+                    **(storage.get("metadata") or {}),
+                    "chapter": chapter_name,
+                    "section_title": sig.metadata.get("section_title", "") if hasattr(sig, "metadata") and sig.metadata else "",
+                },
             )
 
-            # Optional Supabase mirror
+            # Supabase mirror (optional)
             if supabase_client:
                 try:
                     node_uuid = str(uuid.UUID(hex=sig.id.ljust(32, "0")[:32]))
                     supabase_client.table("resonance_nodes").upsert({
-                        "id":               node_uuid,
+                        "id": node_uuid,
                         **{k: v for k, v in storage.items() if k != "node_id"},
                     }).execute()
                 except Exception as e:
-                    logger.warning("Supabase node upsert skipped/failed: %s", e)
+                    logger.warning("Supabase node upsert skipped: %s", e)
 
             upserted_nodes.append(sig.id)
 
-        # ─ ANN Graph Stitching ──────────────────────────────────────────────────────────
-        # Top-200 ANN candidate lookup, then compute weighted resonance score ω
-        # for each pair. Only create edges where ω >= 0.55.
-        band_list = ["fundamental", "procedural", "analytical", "applicative", "creative"]
-        edges_to_create: List[tuple] = []
-
-        for sig, src_type in signatures_with_types:
-            # Use the NodeSignature numpy properties — cleaner than inline np.array()
-            sem_vec  = sig.semantic_numpy          # 768d
-            proj_vec = sig.projected_numpy         # 256d
-            if sem_vec is None or proj_vec is None:
+        # ── 6b. PART_OF edges: each chunk -> its parent section ───────────────
+        for sig, node_type, parent_section_id in all_signatures:
+            if node_type != "chunk":
                 continue
-
-            similar_nodes = await adapter.semantic_search(
-                query_vector=sig.embedding,
+            await adapter.create_part_of_edge(
+                child_id=sig.id,
+                parent_id=parent_section_id,
                 tenant_id=tenant_id,
-                top_k=200,
             )
 
-            for candidate in similar_nodes:
-                cand_id = candidate["node_id"]
-                if cand_id == sig.id:
+        # ── 6c. NEXT edges: sequential chunks within the same section ─────────
+        for sec_id, chunks_in_section in chunk_map.items():
+            for prev_chunk, next_chunk in zip(chunks_in_section, chunks_in_section[1:]):
+                await adapter.create_next_edge(
+                    from_id=prev_chunk.id,
+                    to_id=next_chunk.id,
+                    tenant_id=tenant_id,
+                )
+
+        # ── 6d. REQUIRES stitching — SECTION nodes only ───────────────────────
+        # Pull ONLY (:Section) nodes from the ANN index, preventing noisy
+        # chunk-to-chunk prerequisite links that cluttered the old flat graph.
+        band_list  = ["fundamental", "procedural", "analytical", "applicative", "creative"]
+        section_sigs = [(sig, sid) for sig, ntype, sid in all_signatures if ntype == "section"]
+        edges_to_create: List[tuple] = []
+
+        for sec_sig, _ in section_sigs:
+            sem_vec  = np.array(sec_sig.embedding,            dtype=np.float32)
+            proj_vec = np.array(sec_sig.projected_embedding or [], dtype=np.float32)
+            if sem_vec.size == 0:
+                continue
+
+            # ANN search filtered to Section nodes only
+            candidates = await adapter.semantic_search(
+                query_vector=sec_sig.embedding,
+                tenant_id=tenant_id,
+                top_k=50,
+            )
+            # Filter to sections only (node_type stored as property)
+            candidates = [c for c in candidates if c.get("node_type") == "section"]
+
+            for cand in candidates:
+                cand_id = cand["node_id"]
+                if cand_id == sec_sig.id:
                     continue
 
-                cand_sem  = np.array(candidate.get("semantic_vector",  []), dtype=np.float32)
-                cand_proj = np.array(candidate.get("projected_vector", []), dtype=np.float32)
-                if cand_sem.size == 0 or cand_proj.size == 0:
+                cand_sem  = np.array(cand.get("semantic_vector",  []), dtype=np.float32)
+                cand_proj = np.array(cand.get("projected_vector", []), dtype=np.float32)
+                if cand_sem.size == 0:
                     continue
 
-                # Cosine similarities (vectors already L2-normalised)
-                cos_sem  = float(np.dot(sem_vec,  cand_sem)  / (np.linalg.norm(sem_vec)  * np.linalg.norm(cand_sem)  + 1e-10))
-                cos_proj = float(np.dot(proj_vec, cand_proj) / (np.linalg.norm(proj_vec) * np.linalg.norm(cand_proj) + 1e-10))
+                norm_a_sem  = np.linalg.norm(sem_vec)  + 1e-10
+                norm_b_sem  = np.linalg.norm(cand_sem) + 1e-10
+                cos_sem = float(np.dot(sem_vec, cand_sem) / (norm_a_sem * norm_b_sem))
 
-                # Band proximity (same band = 1.0, max apart = 0.8)
+                if proj_vec.size > 0 and cand_proj.size > 0:
+                    norm_a_p = np.linalg.norm(proj_vec)  + 1e-10
+                    norm_b_p = np.linalg.norm(cand_proj) + 1e-10
+                    cos_proj = float(np.dot(proj_vec, cand_proj) / (norm_a_p * norm_b_p))
+                else:
+                    cos_proj = cos_sem   # graceful fallback
+
                 try:
-                    b1 = band_list.index(sig.primary_concept.lower())
-                    b2 = band_list.index(candidate.get("label", "").lower())
+                    b1 = band_list.index(sec_sig.primary_concept.lower())
+                    b2 = band_list.index(cand.get("label", "").lower())
                     band_prox = 1.0 - abs(b1 - b2) / len(band_list)
-                except ValueError:
-                    band_prox = 0.5  # unknown band — neutral
+                except (ValueError, AttributeError):
+                    band_prox = 0.5
 
-                # Weighted resonance formula ω
                 omega = 0.45 * cos_sem + 0.45 * cos_proj + 0.10 * band_prox
-
                 if omega >= 0.55:
-                    edges_to_create.append((sig.id, cand_id, float(omega)))
+                    edges_to_create.append((sec_sig.id, cand_id, float(omega)))
 
-        # Batch insert Edges
         if edges_to_create:
-            await adapter.batch_create_edges(edges_to_create, tenant_id)
+            await adapter.batch_create_edges(edges_to_create, tenant_id, relation_type="REQUIRES")
+            logger.info(f"Created {len(edges_to_create)} section-level REQUIRES edges.")
 
-        # 7. Update Versioned Graph Snapshot
+        # ── 7. Update Versioned Graph Snapshot ────────────────────────────────
         summary = await adapter.get_tenant_graph_summary(tenant_id)
         if supabase_client:
             try:
-                # Get current latest version
-                resp = supabase_client.table("graph_snapshots")\
-                    .select("version")\
-                    .eq("tenant_id", tenant_id)\
-                    .eq("course_id", course_id)\
-                    .order("version", desc=True)\
-                    .limit(1)\
+                resp = (
+                    supabase_client.table("graph_snapshots")
+                    .select("version")
+                    .eq("tenant_id", tenant_id)
+                    .eq("course_id", course_id)
+                    .order("version", desc=True)
+                    .limit(1)
                     .execute()
-                
+                )
                 next_version = 1
-                if resp.data and len(resp.data) > 0:
+                if resp.data:
                     first_row = resp.data[0]
                     if isinstance(first_row, dict):
-                        version_val = first_row.get("version")
-                        if isinstance(version_val, (int, float)):
-                            next_version = int(version_val) + 1
-                    
+                        v = first_row.get("version")
+                        if isinstance(v, (int, float)):
+                            next_version = int(v) + 1
                 supabase_client.table("graph_snapshots").insert({
                     "tenant_id": tenant_id,
                     "course_id": course_id,
-                    "version": next_version,
-                    "snapshot": summary
+                    "version":   next_version,
+                    "snapshot":  summary,
                 }).execute()
-                logger.info(f"Saved graph snapshot version {next_version} for tenant {tenant_id}")
+                logger.info(f"Graph snapshot v{next_version} saved for tenant {tenant_id}.")
             except Exception as e:
                 logger.warning(f"Supabase snapshot write failed: {e}")
-                
+
         await adapter.close()
 
-    # Execute async block
+    # ── Helper ───────────────────────────────────────────────────────────────────
+    def storage_src_type(node_type: str) -> str:
+        return "text" if node_type != "visual" else "visual"
+
+    # Execute async block (Celery tasks are synchronous)
     loop = asyncio.get_event_loop()
     if loop.is_running():
-        # Fallback for dynamic runner loops
         import nest_asyncio
         nest_asyncio.apply()
         loop.run_until_complete(run_db_operations())
     else:
         loop.run_until_complete(run_db_operations())
 
+    n_sections = sum(1 for _, t, _ in all_signatures if t == "section")
+    n_chunks   = sum(1 for _, t, _ in all_signatures if t == "chunk")
+
     return {
-        "success": True,
-        "processed_chunks": len(upserted_nodes),
-        "nodes": upserted_nodes,
-        "tenant_id": tenant_id,
-        "course_id": course_id
+        "success":          True,
+        "sections_created": n_sections,
+        "chunks_created":   n_chunks,
+        "total_nodes":      len(upserted_nodes),
+        "nodes":            upserted_nodes,
+        "tenant_id":        tenant_id,
+        "course_id":        course_id,
     }
+
+

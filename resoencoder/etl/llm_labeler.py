@@ -321,7 +321,7 @@ class LabelerConfig(BaseModel):
     model_config = ConfigDict(extra="ignore", protected_namespaces=())
 
     # Provider configuration
-    primary_provider: str = Field("gemini", pattern="^(gemini|groq|openai|xai|openrouter|synthetic)$")
+    primary_provider: str = Field("anthropic", pattern="^(gemini|groq|openai|xai|openrouter|synthetic|anthropic|cerebras)$")
     fallback_providers: List[str] = Field(default_factory=list)
     provider_configs: Dict[str, ProviderConfig] = Field(default_factory=dict)
     
@@ -652,6 +652,29 @@ class LLMLabeler:
                 
         self.logger.info(f"LLMLabeler initialized with {len(self.providers)} providers")
 
+    def _extract_json(self, text: str) -> dict:
+        """Extract JSON from LLM response, stripping markdown code fences if present."""
+        if not text or not text.strip():
+            raise json.JSONDecodeError("Empty response", text or "", 0)
+        cleaned = text.strip()
+        if cleaned.startswith('```'):
+            lines = cleaned.split('\n')
+            lines = lines[1:]
+            if lines and lines[-1].strip() == '```':
+                lines = lines[:-1]
+            cleaned = '\n'.join(lines).strip()
+        try:
+            return json.loads(cleaned)
+        except json.JSONDecodeError:
+            start_idx = cleaned.find('{')
+            end_idx = cleaned.rfind('}')
+            if start_idx != -1 and end_idx != -1 and end_idx > start_idx:
+                try:
+                    return json.loads(cleaned[start_idx:end_idx + 1])
+                except Exception:
+                    pass
+            raise
+
     def _build_prompt(self, chunk: Dict[str, Any], content_type: str, context: List[Dict]) -> str:
         """Construct a high-reasoning prompt for PhD-level pedagogical classification."""
         rag_text = "\n".join([f"- {c['text']}" for c in context if 'text' in c])
@@ -683,10 +706,17 @@ OUTPUT JSON FORMAT:
         "analytical": 0.3,
         "applicative": 0.2,
         "creative": 0.2,
+        "dominant_band": "analytical",
         "difficulty": 7.5,
+        "confidence": 0.87,
         "reasoning": "This text contains complex LaTeX derivations (procedural) and requires proving Theorem X (analytical)..."
     }}
 }}
+
+CRITICAL RULES:
+- dominant_band MUST be the exact name of whichever band has the highest score (e.g. "analytical").
+- confidence MUST be a float 0.0-1.0 reflecting how certain you are of the dominant_band.
+- The 5 band scores MUST sum to exactly 1.0.
 """
         return prompt
 
@@ -760,9 +790,13 @@ OUTPUT JSON FORMAT:
             response = await provider.generate(messages)
             
             # 5. Parse and Validate
-            content = json.loads(response['content'])
+            content = self._extract_json(response['content'])
             label_data = content.get('label', {})
-            
+
+            # Truncate reasoning to stay within schema limits (8000 chars)
+            if 'reasoning' in label_data and isinstance(label_data['reasoning'], str):
+                label_data['reasoning'] = label_data['reasoning'][:8000]
+
             # Pydantic validation
             validated_label = LabelResult(**label_data)
             validated_label = validated_label.normalize_bands()

@@ -8,18 +8,32 @@ from pathlib import Path
 class ResonanceStorage:
     """Hardened binary storage for Resonance Engine v4.1 using LanceDB."""
     
-    def __init__(self, db_path: str = ".resonance_vectors"):
+    def __init__(self, db_path: str = ".resonance_vectors", dim: int = 768):
         self.db_path = db_path
+        self.dim = dim
         self.db = lancedb.connect(db_path)
         self.table_name = "pedagogical_nodes"
         self._initialize_table()
 
     def _initialize_table(self):
-        """Create table if not exists with correct schema."""
+        """Create table if not exists with correct schema, healing dimension mismatches."""
+        if self.table_name in self.db.table_names():
+            # Check for existing table schema dimension
+            try:
+                table = self.db.open_table(self.table_name)
+                vector_field = table.schema.field("vector")
+                if hasattr(vector_field.type, "list_size"):
+                    existing_dim = vector_field.type.list_size
+                    if existing_dim != self.dim:
+                        print(f"⚠️ ResonanceStorage: Dimension mismatch in {self.table_name} (DB: {existing_dim}d, Model: {self.dim}d). Rebuilding...")
+                        self.db.drop_table(self.table_name)
+            except Exception as e:
+                print(f"⚠️ ResonanceStorage: Failed to verify table dimension: {e}")
+
         if self.table_name not in self.db.table_names():
-            # Schema definition via dummy data
+            # Schema definition via dummy data matching our active model dimension
             dummy_data = pd.DataFrame({
-                "vector": [np.zeros(384, dtype=np.float32)],
+                "vector": [np.zeros(self.dim, dtype=np.float32)],
                 "id": ["dummy"],
                 "text": ["dummy"],
                 "primary_concept": ["dummy"],

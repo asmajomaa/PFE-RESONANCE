@@ -147,7 +147,7 @@ class ResonanceEngine:
         )
         
         # 5. Initialize Content Generator (LLM)
-        primary_provider = os.getenv("PRIMARY_PROVIDER", "cerebras")
+        primary_provider = os.getenv("PRIMARY_PROVIDER", "anthropic")
         logger.info(f"5. Initializing Content Generator (LLM) using {primary_provider}...")
         
         # Load keys securely
@@ -1296,6 +1296,10 @@ class ResonanceEngine:
                 'avg_resonance': graph_stats.get('avg_degree', 0.0),
                 'content_processed': graph_stats.get('nodes', 0),
                 'vector_db_size': getattr(self.vector_db, 'count', lambda: 0)()
+            },
+            'statistics': {
+                'num_nodes': graph_stats.get('nodes', 0),
+                'num_edges': graph_stats.get('edges', 0)
             }
         }
     

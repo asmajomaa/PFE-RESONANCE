@@ -495,6 +495,8 @@ class ResonanceGraph:
                     "config": self.config.model_dump(),
                     "metadata": self.metadata,
                     "concept_distributions": self.concept_distributions,
+                    "primary_concepts": self.primary_concepts,
+                    "confidences": self.confidences,
                     "edges": {str(k): v for k, v in self.edges.items()},
                     "node_count": len(self.embeddings)
                 }
@@ -542,6 +544,9 @@ class ResonanceGraph:
         graph.concept_distributions = state["concept_distributions"]
         graph.metadata = state["metadata"]
         graph.edges = {int(k): v for k, v in state["edges"].items()}
+        # Restore classification lists (were missing pre-fix — fallback for old saves)
+        graph.primary_concepts = state.get("primary_concepts", ["unknown"] * state["node_count"])
+        graph.confidences = state.get("confidences", [0.5] * state["node_count"])
         
         # Load FAISS index
         graph.index = faiss.read_index(str(active_dir / "faiss.index"))

@@ -156,6 +156,7 @@ class Neo4jAdapter:
         semantic_vector: List[float],
         projected_vector: List[float],
         source_type: str = "text",
+        node_type: str = "chunk",
         extra_metadata: Optional[Dict[str, Any]] = None,
     ) -> str:
         """
@@ -173,6 +174,7 @@ class Neo4jAdapter:
         semantic_vector  : 768-dim Nomic embedding.
         projected_vector : 256-dim ResonanceProjectorV3 output.
         source_type      : "text" | "visual".
+        node_type        : "chapter" | "section" | "chunk".
         extra_metadata   : Any extra key-value pairs to store on the node.
         """
         props = {
@@ -185,21 +187,46 @@ class Neo4jAdapter:
             "semantic_vector":  semantic_vector,
             "projected_vector": projected_vector,
             "source_type":      source_type,
+            "node_type":        node_type,
         }
         if extra_metadata:
             props.update(extra_metadata)
 
         async with self._session() as session:
-            await session.run(
-                """
-                MERGE (n:Concept {node_id: $node_id, tenant_id: $tenant_id})
-                SET n += $props
-                """,
-                node_id=node_id,
-                tenant_id=tenant_id,
-                props=props,
-            )
-        logger.debug(f"Upserted Concept node: {node_id}")
+            if node_type == "section":
+                await session.run(
+                    """
+                    MERGE (n:Concept {node_id: $node_id, tenant_id: $tenant_id})
+                    SET n:Section
+                    SET n += $props
+                    """,
+                    node_id=node_id,
+                    tenant_id=tenant_id,
+                    props=props,
+                )
+            elif node_type == "chapter":
+                await session.run(
+                    """
+                    MERGE (n:Concept {node_id: $node_id, tenant_id: $tenant_id})
+                    SET n:Chapter
+                    SET n += $props
+                    """,
+                    node_id=node_id,
+                    tenant_id=tenant_id,
+                    props=props,
+                )
+            else:
+                await session.run(
+                    """
+                    MERGE (n:Concept {node_id: $node_id, tenant_id: $tenant_id})
+                    SET n:Chunk
+                    SET n += $props
+                    """,
+                    node_id=node_id,
+                    tenant_id=tenant_id,
+                    props=props,
+                )
+        logger.debug(f"Upserted Concept node ({node_type}): {node_id}")
         return node_id
 
     async def get_concept_node(
@@ -274,6 +301,52 @@ class Neo4jAdapter:
                 tid=tenant_id,
                 sim=similarity,
             )
+
+    async def create_part_of_edge(
+        self,
+        child_id: str,
+        parent_id: str,
+        tenant_id: str,
+    ) -> None:
+        """
+        Create a directed containment link:
+            (child)-[:PART_OF]->(parent)
+        """
+        async with self._session() as session:
+            await session.run(
+                """
+                MATCH (child:Concept {node_id: $child_id, tenant_id: $tid})
+                MATCH (parent:Concept {node_id: $parent_id, tenant_id: $tid})
+                MERGE (child)-[:PART_OF]->(parent)
+                """,
+                child_id=child_id,
+                parent_id=parent_id,
+                tid=tenant_id,
+            )
+        logger.debug(f"Edge (PART_OF): {child_id} -> {parent_id}")
+
+    async def create_next_edge(
+        self,
+        from_id: str,
+        to_id: str,
+        tenant_id: str,
+    ) -> None:
+        """
+        Create a directed sequence link:
+            (a)-[:NEXT]->(b)
+        """
+        async with self._session() as session:
+            await session.run(
+                """
+                MATCH (a:Concept {node_id: $from_id, tenant_id: $tid})
+                MATCH (b:Concept {node_id: $to_id, tenant_id: $tid})
+                MERGE (a)-[:NEXT]->(b)
+                """,
+                from_id=from_id,
+                to_id=to_id,
+                tid=tenant_id,
+            )
+        logger.debug(f"Edge (NEXT): {from_id} -> {to_id}")
 
     async def batch_create_edges(
         self,

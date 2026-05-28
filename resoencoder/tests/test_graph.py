@@ -14,7 +14,7 @@ import numpy as np
 from datetime import datetime
 
 from core.graph import ResonanceGraph
-from core.resonance_calculator import ResonanceCalculator
+from core.resonance_calculator import ResonanceCalculatorV2 as ResonanceCalculator
 
 
 class TestResonanceGraph(unittest.TestCase):

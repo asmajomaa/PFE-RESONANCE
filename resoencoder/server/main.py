@@ -40,6 +40,18 @@ async def lifespan(app: FastAPI):
     print("🚀 Initializing Resonance Engine (Web Backend)...")
     engine = create_resonance_engine()
     await engine.initialize()
+    # ── Restore persisted graph state ─────────────────────────────────────────
+    # Without this, every restart loses all previously uploaded courses.
+    graph_save_dir = engine.graph.config.save_dir
+    try:
+        loaded = engine.load(graph_save_dir)
+        if loaded:
+            print(f"📂 Graph state restored from '{graph_save_dir}' ({len(engine.graph.embeddings)} nodes)")
+        else:
+            print(f"⚠️  No saved graph found at '{graph_save_dir}' — starting fresh.")
+    except Exception as load_err:
+        print(f"⚠️  Graph load failed ({load_err}) — starting with empty graph.")
+    # ─────────────────────────────────────────────────────────────────────────
     print("✨ Engine Ready — 768d Nomic Embedding Active")
     yield
     print("🛑 Shutting down Resonance Engine...")
@@ -132,6 +144,10 @@ _progress_history: Dict[str, List[Dict[str, Any]]] = {}  # student_id -> [{times
 # =============================================================================
 # Health & Status
 # =============================================================================
+
+@app.get("/favicon.ico", include_in_schema=False)
+async def favicon():
+    return Response(status_code=204)
 
 @app.get("/")
 async def root():
@@ -353,13 +369,28 @@ async def upload_content(
             metadata=metadata
         )
         
+        if not result.get('success', False):
+            raise HTTPException(
+                status_code=500,
+                detail=f"Ingestion failed: {result.get('error', 'Unknown error')}"
+            )
+        
         node_id = result['node_id']
+
+        # Always persist the graph after every successful ingestion.
+        # Previously only saved when room_id was provided — nodes uploaded
+        # without a room were permanently lost on restart.
+        try:
+            engine.save(engine.graph.config.save_dir)
+            logger.info(f"Graph saved after ingesting node {node_id}")
+        except Exception as save_err:
+            logger.warning(f"Graph auto-save failed after node {node_id}: {save_err}")
 
         # Auto-tag the new node to the room if room_id was provided
         if room_id:
             try:
                 engine.tag_nodes([str(node_id)], room_id)
-                engine.save(engine.graph.config.save_dir)
+                engine.save(engine.graph.config.save_dir)  # Save again after tagging
                 logger.info(f"Node {node_id} auto-tagged to room {room_id} on upload")
             except Exception as tag_err:
                 logger.warning(f"Failed to auto-tag node {node_id} to room {room_id}: {tag_err}")

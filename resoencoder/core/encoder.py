@@ -74,7 +74,7 @@ class DocumentInput(BaseModel):
     model_config = ConfigDict(extra="ignore")
     
     id: Optional[str] = None
-    text: str = Field(..., min_length=0, max_length=100000)
+    text: str = Field(..., min_length=0, max_length=500000)
     metadata: Optional[Dict[str, Any]] = None
     
     @field_validator("text")
@@ -217,12 +217,13 @@ class EncoderConfig(BaseModel):
 # ------------------------------------------------------------------
 
 class EmbeddingCache:
-    """Thread-safe, atomic, hash-based embedding cache."""
+    """Thread-safe, atomic, hash-based embedding cache with dimension validation."""
     
-    def __init__(self, cache_dir: Union[str, Path], ttl_hours: float = 168.0):
+    def __init__(self, cache_dir: Union[str, Path], ttl_hours: float = 168.0, expected_dim: Optional[int] = None):
         self.cache_dir = Path(cache_dir)
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         self.ttl_seconds = ttl_hours * 3600
+        self.expected_dim = expected_dim
         self._lock = threading.RLock()
         
     def _hash_text(self, text: str) -> str:
@@ -233,7 +234,7 @@ class EmbeddingCache:
         return self.cache_dir / f"{text_hash}.npy"
     
     def get(self, text: str) -> Optional[np.ndarray]:
-        """Retrieve cached embedding if valid."""
+        """Retrieve cached embedding if valid and dimension-matched."""
         if not self.cache_dir.exists():
             return None
             
@@ -245,7 +246,13 @@ class EmbeddingCache:
                 mtime = cache_file.stat().st_mtime
                 if time.time() - mtime < self.ttl_seconds:
                     try:
-                        return np.load(cache_file)
+                        emb = np.load(cache_file)
+                        # Dimension validation: reject stale vectors from old model
+                        if self.expected_dim is not None and emb.shape[-1] != self.expected_dim:
+                            logger.warning(f"Cache dim mismatch for {text_hash}: cached={emb.shape[-1]}, expected={self.expected_dim}. Purging.")
+                            cache_file.unlink(missing_ok=True)
+                            return None
+                        return emb
                     except Exception as e:
                         logger.warning(f"Cache read failed for {text_hash}: {e}")
         return None
@@ -303,7 +310,7 @@ class ResonanceEncoder:
         self.resonance_dim = resonance_dim
         self.num_frequency_bands = num_frequency_bands
         self._lock = threading.RLock()
-        self.cache = EmbeddingCache(self.cfg.cache_dir, self.cfg.cache_ttl_hours) if self.cfg.enable_cache else None
+        self.cache = EmbeddingCache(self.cfg.cache_dir, self.cfg.cache_ttl_hours, expected_dim=resonance_dim) if self.cfg.enable_cache else None
         self._model = None
         self._tokenizer = None
         self.frequency_analyzer = frequency_analyzer
@@ -417,19 +424,22 @@ class ResonanceEncoder:
             self._llm_labeler = None
             # Get API keys from environment
             api_keys = {}
-            for provider in ["gemini", "groq", "openai", "xai"]:
+            for provider in ["gemini", "groq", "openai", "xai", "anthropic", "openrouter", "cerebras"]:
                 key = os.getenv(f"{provider.upper()}_API_KEY")
                 if key:
                     api_keys[provider] = key
 
-            primary_provider = os.getenv("PRIMARY_PROVIDER", "gemini")
+            primary_provider = os.getenv("PRIMARY_PROVIDER", "anthropic")
             provider_configs = {}
             for provider, key in api_keys.items():
                 model_names = {
                     "gemini": "gemini-1.5-pro",
                     "groq": "llama-3.1-70b-versatile",
                     "openai": "gpt-4o-mini",
-                    "xai": "grok-beta"
+                    "xai": "grok-beta",
+                    "anthropic": "claude-sonnet-4-6",
+                    "openrouter": "anthropic/claude-3.5-sonnet",
+                    "cerebras": "llama-3.1-70b"
                 }
                 model_name = os.getenv(f"{provider.upper()}_MODEL_NAME", model_names.get(provider, "gemini-1.5-pro"))
                 provider_configs[provider] = ProviderConfig(api_key=SecretStr(key), model_name=model_name)
@@ -579,6 +589,10 @@ class ResonanceEncoder:
         sigs = self.encode_documents([doc], show_progress=False)
         return sigs[0] if sigs else None
 
+    def encode(self, text: str) -> Any:
+        """Alias for encode_single to support legacy calling patterns."""
+        return self.encode_single(text)
+
     def _get_dim(self) -> int:
         """Get embedding dimension safely."""
         if self._model is None:
@@ -593,8 +607,8 @@ class ResonanceEncoder:
                 return int(hidden_size)
         return self.resonance_dim
     
-    def _run_async(self, coro):
-        """Safely run an async coroutine synchronously in a dedicated event loop thread."""
+    def _run_async(self, func_or_coro, *args, **kwargs):
+        """Safely run an async function or coroutine synchronously in a dedicated event loop thread."""
         import asyncio
         import threading
         from concurrent.futures import Future
@@ -605,6 +619,10 @@ class ResonanceEncoder:
             try:
                 new_loop = asyncio.new_event_loop()
                 asyncio.set_event_loop(new_loop)
+                if callable(func_or_coro):
+                    coro = func_or_coro(*args, **kwargs)
+                else:
+                    coro = func_or_coro
                 val = new_loop.run_until_complete(coro)
                 new_loop.close()
                 res.set_result(val)
@@ -706,7 +724,7 @@ class ResonanceEncoder:
         if hasattr(self, "redis_cache") and self.redis_cache is not None:
             if not self.redis_cache.available:
                 try:
-                    self._run_async(self.redis_cache.connect())
+                    self._run_async(self.redis_cache.connect)
                 except Exception as e:
                     logger.warning(f"Could not connect to Redis: {e}")
                     
@@ -714,7 +732,7 @@ class ResonanceEncoder:
         cached_result = None
         if hasattr(self, "redis_cache") and self.redis_cache is not None and self.redis_cache.available:
             try:
-                cached_result = self._run_async(self.redis_cache.get_llm_cache(text))
+                cached_result = self._run_async(self.redis_cache.get_llm_cache, text)
             except Exception as e:
                 logger.warning(f"LLM cache lookup failed: {e}")
                 
@@ -736,7 +754,7 @@ class ResonanceEncoder:
         has_budget = True
         if hasattr(self, "redis_cache") and self.redis_cache is not None:
             try:
-                has_budget = self._run_async(self.redis_cache.check_and_consume_budget(tenant_id, daily_limit))
+                has_budget = self._run_async(self.redis_cache.check_and_consume_budget, tenant_id, daily_limit)
             except Exception as e:
                 logger.warning(f"Budget check failed: {e}")
 
@@ -755,14 +773,14 @@ class ResonanceEncoder:
         if hasattr(self, "_llm_labeler") and self._llm_labeler is not None:
             try:
                 course_data = {"text": text}
-                llm_res = self._run_async(self._llm_labeler.generate_content(course_data, "pedagogical_classification"))
+                llm_res = self._run_async(self._llm_labeler.generate_content, course_data, "pedagogical_classification")
                 
                 if llm_res and "labels" in llm_res:
                     labels = llm_res["labels"]
                     
                     if hasattr(self, "redis_cache") and self.redis_cache is not None and self.redis_cache.available:
                         try:
-                            self._run_async(self.redis_cache.set_llm_cache(text, labels))
+                            self._run_async(self.redis_cache.set_llm_cache, text, labels)
                         except Exception as e:
                             logger.warning(f"Failed to set LLM cache: {e}")
                             
@@ -872,12 +890,115 @@ class ResonanceEncoder:
     # =========================================================================
 
     def encode_with_sentences(self, text: str, content_type: str = "theory", metadata: Optional[Dict] = None) -> Dict[str, Any]:
-        """Alias for engine.py compatibility."""
+        """
+        Encode text and return a dict with both the full signature AND sentence-level breakdown.
+        Used by engine.py ingest pipeline and generate_summary.
+        Returns keys: embedding, frequency_profile, primary_concept, confidence,
+                      sentences, sentence_embeddings, sentence_centrality, content_type, timestamp.
+        """
+        import re as _re
+
+        # 1. Full document signature
         sig = self.encode_single(text, metadata=metadata)
         res = sig.to_dict()
-        res['timestamp'] = datetime.now() if 'datetime' in globals() else time.time()
         res['content_type'] = content_type
+        try:
+            from datetime import datetime as _dt
+            res['timestamp'] = _dt.now()
+        except Exception:
+            res['timestamp'] = time.time()
+
+        # 2. Sentence-level breakdown
+        # Split on sentence boundaries (period/exclamation/question + space, or newline)
+        raw_sentences = [s.strip() for s in _re.split(r'(?<=[.!?])\s+|\n+', text) if s.strip()]
+        if not raw_sentences:
+            raw_sentences = [text]
+
+        sentence_embeddings: List[List[float]] = []
+        for sent in raw_sentences:
+            try:
+                sent_sig = self.encode_single(sent)
+                sentence_embeddings.append(sent_sig.embedding)
+            except Exception:
+                # Fallback: reuse document embedding
+                sentence_embeddings.append(sig.embedding)
+
+        # 3. Centrality — cosine similarity of each sentence to the document centroid
+        doc_emb = np.array(sig.embedding, dtype=np.float32)
+        centrality: List[float] = []
+        for s_emb in sentence_embeddings:
+            s_vec = np.array(s_emb, dtype=np.float32)
+            norm_d = np.linalg.norm(doc_emb)
+            norm_s = np.linalg.norm(s_vec)
+            if norm_d > 1e-8 and norm_s > 1e-8:
+                score = float(np.dot(doc_emb, s_vec) / (norm_d * norm_s))
+            else:
+                score = 0.0
+            centrality.append(score)
+
+        res['sentences'] = raw_sentences
+        res['sentence_embeddings'] = sentence_embeddings
+        res['sentence_centrality'] = centrality
         return res
+
+    def find_resonant_items(
+        self,
+        query_sig: Dict[str, Any],
+        candidates: List[Dict[str, Any]],
+        top_k: int = 5,
+        threshold: float = 0.3
+    ) -> List[tuple]:
+        """
+        Find the most resonant candidates for a query signature.
+
+        Args:
+            query_sig:  Dict returned by encode_text() / encode_with_sentences()
+            candidates: List of dicts returned by encode_text()
+            top_k:      Maximum number of results to return
+            threshold:  Minimum resonance strength to include
+
+        Returns:
+            List of (candidate_index, resonance_dict) sorted by strength descending
+        """
+        results = []
+        for idx, cand in enumerate(candidates):
+            try:
+                res = self.calculate_resonance(query_sig, cand)
+                if res.get('strength', 0.0) >= threshold:
+                    results.append((idx, res))
+            except Exception:
+                continue
+        results.sort(key=lambda x: x[1].get('strength', 0.0), reverse=True)
+        return results[:top_k]
+
+    def generate_summary(self, signature: Dict[str, Any], num_sentences: int = 3) -> str:
+        """
+        Extractive summarisation: pick the top-N sentences by centrality score.
+
+        Args:
+            signature:     Dict returned by encode_with_sentences()
+            num_sentences: How many sentences to include in the summary
+
+        Returns:
+            Joined string of the most central sentences, in original order.
+        """
+        sentences   = signature.get('sentences', [])
+        centrality  = signature.get('sentence_centrality', [])
+
+        if not sentences:
+            return ""
+        if not centrality or len(centrality) != len(sentences):
+            # Fall back: return first num_sentences
+            return " ".join(sentences[:num_sentences])
+
+        # Rank by centrality, keep original order
+        ranked = sorted(
+            range(len(sentences)),
+            key=lambda i: centrality[i],
+            reverse=True
+        )
+        selected = sorted(ranked[:num_sentences])   # restore reading order
+        return " ".join(sentences[i] for i in selected)
 
     def calculate_resonance(self, sig1: Dict, sig2: Dict) -> Dict[str, Any]:
         """Delegate to internal resonance calculator."""

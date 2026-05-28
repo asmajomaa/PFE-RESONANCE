@@ -33,5 +33,5 @@ ENV PORT=8000
 
 EXPOSE 8000
 
-# Start Server
-CMD ["uvicorn", "server.main:app", "--host", "0.0.0.0", "--port", "8000"]
+# Start Server using production-grade Gunicorn with Uvicorn worker class
+CMD ["gunicorn", "-w", "4", "-k", "uvicorn.workers.UvicornWorker", "resoencoder.server.main:app", "--bind", "0.0.0.0:8000"]

@@ -151,7 +151,7 @@ class LabelResult(BaseModel):
     # Explanatory fields
     reasoning: str = Field(
         default="", 
-        max_length=2000,
+        max_length=8000,
         description="Human-readable explanation of the classification decisions"
     )
     
@@ -439,7 +439,7 @@ class LabeledRecord(BaseModel):
     text: str = Field(
         ...,
         min_length=10,
-        max_length=50000,
+        max_length=500000,
         description="The educational content text to be analyzed"
     )
     
