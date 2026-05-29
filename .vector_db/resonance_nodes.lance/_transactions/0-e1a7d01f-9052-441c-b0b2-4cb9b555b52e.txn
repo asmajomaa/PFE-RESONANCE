@@ -1,6 +1,0 @@
-$e1a7d01f-9052-441c-b0b2-4cb9b555b52e²Âid ÿÿÿÿÿÿÿÿÿ*string084vector ÿÿÿÿÿÿÿÿÿ*fixed_size_list:float:76808text ÿÿÿÿÿÿÿÿÿ*string08%
-created_at ÿÿÿÿÿÿÿÿÿ*string08'meta_subject ÿÿÿÿÿÿÿÿÿ*string08%
-meta_title ÿÿÿÿÿÿÿÿÿ*string08$	meta_type ÿÿÿÿÿÿÿÿÿ*string08)meta_difficulty ÿÿÿÿÿÿÿÿÿ*float08&meta_source ÿÿÿÿÿÿÿÿÿ*string08,meta_content_hash	 ÿÿÿÿÿÿÿÿÿ*string08.resonance_signature
- ÿÿÿÿÿÿÿÿÿ*string082embedding_model_version ÿÿÿÿÿÿÿÿÿ*string08"'
-lance.auto_cleanup.older_than14days"!
-lance.auto_cleanup.interval20
