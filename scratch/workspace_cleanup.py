@@ -9,7 +9,6 @@ import sys, os, shutil
 sys.stdout.reconfigure(encoding="utf-8")
 
 TARGET_DIRS = [
-    "frontend",
     "venv",
     "GUI_design",
     "contracts",
@@ -45,13 +44,27 @@ for core in CORE_DIRS:
         sys.exit(1)
 
 # 2. Delete targeted directories
+import stat
+def remove_readonly(func, path, excinfo):
+    try:
+        os.chmod(path, stat.S_IWRITE)
+        func(path)
+    except Exception as e:
+        pass
+
 deleted_dirs = 0
 for d in TARGET_DIRS:
     if os.path.exists(d):
         try:
             print(f"  [DELETE] Removing directory: {d}/ ...")
-            shutil.rmtree(d)
-            deleted_dirs += 1
+            shutil.rmtree(d, onerror=remove_readonly)
+            # If the directory still exists, try again
+            if os.path.exists(d):
+                shutil.rmtree(d, ignore_errors=True)
+            if not os.path.exists(d):
+                deleted_dirs += 1
+            else:
+                print(f"  [WARNING] Directory {d}/ could not be fully deleted.")
         except Exception as e:
             print(f"  [ERROR] Failed to delete {d}: {e}")
     else:
