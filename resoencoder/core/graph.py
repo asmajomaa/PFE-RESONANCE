@@ -373,6 +373,11 @@ class ResonanceGraph:
             for score, neighbor_id in zip(scores[i], indices[i]):
                 if neighbor_id == node_id or neighbor_id < 0:
                     continue
+
+                # Skip resonance connection if either node is a chunk node (hierarchical restriction)
+                if (self.metadata[node_id].get("node_type") == "chunk" or 
+                    self.metadata[neighbor_id].get("node_type") == "chunk"):
+                    continue
                     
                 resonance = self.scorer.compute(
                     self.embeddings[node_id], self.embeddings[neighbor_id],

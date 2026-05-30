@@ -341,104 +341,199 @@ async def _extract_text_from_file(filename: str, content_bytes: bytes) -> str:
 
 @app.post("/upload", response_model=ContentResponse)
 async def upload_content(
-    file: UploadFile = File(...), 
+    file: UploadFile = File(...),
     content_type: str = "theory",
-    room_id: Optional[str] = None
+    room_id: Optional[str] = None,
+    background_tasks: BackgroundTasks = BackgroundTasks(),
 ):
-    """Upload a file (PDF, DOCX, PPTX, TXT) and process it into the graph.
-    If room_id is provided, the resulting node is automatically tagged to that room.
+    """Upload a file (PDF, DOCX, PPTX, TXT) and ingest it into the graph.
+
+    Upgraded pipeline (Phase-3):
+      1. Extract full text from the file (with Vision-OCR fallback for image PDFs).
+      2. Split text into labelled sections using parse_sections_from_text.
+      3. Ingest EACH section as an independent node into engine.graph + engine.vector_db
+         so the Neural-Map shows fine-grained structure instead of one flat blob.
+      4. Tag all new nodes to room_id if provided.
+      5. Persist graph state in a BackgroundTask (non-blocking).
+
+    Returns the id of the FIRST ingested node (for API compat) plus a section_count.
     """
     if not engine:
         raise HTTPException(status_code=503, detail="Engine not initialized")
-    
+
     try:
         content_bytes = await file.read()
         filename = file.filename or "unknown_file"
         text_content = await _extract_text_from_file(filename, content_bytes)
-        
+
         if not text_content or len(text_content.strip()) < 50:
             raise HTTPException(
-                status_code=400, 
-                detail=f"File '{filename}' contains too little extractable text ({len(text_content)} chars). Minimum 50 chars required."
+                status_code=400,
+                detail=(
+                    f"File '{filename}' contains too little extractable text "
+                    f"({len(text_content.strip())} chars). Minimum 50 chars required."
+                ),
             )
-        
-        metadata = {"filename": filename}
-        result = engine.process_educational_content(
-            content=text_content,
-            content_type=content_type,
-            metadata=metadata
+
+        # ── Section-based parsing ──────────────────────────────────────────────
+        # Import the pure, standalone parser utility (no Celery/Neo4j dependencies).
+        from resoencoder.utils.document_parser import parse_sections_from_text
+
+        sections = parse_sections_from_text(text_content)
+        logger.info(
+            f"upload_content: '{filename}' split into {len(sections)} sections."
         )
-        
-        if not result.get('success', False):
+
+        # ── Ingest every section as its own node ───────────────────────────────
+        node_ids: List[int] = []
+        for sec in sections:
+            sec_text = f"{sec['title']}\n\n{sec['body']}"
+            sec_meta = {
+                "filename": filename,
+                "content_type": content_type,
+                "node_type": "section",
+                "section_title": sec["title"],
+                "source_type": sec.get("source_type", "text"),
+            }
+            result = engine.process_educational_content(
+                content=sec_text,
+                content_type=content_type,
+                metadata=sec_meta,
+            )
+            if result.get("success"):
+                node_ids.append(result["node_id"])
+            else:
+                logger.warning(
+                    f"Section '{sec['title']}' ingestion failed: {result.get('error')}"
+                )
+
+        if not node_ids:
             raise HTTPException(
                 status_code=500,
-                detail=f"Ingestion failed: {result.get('error', 'Unknown error')}"
+                detail="All sections failed to ingest. Check server logs.",
             )
-        
-        node_id = result['node_id']
 
-        # Always persist the graph after every successful ingestion.
-        # Previously only saved when room_id was provided — nodes uploaded
-        # without a room were permanently lost on restart.
-        try:
-            engine.save(engine.graph.config.save_dir)
-            logger.info(f"Graph saved after ingesting node {node_id}")
-        except Exception as save_err:
-            logger.warning(f"Graph auto-save failed after node {node_id}: {save_err}")
+        first_node_id = node_ids[0]
 
-        # Auto-tag the new node to the room if room_id was provided
+        # ── Room tagging (all ingested nodes) ──────────────────────────────────
         if room_id:
             try:
-                engine.tag_nodes([str(node_id)], room_id)
-                engine.save(engine.graph.config.save_dir)  # Save again after tagging
-                logger.info(f"Node {node_id} auto-tagged to room {room_id} on upload")
+                engine.tag_nodes([str(nid) for nid in node_ids], room_id)
+                logger.info(
+                    f"{len(node_ids)} nodes from '{filename}' tagged to room {room_id}"
+                )
             except Exception as tag_err:
-                logger.warning(f"Failed to auto-tag node {node_id} to room {room_id}: {tag_err}")
+                logger.warning(
+                    f"Room tagging failed for '{filename}': {tag_err}"
+                )
+
+        # ── Persist graph in a background task (non-blocking) ──────────────────
+        def _save_graph() -> None:
+            try:
+                engine.save(engine.graph.config.save_dir)
+                logger.info(
+                    f"Graph saved after ingesting {len(node_ids)} nodes from '{filename}'"
+                )
+            except Exception as save_err:
+                logger.warning(f"Graph auto-save failed: {save_err}")
+
+        background_tasks.add_task(_save_graph)
 
         return {
-            "id": node_id,
-            "message": f"Content processed successfully ({len(text_content)} chars extracted)",
+            "id": first_node_id,
+            "message": (
+                f"'{filename}' ingested as {len(node_ids)} section nodes "
+                f"({len(text_content)} chars extracted)"
+            ),
             "node_data": {
                 "type": content_type,
                 "filename": filename,
                 "chars_extracted": len(text_content),
-                "room_id": room_id
-            }
+                "sections_ingested": len(node_ids),
+                "node_ids": node_ids,
+                "room_id": room_id,
+            },
         }
-        
+
     except HTTPException:
         raise
     except Exception as e:
-        print(f"Error processing content: {e}")
+        logger.error(f"upload_content failed for '{getattr(file, 'filename', '?')}': {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
 
 
 @app.post("/ingest", dependencies=[Depends(verify_jules_token)])
-async def ingest_text(request: IngestRequest):
+async def ingest_text(
+    request: IngestRequest,
+    background_tasks: BackgroundTasks = BackgroundTasks(),
+):
     """
     Ingest raw text content into the graph (no file upload needed).
     This is what the Teacher Dashboard uses for pasting content directly.
+    Splits pasted text into fine-grained sections (Phase 3 upgrade).
     """
     if not engine:
         raise HTTPException(status_code=503, detail="Engine not initialized")
     
     try:
-        metadata = {"title": request.title} if request.title else {}
-        result = engine.process_educational_content(
-            content=request.text,
-            content_type=request.content_type,
-            metadata=metadata
-        )
+        # ── Section-based parsing ──────────────────────────────────────────────
+        from resoencoder.utils.document_parser import parse_sections_from_text
+        sections = parse_sections_from_text(request.text)
+        logger.info(f"ingest_text: Pasted text split into {len(sections)} sections.")
+        
+        node_ids: List[int] = []
+        for sec in sections:
+            sec_text = f"{sec['title']}\n\n{sec['body']}"
+            sec_title = sec["title"]
+            if sec_title == "Introduction" and request.title:
+                sec_title = request.title
+                
+            sec_meta = {
+                "title": sec_title,
+                "content_type": request.content_type,
+                "node_type": "section",
+                "section_title": sec["title"],
+                "source_type": sec.get("source_type", "text"),
+            }
+            result = engine.process_educational_content(
+                content=sec_text,
+                content_type=request.content_type,
+                metadata=sec_meta,
+            )
+            if result.get("success"):
+                node_ids.append(result["node_id"])
+            else:
+                logger.warning(f"Section '{sec['title']}' ingestion failed: {result.get('error')}")
+                
+        if not node_ids:
+            raise HTTPException(
+                status_code=500,
+                detail="Failed to ingest any section from the provided text.",
+            )
+            
+        first_node_id = node_ids[0]
+        
+        # ── Persist graph in a background task (non-blocking) ──────────────────
+        def _save_graph() -> None:
+            try:
+                engine.save(engine.graph.config.save_dir)
+                logger.info(f"Graph saved after ingesting {len(node_ids)} nodes from pasted text")
+            except Exception as save_err:
+                logger.warning(f"Graph auto-save failed: {save_err}")
+                
+        background_tasks.add_task(_save_graph)
         
         return {
             "success": True,
-            "node_id": result['node_id'],
-            "message": f"Content ingested as {request.content_type}",
-            "title": request.title or f"Node {result['node_id']}"
+            "node_id": first_node_id,
+            "message": f"Content ingested as {len(node_ids)} sections",
+            "title": request.title or f"Node {first_node_id}"
         }
+    except HTTPException:
+        raise
     except Exception as e:
-        print(f"Error ingesting content: {e}")
+        logger.error(f"ingest_text failed: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
 # =============================================================================
@@ -479,19 +574,39 @@ async def get_graph(room_id: Optional[str] = None, node_ids: Optional[str] = Non
                 continue
         
         content_type = node_attr.get('type', 'theory')
-        group_map = {'theory': 1, 'exercise': 2, 'code': 3, 'example': 4}
+        group_map = {'theory': 1, 'exercise': 2, 'code': 3, 'example': 4, 'visual': 5}
         group = group_map.get(content_type, 1)
-        
+
         band = metadata.get('resonance_band', 'unknown')
-        
+
+        # Pull primary_concept and confidence from the graph's parallel lists so the
+        # frontend Lumina spectrum colours (nodeColor / nodeVal) work correctly.
+        # Both lists are guaranteed to be populated by ResonanceGraph.add_nodes_batch.
+        primary_concept = band  # sensible default
+        confidence = 0.5
+        g_obj = engine.graph  # ResonanceGraph instance
+        nid = int(node_id)
+        if hasattr(g_obj, 'primary_concepts') and nid < len(g_obj.primary_concepts):
+            pc = g_obj.primary_concepts[nid]
+            if pc:
+                primary_concept = pc
+        if hasattr(g_obj, 'confidences') and nid < len(g_obj.confidences):
+            confidence = float(g_obj.confidences[nid])
+
         nodes.append({
-            "id": int(node_id),
+            "id": nid,
             "type": content_type,
             "group": group,
-            "val": 15,
-            "label": metadata.get('filename',
-                     metadata.get('title', f"Node {node_id}")),
-            "band": band
+            # val drives the sphere size — scale by confidence so high-quality
+            # nodes appear larger in the 3-D field
+            "val": max(5, confidence * 20),
+            "label": metadata.get('section_title',
+                     metadata.get('title',
+                     metadata.get('filename', f"Node {nid}"))),
+            "band": band,
+            # These two fields are consumed directly by ResonanceField.tsx
+            "primary_concept": primary_concept,
+            "confidence": confidence,
         })
         included_nodes.add(node_id)
         

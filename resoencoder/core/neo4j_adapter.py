@@ -174,7 +174,7 @@ class Neo4jAdapter:
         semantic_vector  : 768-dim Nomic embedding.
         projected_vector : 256-dim ResonanceProjectorV3 output.
         source_type      : "text" | "visual".
-        node_type        : "chapter" | "section" | "chunk".
+        node_type        : "chapter" | "section" | "chunk" | "visual".
         extra_metadata   : Any extra key-value pairs to store on the node.
         """
         props = {
