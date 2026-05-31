@@ -49,6 +49,8 @@ neo4j
 redis
 celery
 nest_asyncio
+faiss-cpu
+einops
 
 # Production-Grade ETL & Governance
 dvc
