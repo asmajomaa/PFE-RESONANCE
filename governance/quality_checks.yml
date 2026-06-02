@@ -1,0 +1,23 @@
+# quality_checks.yml - Managed Dataset Validation Logic
+checks for sota_multimodal:
+  # Schema integrity
+  - schema:
+      fail:
+        when required column missing: [dataset_id, modality, source_timestamp]
+        
+  # Multimodal alignment
+  - row_count same as tablet_images within 0.1%:
+      name: Image-text pair completeness
+      
+  # Content validation
+  - invalid_count(semantic_similarity_score) = 0:
+      valid min: 0.0
+      valid max: 1.0
+      
+  # Freshness
+  - freshness(source_timestamp) < 24h:
+      name: Data staleness check
+      
+  # Distribution drift
+  - distribution_shift(language_distribution) < 0.1:
+      reference: production_baseline_30d

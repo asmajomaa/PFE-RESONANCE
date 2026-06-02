@@ -45,6 +45,18 @@ download_state.json
 .encoder_cache/
 backend_log.txt
 test_results.json
+pyright_errors*.txt
+benchmark_report_*.md
+dataset_report.md
+pedagogical_report.md
+validation_report_*.json
+verification_dataset.json
+verify_llm*.json
+test_resume_*.json
+test_upload.txt
+.broadcasts_persist.json
+.published_content_persist.json
+check_distribution.py
 
 # Testing scripts
 scripts/test_*.py

@@ -1,0 +1,100 @@
+{
+  "data_manifest_version": "2.0",
+  "acquisition_engine": "Fivetran/Airbyte/HevoData (managed)",
+  "datasets": {
+    "tablet": {
+      "source_type": "academic_repository",
+      "endpoint": "https://tablet-dataset.org/api/v2",
+      "authentication": {
+        "type": "oauth2",
+        "credentials_vault": "aws_secrets_manager/tablet_api"
+      },
+      "sync_strategy": {
+        "mode": "incremental",
+        "cursor_field": "last_modified_timestamp",
+        "lookback_window": "7d"
+      },
+      "schema": {
+        "validation_rules": "great_expectations/tablet_suite.json",
+        "evolution_policy": "backward_compatible"
+      },
+      "modalities": ["image", "text", "layout"],
+      "alignment_validation": {
+        "cross_modal_checks": [
+          "image_text_semantic_similarity > 0.7",
+          "layout_bbox_text_consistency == true"
+        ]
+      },
+      "retention": {
+        "raw_data": "5 years",
+        "checkpoints": "indefinite"
+      }
+    },
+    
+    "dcpl": {
+      "source_type": "document_corpus",
+      "primary_source": "doclaynet",
+      "fallback_sources": ["cdip_subset", "publaynet"],
+      "selection_criteria": {
+        "min_document_quality_score": 0.85,
+        "layout_diversity_threshold": 0.9,
+        "language_distribution": {"en": 0.6, "zh": 0.2, "others": 0.2}
+      },
+      "augmentation_pipeline": {
+        "synthetic_variations": true,
+        "ocr_quality_simulation": ["high", "medium", "low"]
+      }
+    },
+    
+    "scivqa": {
+      "source_type": "huggingface_datasets",
+      "dataset_id": "dali-does/scivqa",
+      "version_pinning": "commit_hash_a1b2c3d",
+      "multimodal_alignment": {
+        "figure_caption_matching": "bi_encoder_similarity",
+        "question_answerability_score": "> 0.8"
+      }
+    },
+    
+    "mmfinereason": {
+      "source_type": "s3_compatible",
+      "bucket": "mmfinereason-research",
+      "path_template": "s3://mmfinereason-research/{version}/{split}/",
+      "streaming_import": true,
+      "chunk_size": "500MB",
+      "integrity_verification": "sha256_checksum"
+    },
+    
+    "kairos_schema": {
+      "source_type": "darpa_slc",
+      "endpoint": "declare-lab/KAIROS_EVAL",
+      "access_method": "smartapi.io_gateway",
+      "schema_validation": "jsonschema_kairos_v3.json",
+      "temporal_reasoning_checks": {
+        "event_sequence_validity": true,
+        "causal_link_confidence_threshold": 0.75
+      }
+    }
+  },
+  
+  "global_policies": {
+    "bandwidth_throttling": {
+      "max_mbps": 10000,
+      "burst_allowance": 15000
+    },
+    "cost_controls": {
+      "daily_budget_alert": "$500",
+      "monthly_hard_cap": "$10000",
+      "auto_pause_on_overrun": true
+    },
+    "quality_gates": {
+      "pre_ingestion": ["schema_validation", "virus_scan", "pii_detection"],
+      "post_ingestion": ["statistical_distribution_check", "duplication_analysis"]
+    },
+    "privacy": {
+      "pii_scanning": "presidio_analyzer",
+      "auto_redaction": true,
+      "differential_privacy_epsilon": 0.1
+    }
+  }
+}
