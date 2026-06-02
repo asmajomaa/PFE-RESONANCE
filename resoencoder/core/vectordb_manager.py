@@ -674,16 +674,19 @@ class VectorDBManager:
         backend = self._backend
         if backend is None:
             raise RuntimeError("Database manager is not initialized.")
+        
+        filter_str = filters.build() if isinstance(filters, FilterBuilder) else filters
+        
         def _run_search():
             try:
                 asyncio.get_running_loop()
                 # Running inside an async context — use a thread
                 from concurrent.futures import ThreadPoolExecutor
                 with ThreadPoolExecutor() as executor:
-                    return executor.submit(lambda: asyncio.run(backend.search(query_vector, top_k, filters))).result()
+                    return executor.submit(lambda: asyncio.run(backend.search(query_vector, top_k, filter_str))).result()
             except RuntimeError:
                 # No running loop — call directly
-                return asyncio.run(backend.search(query_vector, top_k, filters))
+                return asyncio.run(backend.search(query_vector, top_k, filter_str))
         
         results = _run_search()
         return pd.DataFrame(results)

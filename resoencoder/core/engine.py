@@ -1145,6 +1145,16 @@ class ResonanceEngine:
             count = 0
             for _, row in df.iterrows():
                 sig = row.get("resonance_signature", {})
+                if isinstance(sig, str) and sig.strip():
+                    try:
+                        import json
+                        sig = json.loads(sig)
+                    except Exception:
+                        sig = {}
+                
+                if not isinstance(sig, dict):
+                    sig = {}
+
                 if not sig and "vector" in row:
                     sig = {
                         "embedding": row["vector"],
