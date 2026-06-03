@@ -28,6 +28,7 @@ from .encoder import NodeSignature as EncoderSignature
 from .storage import storage # Hardened Binary Storage
 import torch
 import networkx as nx
+from .turboquant import TurboQuantizer
 from pydantic import BaseModel, Field, ConfigDict, field_validator
 
 # Configure structured logging
@@ -63,22 +64,27 @@ class NodeSignature(BaseModel):
 class ResonanceGraphConfig(BaseModel):
     """Production configuration for resonance graph."""
     model_config = ConfigDict(extra="ignore")
-    
+
     embedding_dim: int = Field(default=768)
     max_neighbors: int = Field(default=10)
     resonance_threshold: float = Field(default=0.3, ge=0.0, le=1.0)
-    
+
     # Scoring weights
     alpha: float = Field(default=0.5, ge=0.0, le=1.0)  # semantic
     beta: float = Field(default=0.3, ge=0.0, le=1.0)   # frequency
     gamma: float = Field(default=0.2, ge=0.0, le=1.0)  # concept
-    
+
     # FAISS config
     index_type: str = Field(default="flat", pattern="^(flat|ivf|hnsw)$")
     nlist: int = Field(default=100)  # For IVF
     M: int = Field(default=16)       # For HNSW
     ef_construction: int = Field(default=200)
-    
+
+    # TurboQuant quantization
+    quantization_enabled: bool = Field(default=True)
+    quantizer_bits: int = Field(default=4, ge=1, le=8)
+    quantizer_groups: int = Field(default=16, ge=1, le=256)
+
     # Persistence
     save_dir: str = Field(default=".resonance_graph")
     atomic_writes: bool = Field(default=True)
@@ -181,17 +187,26 @@ class ResonanceGraph:
         # Support direct threshold override
         if threshold is not None:
             self.config.resonance_threshold = threshold
-            
+
         self.scorer = ResonanceScorer(
             alpha=self.config.alpha,
             beta=self.config.beta,
             gamma=self.config.gamma,
             threshold=self.config.resonance_threshold
         )
-        
+
         # Thread safety
         self._lock = threading.RLock()
-        
+
+        # TurboQuant initialization (compresses embeddings to 96 bytes)
+        self.quantizer: Optional[TurboQuantizer] = None
+        if self.config.quantization_enabled:
+            self.quantizer = TurboQuantizer(
+                bits=self.config.quantizer_bits,
+                dim=self.config.embedding_dim,
+                groups=self.config.quantizer_groups
+            )
+
         # Storage (pre-allocated lists for dynamic growth)
         self.embeddings = []
         self.frequency_profiles = []
@@ -200,28 +215,72 @@ class ResonanceGraph:
         self.confidences = []
         self.metadata = []
         self.edges = {}
+        self.node_ids = []  # Track node IDs for search results
         self.index = self._build_faiss_index()
         self._faiss_trained = False
-        
+
         # Incremental NetworkX Cache
         self._nx_graph = nx.DiGraph()
-        
+
         logger.info(
-            f"ResonanceGraph initialized | config: {self.config.model_dump()}"
+            f"ResonanceGraph initialized | config: {self.config.model_dump()} "
+            f"| quantization: {'enabled' if self.config.quantization_enabled else 'disabled'}"
         )
 
-    def get_resonant_nodes(self, node_id: int, top_k: int = 5) -> List[Tuple[int, float]]:
+        # Backward-compatible attributes
+        self.directed = True
+
+    # ------------------------------------------------------------------
+    # Backward-compatibility properties
+    # ------------------------------------------------------------------
+
+    @property
+    def threshold(self) -> float:
+        """Resonance threshold (alias for config.resonance_threshold)."""
+        return self.config.resonance_threshold
+
+    @threshold.setter
+    def threshold(self, value: float) -> None:
+        self.config.resonance_threshold = value
+        self.scorer.threshold = value
+
+    @property
+    def graph(self) -> "nx.DiGraph":
+        """Expose internal NetworkX graph (backward-compatible alias)."""
+        return self._nx_graph
+
+    def get_resonant_nodes(
+        self,
+        node_id: int,
+        top_k: int = 5,
+        min_strength: float = 0.0,
+    ) -> List[Tuple[int, float]]:
         """Get most resonant neighbors for a node."""
         with self._lock:
             if node_id not in self.edges:
                 return []
             conns = sorted(self.edges[node_id], key=lambda x: x["strength"], reverse=True)
-            return [(c["target"], c["weight"]) for c in conns[:top_k]]
+            return [
+                (c["target"], c["weight"])
+                for c in conns[:top_k]
+                if c.get("weight", 0.0) >= min_strength
+            ]
+
+    def query_by_metadata(self, **kwargs) -> List[int]:
+        """Return node IDs whose metadata matches all given key=value pairs."""
+        with self._lock:
+            results = []
+            for node_id, meta in enumerate(self.metadata):
+                if all(meta.get(k) == v for k, v in kwargs.items()):
+                    results.append(node_id)
+            return results
     
     def _build_faiss_index(self) -> faiss.Index:
         """Build FAISS index based on configuration."""
+        # Always index on original 768-d floats for accurate cosine similarity.
+        # TurboQuant compression is applied only to the Supabase storage column.
         dim = self.config.embedding_dim
-        
+
         if self.config.index_type == "hnsw":
             index = faiss.IndexHNSWFlat(dim, self.config.M)
             index.hnsw.efConstruction = self.config.ef_construction
@@ -290,9 +349,12 @@ class ResonanceGraph:
                 # Update map with new assigned ID
                 duplicate_map[orig_idx] = start_id + len(new_embs) - 1
                 
-            # Batch add to FAISS
+            # Batch add to FAISS — always use original 768-d float32 vectors.
+            # Cosine similarity requires the original embedding space.
+            # TurboQuant compression is for database storage only (Supabase),
+            # never for the search index.
             emb_matrix = np.vstack(new_embs).astype(np.float32)
-            
+
             # Train IVF if needed
             if self.config.index_type == "ivf" and not self._faiss_trained:
                 if len(self.embeddings) >= self.config.nlist:
@@ -300,7 +362,7 @@ class ResonanceGraph:
                     self._faiss_trained = True
                 else:
                     logger.warning("IVF index not trained yet: insufficient data")
-                    
+
             self.index.add(emb_matrix)  # type: ignore
             
             # Binary Storage Sync (Hardened Phase 1)

@@ -11,7 +11,6 @@ sys.path.append(str(Path(__file__).parent.parent))
 
 import unittest
 import numpy as np
-from datetime import datetime
 
 from core.graph import ResonanceGraph
 from core.resonance_calculator import ResonanceCalculatorV2 as ResonanceCalculator
@@ -33,16 +32,21 @@ class TestResonanceGraph(unittest.TestCase):
         self.graph = ResonanceGraph(threshold=0.6)
     
     def _create_dummy_signature(self, seed=None):
-        """Create a dummy signature for testing."""
+        """Create a dummy signature for testing (matches current NodeSignature schema)."""
+        import uuid
         if seed is not None:
             np.random.seed(seed)
-        
+
         return {
-            'type': 'test',
-            'embedding': np.random.randn(384),
-            'frequency_profile': np.random.rand(64),
-            'timestamp': datetime.now(),
-            'metadata': {'title': f'Test Material {seed or ""}', 'type': 'chapter'}
+            'id': str(uuid.uuid4())[:16],           # always unique, regardless of seed
+            'embedding': np.random.randn(768).tolist(),
+            'primary_concept': f'concept_{seed or 0}',
+            'difficulty': float(np.random.rand()),
+            'confidence': float(np.random.rand()),
+            'frequency_profile': np.random.rand(5).tolist(),
+            'concept_distribution': {'fundamental': 0.5, 'procedural': 0.5},
+            'projected_embedding': None,
+            'metadata': {'title': f'Test Material {seed or ""}', 'type': 'chapter'},
         }
     
     def test_01_graph_initialization(self):
@@ -71,8 +75,8 @@ class TestResonanceGraph(unittest.TestCase):
         
         # Check node data
         node_data = self.graph.get_node(node_id)
-        self.assertEqual(node_data['type'], 'test')
-        self.assertIn('signature', node_data)
+        self.assertIn('embedding', node_data)
+        self.assertIn('metadata', node_data)
         
         print(f"  [OK] Node added (ID: {node_id})")
         print(f"    Nodes: {self.graph.graph.number_of_nodes()}")
@@ -87,7 +91,7 @@ class TestResonanceGraph(unittest.TestCase):
         
         # Add similar node (should connect)
         sig2 = self._create_dummy_signature(seed=1)  # Same seed = similar
-        sig2['embedding'] = sig1['embedding'] + np.random.randn(384) * 0.1
+        sig2['embedding'] = (np.array(sig1['embedding']) + np.random.randn(768) * 0.5).tolist()
         id2 = self.graph.add_node(sig2, self.calculator)
         
         # Add dissimilar node (may not connect)
@@ -156,7 +160,7 @@ class TestResonanceGraph(unittest.TestCase):
         for i in range(2, 5):
             # Make each node similar to previous
             new_sig = self._create_dummy_signature(seed=i)
-            new_sig['embedding'] = prev_sig['embedding'] + np.random.randn(384) * 0.2
+            new_sig['embedding'] = (np.array(prev_sig['embedding']) + np.random.randn(768) * 0.2).tolist()
             new_id = self.graph.add_node(new_sig, self.calculator)
             prev_sig = new_sig
         
@@ -233,12 +237,12 @@ class TestResonanceGraph(unittest.TestCase):
         
         stats = self.graph.get_statistics()
         
-        self.assertIn('num_nodes', stats)
-        self.assertIn('num_edges', stats)
+        self.assertIn('nodes', stats)
+        self.assertIn('edges', stats)
         self.assertIn('density', stats)
         self.assertIn('avg_degree', stats)
-        
-        self.assertEqual(stats['num_nodes'], 5)
+
+        self.assertEqual(stats['nodes'], 5)
         
         print(f"  [OK] Statistics generated")
         for key, value in stats.items():
@@ -257,23 +261,17 @@ class TestResonanceGraph(unittest.TestCase):
         
         original_nodes = self.graph.graph.number_of_nodes()
         original_edges = self.graph.graph.number_of_edges()
-        
-        # Save graph
-        with tempfile.NamedTemporaryFile(delete=False, suffix='.pkl') as f:
-            filepath = f.name
-        
-        self.graph.save(filepath)
-        
-        # Create new graph and load
-        new_graph = ResonanceGraph()
-        new_graph.load(filepath)
-        
-        # Compare
-        self.assertEqual(new_graph.graph.number_of_nodes(), original_nodes)
-        self.assertEqual(new_graph.graph.number_of_edges(), original_edges)
-        
-        # Cleanup
-        Path(filepath).unlink()
+
+        # Save to a temp directory
+        with tempfile.TemporaryDirectory() as save_dir:
+            self.graph.save(Path(save_dir))
+
+            # Load into a new graph instance
+            new_graph = ResonanceGraph.load(save_dir)
+
+            # Compare
+            self.assertEqual(new_graph.graph.number_of_nodes(), original_nodes)
+            self.assertEqual(new_graph.graph.number_of_edges(), original_edges)
         
         print(f"  [OK] Graph saved and loaded")
         print(f"    Nodes: {original_nodes}")

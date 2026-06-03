@@ -402,24 +402,16 @@ class ContentGenerator:
     }
 
     def __init__(
-        self, 
-        api_key: str, 
-        provider_type: str = "groq", 
-        model_name: Optional[str] = None,
-        config: Optional[GenerationConfig] = None
+        self,
+        api_key: str,
+        provider_type: str = "anthropic",
+        model_name: str = "claude-sonnet-4-6",
+        config: Optional[GenerationConfig] = None,
+        **kwargs
     ):
-        """Initialize with provider configuration and generation settings."""
+        """Initialize the content generator with provider configuration."""
         self.config = config or GenerationConfig()
-        
-        # Set model defaults per provider
-        if model_name is None:
-            model_defaults = {
-                "gemini": "gemini-2.5-flash",
-                "groq": "llama-3.1-70b-versatile",
-                "openai": "gpt-4o-mini"
-            }
-            model_name = model_defaults.get(provider_type, "llama-3.1-70b-versatile")
-        
+        self._primary_provider = provider_type
         provider_config = ProviderConfig(
             api_key=SecretStr(api_key),
             model_name=model_name,
@@ -427,8 +419,7 @@ class ContentGenerator:
             max_tokens=self.config.max_tokens,
             timeout_seconds=self.config.provider_timeout_seconds
         )
-        
-        self._primary_provider = provider_type
+
         self.logger = logging.getLogger(f"content_generator.{id(self)}")
         self._cache = SemanticCache() if self.config.enable_caching else None
         self._cost_tracker: Dict[str, float] = defaultdict(float)

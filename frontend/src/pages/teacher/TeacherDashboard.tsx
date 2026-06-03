@@ -13,6 +13,7 @@ export default function TeacherDashboard() {
   const { user, logout, token } = useAuth();
   const navigate = useNavigate();
   const { pathname } = useLocation();
+  
   const [graphData, setGraphData] = useState({ nodes: [], links: [] });
   const [activeTab, setActiveTab] = useState('command');
   const [heatmapEnabled, setHeatmapEnabled] = useState(true);
@@ -30,8 +31,49 @@ export default function TeacherDashboard() {
   const [isDragOver, setIsDragOver] = useState(false);
   const [selectedNode, setSelectedNode] = useState<any>(null);
   const [searchQuery, setSearchQuery] = useState('');
+  const [dimensions, setDimensions] = useState({
+    width: window.innerWidth - 288,
+    height: window.innerHeight - 88
+  });
 
   const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
+
+  useEffect(() => {
+    const handleResize = () => {
+      setDimensions({
+        width: window.innerWidth - 288,
+        height: window.innerHeight - 88
+      });
+    };
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, []);
+
+  const handleNodeNavigation = async (node: any) => {
+    setSelectedNode(node);
+    try {
+      await fetch(`${API_URL}/api/teacher/command`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${token}`
+        },
+        body: JSON.stringify({
+          cohort_id: 'default-cohort',
+          structured_command: {
+            command_type: 'NAVIGATE_NODE',
+            payload: {
+              node_id: String(node.id),
+              node_label: node.label || node.name
+            }
+          }
+        })
+      });
+      console.log('Synchronized node view command.');
+    } catch (err) {
+      console.error('Failed to dispatch navigation command:', err);
+    }
+  };
 
   const fetchGraph = async () => {
     try {
@@ -298,9 +340,9 @@ export default function TeacherDashboard() {
                 linkDirectionalParticleSpeed={0.005}
                 linkDirectionalParticleWidth={2}
                 linkDirectionalParticleColor={() => '#4cae54'}
-                onNodeClick={(node: any) => setSelectedNode(node)}
-                width={window.innerWidth - 288}
-                height={window.innerHeight - 88}
+                onNodeClick={handleNodeNavigation}
+                width={dimensions.width}
+                height={dimensions.height}
               />
 
               <NodeInfoPanel 

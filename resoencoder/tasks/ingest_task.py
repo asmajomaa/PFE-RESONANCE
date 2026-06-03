@@ -36,6 +36,7 @@ from resoencoder.core.neo4j_adapter import Neo4jAdapter
 from resoencoder.core.redis_cache import RedisCache
 from resoencoder.core.encoder import ResonanceEncoder, DocumentInput, NodeSignature
 from resoencoder.core.resonance_calculator import ResonanceCalculatorV2, ResonanceConfig
+from resoencoder.core.turboquant import TurboQuantizer
 
 logger = logging.getLogger("ingest_task")
 
@@ -321,17 +322,37 @@ def ingest_document(
     # ── 6. Database Insertion & Graph Wiring ─────────────────────────────────────
     upserted_nodes: List[str] = []
 
+    # TurboQuantizer: used exclusively for Supabase archival storage compression.
+    # Never used for Neo4j or FAISS — those always receive the original 768-d float vectors.
+    # Per-vector cost: 8 bytes (16 group indices × 4 bits). Codebook stored once globally.
+    quantizer = TurboQuantizer(bits=4, dim=768, groups=16)
+    quantizer_fitted = False
+
     async def run_db_operations() -> None:
+        nonlocal quantizer_fitted
+
         await adapter.connect()
         await adapter.create_indexes()
 
-        # ── 6a. Upsert all Section + Chunk + Visual nodes ─────────────────────
+        # ── 6a. Fit quantizer on sample for Supabase archival compression ───
+        if not quantizer_fitted and len(all_signatures) > 0:
+            sample_embeddings = np.array([
+                sig.embedding for sig, _, _ in all_signatures[:min(1000, len(all_signatures))]
+            ], dtype=np.float32)
+            logger.info(f"Fitting TurboQuantizer on {len(sample_embeddings)} vectors for archival compression...")
+            quantizer.fit(sample_embeddings)
+            quantizer_fitted = True
+
+        # ── 6b. Upsert all Section + Chunk + Visual nodes ────────────────────
         for sig, node_type, parent_section_id in all_signatures:
             storage = sig.to_storage_dict(
                 tenant_id=tenant_id,
                 taxonomy=taxonomy,
                 source_type=storage_src_type(node_type),
             )
+
+            # Neo4j receives the original 768-d float vectors — required for
+            # accurate cosine similarity in ANN search and resonance scoring.
             await adapter.upsert_concept_node(
                 node_id=storage["node_id"],
                 tenant_id=storage["tenant_id"],
@@ -339,8 +360,8 @@ def ingest_document(
                 label=storage["label"],
                 taxonomy=storage["taxonomy"],
                 difficulty=storage["difficulty"],
-                semantic_vector=storage["semantic_vector"],
-                projected_vector=storage.get("projected_vector", []),
+                semantic_vector=storage["semantic_vector"],       # original 768-d
+                projected_vector=storage.get("projected_vector", []),  # original 256-d
                 source_type=storage_src_type(node_type),
                 node_type=node_type,
                 extra_metadata={
@@ -350,14 +371,25 @@ def ingest_document(
                 },
             )
 
-            # Supabase mirror (optional)
+            # Supabase mirror — stores original vector for pgvector ANN search
+            # AND an optional compressed column for archival/snapshot cost reduction.
             if supabase_client:
                 try:
                     node_uuid = str(uuid.UUID(hex=sig.id.ljust(32, "0")[:32]))
-                    supabase_client.table("resonance_nodes").upsert({
+                    row = {
                         "id": node_uuid,
                         **{k: v for k, v in storage.items() if k != "node_id"},
-                    }).execute()
+                    }
+                    # Archival compression: 768-d → 8 bytes in semantic_vector_compressed.
+                    # Never used for similarity search; only for offline snapshots/exports.
+                    if quantizer_fitted:
+                        try:
+                            sem_vec = np.array(storage["semantic_vector"], dtype=np.float32)
+                            compressed = quantizer.compress(sem_vec)  # returns bytes (8 bytes)
+                            row["semantic_vector_compressed"] = compressed.hex()
+                        except Exception as e:
+                            logger.debug(f"Archival compression skipped for {sig.id}: {e}")
+                    supabase_client.table("resonance_nodes").upsert(row).execute()
                 except Exception as e:
                     logger.warning("Supabase node upsert skipped: %s", e)
 

@@ -2,6 +2,7 @@
 import sys
 import os
 import io
+import asyncio
 from contextlib import asynccontextmanager
 
 # Force UTF-8 for Windows console
@@ -25,23 +26,33 @@ logger = logging.getLogger("resonance_server")
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from resoencoder.core.engine import create_resonance_engine, ResonanceEngine
+from resoencoder.core.redis_cache import RedisCache
+from resoencoder.agents.student_agent import StudentAgent
 import json
 
-# Global Engine Instance
+# Global Engine & Redis Instances
 engine: Optional[ResonanceEngine] = None
+redis_cache = RedisCache()
+
+# Singleton StudentAgent — shared across the process
+student_agent = StudentAgent()
+_agent_loop_task: Optional[asyncio.Task] = None
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """
-    Life-span event handler to load the heavy ML models on startup.
-    Uses the factory function for consistent 768d Nomic configuration.
+    Life-span event handler to load the heavy ML models and connect Redis on startup.
     """
-    global engine
+    global engine, redis_cache
     print("🚀 Initializing Resonance Engine (Web Backend)...")
+    try:
+        await redis_cache.connect()
+    except Exception as r_err:
+        print(f"⚠️ Redis connection failed ({r_err}) — falling back to offline cache mode.")
+        
     engine = create_resonance_engine()
     await engine.initialize()
     # ── Restore persisted graph state ─────────────────────────────────────────
-    # Without this, every restart loses all previously uploaded courses.
     graph_save_dir = engine.graph.config.save_dir
     try:
         loaded = engine.load(graph_save_dir)
@@ -52,9 +63,30 @@ async def lifespan(app: FastAPI):
     except Exception as load_err:
         print(f"⚠️  Graph load failed ({load_err}) — starting with empty graph.")
     # ─────────────────────────────────────────────────────────────────────────
+    # ── Start StudentAgent background command consumer ────────────────────────
+    global _agent_loop_task
+    if redis_cache.available:
+        _agent_loop_task = asyncio.create_task(student_agent.run_loop(redis_cache))
+        print("🤖 StudentAgent background loop started (consuming teacher:commands from Redis)")
+    else:
+        print("⚠️  Redis unavailable — StudentAgent loop NOT started (commands will execute synchronously)")
+    # ─────────────────────────────────────────────────────────────────────────
     print("✨ Engine Ready — 768d Nomic Embedding Active")
     yield
     print("🛑 Shutting down Resonance Engine...")
+    # ── Cancel StudentAgent loop ──────────────────────────────────────────────
+    if _agent_loop_task and not _agent_loop_task.done():
+        _agent_loop_task.cancel()
+        try:
+            await _agent_loop_task
+        except asyncio.CancelledError:
+            pass
+        print("🤖 StudentAgent background loop stopped.")
+    # ─────────────────────────────────────────────────────────────────────────
+    try:
+        await redis_cache.close()
+    except Exception as r_close_err:
+        print(f"⚠️ Redis close failed ({r_close_err})")
     engine = None
 
 app = FastAPI(
@@ -63,6 +95,11 @@ app = FastAPI(
     version="2.0.0",
     lifespan=lifespan
 )
+
+# Mount the new Agent Loop routers
+from resoencoder.server.api import teacher, student
+app.include_router(teacher.router)
+app.include_router(student.router)
 
 # --- JULES AUTH ---
 JULES_API_KEY = os.getenv("JULES_API_KEY", "")
