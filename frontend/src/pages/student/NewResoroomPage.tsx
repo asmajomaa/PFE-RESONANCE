@@ -148,7 +148,7 @@ export default function NewResoroomPage() {
       const newRoom = {
         id: roomData.id,
         title: roomData.name,
-        img: "https://lh3.googleusercontent.com/aida-public/AB6AXuBDeRzAMRfTTSFSjYv4BCw1n1mtlbF8Er5MwZst6wPSx_CD16FDTA6FqFejCmS7HltuHecRgIj_e8Y-yz9YfkzvH0pTO7aUsRTAXqzVhUsvy-XiQC5d4fDwkYqPAmFGAVBvw1NqMxGT2Rr5tGqCzNU6Q9CkYha34kZPi3l5cGtumbgjEDDHwEzubJ13YWzjLd4qjX3ieT5rkw7DsyajmB2SBm0UMPQGVkQe2gi0Z7rzIHYM-bkqjJs-6LzAR7mUYT1bXw3_ioxmcYop",
+        img: "/room-placeholder.svg",
         mastery: 0
       };
       localStorage.setItem('reso_rooms', JSON.stringify([...savedRooms, newRoom]));

@@ -1,14 +1,6 @@
-import os
 import logging
-from typing import Dict, Any, Optional
-try:
-    from supabase import create_client, Client
-    SUPABASE_AVAILABLE = True
-except ImportError:
-    SUPABASE_AVAILABLE = False
-    from typing import Any
-    create_client = Any # type: ignore
-    Client = Any # type: ignore
+from typing import Dict, Any
+from resoencoder.core.supabase_factory import make_supabase_client
 
 logger = logging.getLogger("mastery_manager")
 
@@ -17,18 +9,11 @@ class MasteryManager:
     Handles persistence of student mastery levels in Supabase.
     Integrates with ResonanceEngine's resonance scores to calculate progress.
     """
-    
+
     def __init__(self):
-        self.url = os.getenv("NEXT_PUBLIC_SUPABASE_URL")
-        self.key = os.getenv("NEXT_PUBLIC_SUPABASE_ANON_KEY")
-        self.client: Optional[Client] = None
-        
-        if self.url and self.key:
-            try:
-                self.client = create_client(self.url, self.key)
-                logger.info("MasteryManager: Supabase client initialized.")
-            except Exception as e:
-                logger.error(f"MasteryManager: Failed to initialize Supabase: {e}")
+        self.client = make_supabase_client()
+        if self.client:
+            logger.info("MasteryManager: Supabase client initialized.")
         else:
             logger.warning("MasteryManager: Supabase credentials missing. Mastery tracking will be local-only.")
 

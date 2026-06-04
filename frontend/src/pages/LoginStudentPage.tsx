@@ -1,11 +1,9 @@
 import React, { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
-import { useAuth } from '@/context/AuthContext';
 
 export default function StudentLoginPage() {
   const navigate = useNavigate();
-  const { bypassAuth } = useAuth();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -33,7 +31,6 @@ export default function StudentLoginPage() {
     setSuccessMessage('');
 
     try {
-      console.log('Starting auth submission...', { isSignup, email });
       if (isSignup) {
         const { data, error: authError } = await supabase.auth.signUp({
           email,
@@ -42,7 +39,6 @@ export default function StudentLoginPage() {
             data: { role: 'student', full_name: fullName }
           }
         });
-        console.log('Signup response:', { data, authError });
         if (authError) { 
           setError(authError.message); 
           console.error('Signup error:', authError);
@@ -52,31 +48,18 @@ export default function StudentLoginPage() {
         setIsSignup(false);
       } else {
         const trimmedEmail = email.trim();
-        console.log('Attempting student sign-in with:', { email: trimmedEmail, passwordLength: password.length });
-
-        // DEMO FALLBACK: Pre-approved credentials
-        if (trimmedEmail === 'student@resonance.dev' && password === 'student123') {
-          console.log('Demo student credentials detected, bypassing Supabase...');
-          await bypassAuth('student');
-          navigate('/student');
-          return;
-        }
 
         const { data, error: authError } = await supabase.auth.signInWithPassword({
           email: trimmedEmail,
           password,
         });
-        console.log('Signin response:', { data, authError });
-        if (authError) { 
-          setError(authError.message); 
-          console.error('Signin error:', authError);
-          return; 
+        if (authError) {
+          setError(authError.message);
+          return;
         }
-        if (data.session) { 
-          console.log('Session established, redirecting...');
-          navigate('/student'); 
+        if (data.session) {
+          navigate('/student');
         } else {
-          console.warn('Login successful but no session returned. Is email confirmation required?');
           setError('Verification required. Please check your email.');
         }
       }
@@ -89,8 +72,8 @@ export default function StudentLoginPage() {
   };
 
   const handleGoogleSignIn = async () => {
-    console.log('Mocking Google Sign-in for prototype...');
-    bypassAuth('student');
+    const { error: oauthError } = await supabase.auth.signInWithOAuth({ provider: 'google' });
+    if (oauthError) setError(oauthError.message);
   };
 
   return (
@@ -258,13 +241,6 @@ export default function StudentLoginPage() {
                 {isSignup ? 'Already have an account? Sign In' : 'New student? Create Account'}
               </button>
               
-              <button 
-                type="button"
-                onClick={() => bypassAuth('student')}
-                className="mt-2 text-[10px] font-bold uppercase tracking-[0.2em] px-3 py-1 rounded bg-primary/10 text-primary border border-primary/20 hover:bg-primary/20 transition-all block mx-auto animate-pulse"
-              >
-                DEBUG: Bypass Confirmation
-              </button>
 
               <Link className="group inline-flex items-center gap-2 text-on-surface/50 hover:text-on-surface transition-colors mt-4" to="/login">
                 <span className="text-[10px] font-bold uppercase tracking-[0.15em]">Not a student?</span>

@@ -69,7 +69,6 @@ export default function TeacherDashboard() {
           }
         })
       });
-      console.log('Synchronized node view command.');
     } catch (err) {
       console.error('Failed to dispatch navigation command:', err);
     }
@@ -196,7 +195,6 @@ export default function TeacherDashboard() {
   };
 
   const handleBroadcast = async (node: any) => {
-    console.log('Broadcasting node:', node);
     const channel = supabase.channel('pedagogical-broadcasts');
     
     await new Promise<void>((resolve) => {
@@ -230,7 +228,7 @@ export default function TeacherDashboard() {
         method: 'POST',
         headers: { 
           'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token || 'debug-token-768d-resonance'}`
+          ...(token ? { 'Authorization': `Bearer ${token}` } : {})
         },
         body: JSON.stringify({
           node_id: node.id,

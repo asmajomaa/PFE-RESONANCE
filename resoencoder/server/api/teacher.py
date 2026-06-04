@@ -21,7 +21,9 @@ class TeacherCommandRequest(BaseModel):
 @router.get("/commands")
 async def get_teacher_commands(cohort_id: str = "default-cohort"):
     """Get the history of commands executed by teachers."""
-    agent = StudentAgent()
+    # Use the app-level singleton — same instance whose run_loop() consumes Redis
+    from resoencoder.server.main import student_agent
+    agent = student_agent
     if not agent.client:
         return {"commands": []}
     try:
@@ -123,11 +125,10 @@ async def handle_teacher_command(
     if not command_type:
         raise HTTPException(status_code=400, detail="Could not resolve command type from input.")
 
-    # 3. Save command to Supabase and execute state transitions via Student Agent
-    agent = StudentAgent()
-    execution_result = await agent.process_teacher_command(cohort_id, command_type, command_payload)
-    
-    # 4. Push command to Redis list stream so background workers or sockets can broadcast
+    # 3. Queue command to Redis for background StudentAgent loop if available, else sync execute fallback
+    queued = False
+    execution_result = None
+
     try:
         from resoencoder.server.main import redis_cache
         if redis_cache and redis_cache.available:
@@ -137,8 +138,19 @@ async def handle_teacher_command(
                 "payload": command_payload
             }))
             logger.info("Teacher API: Command successfully queued in Redis.")
-    except Exception as redis_err:
-        logger.warning(f"Teacher API: Failed to push to Redis queue: {redis_err}")
+            queued = True
+        else:
+            logger.info("Teacher API: Redis unavailable. Executing command synchronously...")
+            from resoencoder.server.main import student_agent
+            execution_result = await student_agent.process_teacher_command(cohort_id, command_type, command_payload)
+    except Exception as err:
+        logger.warning(f"Teacher API: Failed queue/process command: {err}. Executing synchronously...")
+        try:
+            from resoencoder.server.main import student_agent
+            execution_result = await student_agent.process_teacher_command(cohort_id, command_type, command_payload)
+        except Exception as fallback_err:
+            logger.error(f"Teacher API: Synchronous fallback failed: {fallback_err}")
+            raise HTTPException(status_code=500, detail=f"Failed to process command: {str(fallback_err)}")
 
     return {
         "success": True,
@@ -146,5 +158,6 @@ async def handle_teacher_command(
             "command_type": command_type,
             "payload": command_payload
         },
+        "queued": queued,
         "execution": execution_result
     }

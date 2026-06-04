@@ -23,7 +23,6 @@ export default function AccessPage() {
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     // Simulate standard calibration bypass auth for quick integration
-    console.log(`Connecting with role: ${role}`);
     bypassAuth(role);
   };
 

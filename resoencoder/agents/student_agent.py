@@ -3,7 +3,7 @@ import json
 import logging
 import asyncio
 from typing import Dict, Any, Optional, List
-from supabase import create_client, Client
+from resoencoder.core.supabase_factory import make_supabase_client
 
 logger = logging.getLogger("student_agent")
 
@@ -15,16 +15,9 @@ class StudentAgent:
     """
 
     def __init__(self):
-        self.url = os.getenv("SUPABASE_URL") or os.getenv("NEXT_PUBLIC_SUPABASE_URL")
-        self.key = os.getenv("SUPABASE_ANON_KEY") or os.getenv("NEXT_PUBLIC_SUPABASE_ANON_KEY")
-        self.client: Optional[Client] = None
-        
-        if self.url and self.key:
-            try:
-                self.client = create_client(self.url, self.key)
-                logger.info("StudentAgent: Supabase client initialized.")
-            except Exception as e:
-                logger.error(f"StudentAgent: Failed to initialize Supabase: {e}")
+        self.client = make_supabase_client()
+        if self.client:
+            logger.info("StudentAgent: Supabase client initialized.")
         else:
             logger.warning("StudentAgent: Supabase credentials missing. Session updates will be local-only.")
 

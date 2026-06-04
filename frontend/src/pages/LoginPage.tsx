@@ -33,7 +33,6 @@ export default function FacultyLoginPage() {
     setSuccessMessage('');
 
     try {
-      console.log('Starting faculty auth submission...', { isSignup, email });
       if (isSignup) {
         const { data, error: authError } = await supabase.auth.signUp({
           email,
@@ -42,7 +41,6 @@ export default function FacultyLoginPage() {
             data: { role: 'teacher', full_name: fullName }
           }
         });
-        console.log('Faculty Signup response:', { data, authError });
         if (authError) { 
           setError(authError.message); 
           console.error('Faculty Signup error:', authError);
@@ -52,31 +50,18 @@ export default function FacultyLoginPage() {
         setIsSignup(false);
       } else {
         const trimmedEmail = email.trim();
-        console.log('Attempting sign-in with:', { email: trimmedEmail, passwordLength: password.length });
-
-        // DEMO FALLBACK: Pre-approved credentials
-        if (trimmedEmail === 'teacher@resonance.dev' && password === 'teacher123') {
-          console.log('Demo teacher credentials detected, bypassing Supabase...');
-          await bypassAuth('teacher');
-          navigate('/teacher');
-          return;
-        }
 
         const { data, error: authError } = await supabase.auth.signInWithPassword({
           email: trimmedEmail,
           password,
         });
-        console.log('Faculty Signin response:', { data, authError });
-        if (authError) { 
-          setError(authError.message); 
-          console.error('Faculty Signin error:', authError);
-          return; 
+        if (authError) {
+          setError(authError.message);
+          return;
         }
-        if (data.session) { 
-          console.log('Faculty session established, redirecting...');
-          navigate('/teacher'); 
+        if (data.session) {
+          navigate('/teacher');
         } else {
-          console.warn('Faculty login successful but no session returned. Is email confirmation required?');
           setError('Verification required. Please check your email.');
         }
       }
@@ -89,8 +74,8 @@ export default function FacultyLoginPage() {
   };
 
   const handleGoogleSignIn = async () => {
-    console.log('Mocking Google Sign-in for prototype...');
-    bypassAuth('teacher');
+    const { error: oauthError } = await supabase.auth.signInWithOAuth({ provider: 'google' });
+    if (oauthError) setError(oauthError.message);
   };
 
   return (
@@ -254,13 +239,6 @@ export default function FacultyLoginPage() {
               {isSignup ? 'Already have an account? Sign In' : 'New faculty? Create Account'}
             </button>
 
-            <button 
-              type="button"
-              onClick={() => bypassAuth('teacher')}
-              className="mt-2 text-[10px] font-bold uppercase tracking-[0.2em] px-3 py-1 rounded bg-primary/10 text-primary border border-primary/20 hover:bg-primary/20 transition-all block mx-auto animate-pulse"
-            >
-              DEBUG: Bypass Confirmation
-            </button>
           </div>
 
           <div className="mt-4 text-center">

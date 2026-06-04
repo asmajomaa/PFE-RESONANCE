@@ -74,6 +74,10 @@ class QwenVLReasoner:
         self.max_pixels = max_pixels
         self.max_new_tokens = max_new_tokens
 
+        # If MODAL_VLM_URL is set, route all captioning to the Modal serverless endpoint
+        # instead of loading the model locally. Required for Render free tier (512 MB RAM).
+        self._modal_url: Optional[str] = os.getenv("MODAL_VLM_URL")
+
         # We do *not* load the model here — it will be loaded on first call to
         # ``_ensure_model()`` to avoid unnecessary VRAM consumption when the
         # reasoner is never used.
@@ -154,10 +158,38 @@ class QwenVLReasoner:
     # ─────────────────────────────────────────────────────────────────────────
     # Public API
     # ─────────────────────────────────────────────────────────────────────────
+    def _caption_via_modal(self, image_path: Union[str, Path]) -> Optional[str]:
+        """POST image as base64 to Modal serverless VLM endpoint."""
+        import base64
+        import urllib.request
+        import json as _json
+
+        try:
+            with open(image_path, "rb") as f:
+                b64 = base64.b64encode(f.read()).decode()
+            payload = _json.dumps({"image_b64": b64}).encode()
+            req = urllib.request.Request(
+                self._modal_url,  # type: ignore[arg-type]
+                data=payload,
+                headers={"Content-Type": "application/json"},
+            )
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                data = _json.loads(resp.read())
+            return data.get("caption") or data.get("summary")
+        except Exception as e:
+            logger.warning("Modal VLM call failed (%s) — using local fallback.", e)
+            return None
+
     def caption(self, image_path: Union[str, Path]) -> str:
         """
         Generate a plain‑text pedagogical description of a diagram / figure.
+        Routes to Modal serverless endpoint when MODAL_VLM_URL is set,
+        otherwise runs the model locally (requires GPU/CUDA).
         """
+        if self._modal_url:
+            result = self._caption_via_modal(image_path)
+            if result:
+                return result
         raw = self._generate_raw_output(image_path)
         if raw is None:
             return self._fallback_caption(image_path)

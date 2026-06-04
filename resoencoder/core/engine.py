@@ -988,8 +988,107 @@ class ResonanceEngine:
             logger.error(f"Exercise generation failed for node {node_id}: {e}")
             return []
 
+    def _build_edge_context(self, edges: List[tuple]) -> tuple[str, str, str]:
+        """
+        Build relationship-focused content from a list of (source, target) edges.
+
+        Returns (content, title, band) where content frames the RELATIONSHIP
+        between the connected concepts so the LLM generates questions about how
+        the concepts connect/depend on each other, not just each concept alone.
+        """
+        blocks: List[str] = []
+        pair_titles: List[str] = []
+        bands: List[str] = []
+
+        for source, target in edges:
+            src = self.get_material(source)
+            tgt = self.get_material(target)
+            src_title = (src.get('metadata', {}) or {}).get('section_title',
+                         (src.get('metadata', {}) or {}).get('title', f"Concept {source}")) if src else f"Concept {source}"
+            tgt_title = (tgt.get('metadata', {}) or {}).get('section_title',
+                         (tgt.get('metadata', {}) or {}).get('title', f"Concept {target}")) if tgt else f"Concept {target}"
+            src_text = src.get('content', '') if src else ''
+            tgt_text = tgt.get('content', '') if tgt else ''
+
+            if src:
+                bands.append((src.get('metadata', {}) or {}).get('resonance_band', 'analytical'))
+
+            pair_titles.append(f"{src_title} ↔ {tgt_title}")
+            blocks.append(
+                f"### Relationship: \"{src_title}\" → \"{tgt_title}\"\n\n"
+                f"CONCEPT A — {src_title}:\n{src_text}\n\n"
+                f"CONCEPT B — {tgt_title}:\n{tgt_text}"
+            )
+
+        framing = (
+            "\n\n---\nINSTRUCTION: Generate questions that specifically test the "
+            "LEARNER'S understanding of how these concepts RELATE to, depend on, "
+            "build upon, or connect with each other. Focus on the relationship/"
+            "prerequisite link, not on each concept in isolation."
+        )
+        content = "\n\n---\n\n".join(blocks) + framing
+        title = " | ".join(pair_titles) if pair_titles else "Concept Relationships"
+        # Relationship questions are inherently analytical
+        band = 'analytical'
+        return content, title, band
+
+    async def generate_quiz_from_edges(
+        self,
+        edges: List[tuple],
+        num_questions: int = 5,
+    ) -> Dict[str, Any]:
+        """Generate a relationship-focused quiz from selected graph edges."""
+        title = "Concept Relationships"
+        try:
+            content, title, band = self._build_edge_context(edges)
+            if not content.strip():
+                return {'material_title': title, 'questions': [], 'num_questions': 0, 'success': False,
+                        'error': 'No content found for the selected edges.'}
+            questions: List[Any] = []
+            try:
+                res = await self.generator.generate_quiz(content, band, num_questions=num_questions)
+                if hasattr(res, 'content') and hasattr(res.content, 'questions'):
+                    questions = [q.model_dump() if hasattr(q, 'model_dump') else q for q in res.content.questions]
+            except Exception as e:
+                logger.error(f"Edge quiz generation failed: {e}")
+                questions = []
+            return {'material_title': title, 'questions': questions,
+                    'num_questions': len(questions), 'success': True, 'mode': 'relationship'}
+        except Exception as e:
+            logger.error(f"generate_quiz_from_edges failed: {e}")
+            return {'material_title': title, 'questions': [], 'num_questions': 0, 'success': False, 'error': str(e)}
+
+    async def generate_exercises_from_edges(
+        self,
+        edges: List[tuple],
+        num_exercises: int = 3,
+    ) -> List[Dict[str, Any]]:
+        """Generate relationship-focused exercises from selected graph edges."""
+        try:
+            content, _title, band = self._build_edge_context(edges)
+            if not content.strip():
+                return []
+            exercises: List[Dict[str, Any]] = []
+            for i in range(num_exercises):
+                try:
+                    res = await self.generator.generate_exercise(content, band=band)
+                    if hasattr(res, 'content'):
+                        if isinstance(res.content, dict):
+                            exercises.append(res.content)
+                        elif hasattr(res.content, 'model_dump'):
+                            exercises.append(res.content.model_dump())
+                        else:
+                            exercises.append(getattr(res.content, '__dict__', {}))
+                except Exception as e:
+                    logger.error(f"Edge exercise {i+1}/{num_exercises} failed: {e}")
+                    continue
+            return exercises
+        except Exception as e:
+            logger.error(f"generate_exercises_from_edges failed: {e}")
+            return []
+
     def generate_teacher_insights(
-        self, 
+        self,
         all_results: List[Dict[str, Any]]
     ) -> Dict[str, Any]:
         """Generate aggregated insights from student results."""

@@ -84,20 +84,16 @@ export default function ResoomsPage() {
     if (!id) return;
 
     const savedRooms = localStorage.getItem('reso_rooms');
-    const INITIAL_ROOMS = [
-      { id: '1', title: "Neural Network Synapse Mapping", img: "" },
-      { id: '2', title: "Quantum Entanglement Study", img: "" }
-    ];
     if (savedRooms) {
       try {
         const rooms = JSON.parse(savedRooms);
-        const found = [...INITIAL_ROOMS, ...rooms].find(c => String(c.id) === String(id));
-        setResoroom(found || { title: "Private Intelligence Node", id: id });
-      } catch (e) {
-        setResoroom(INITIAL_ROOMS.find(c => String(c.id) === String(id)) || { title: "Private Intelligence Node", id: id });
+        const found = rooms.find((c: any) => String(c.id) === String(id));
+        setResoroom(found || { title: "Room", id });
+      } catch {
+        setResoroom({ title: "Room", id });
       }
     } else {
-      setResoroom(INITIAL_ROOMS.find(c => String(c.id) === String(id)) || { title: "Private Intelligence Node", id: id });
+      setResoroom({ title: "Room", id });
     }
 
     // Load user-specific assets and merge with API assets
@@ -182,7 +178,6 @@ export default function ResoomsPage() {
     fetch(url)
       .then(res => res.json())
       .then(data => {
-        console.log(`Graph data synced for room ${id}:`, data);
         if (data.nodes) {
           setGraphData(data);
           localStorage.setItem(persistKey, JSON.stringify(data));

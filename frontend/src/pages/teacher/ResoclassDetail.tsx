@@ -17,7 +17,14 @@ export default function ResoclassDetailPage() {
   const [resoclass, setResoclass] = useState<any>(null);
   const [files, setFiles] = useState<any[]>([]);
   const [selectedNodeIds, setSelectedNodeIds] = useState<Set<number>>(new Set());
+  const [selectedEdges, setSelectedEdges] = useState<Set<string>>(new Set()); // "source-target"
   const [isDragOver, setIsDragOver] = useState(false);
+
+  // Staging: files uploaded but not yet committed to the graph
+  const [stagedFiles, setStagedFiles] = useState<any[]>([]);
+  const [selectedStageIds, setSelectedStageIds] = useState<Set<string>>(new Set());
+  const [isStaging, setIsStaging] = useState(false);
+  const [isCommitting, setIsCommitting] = useState(false);
 
   const [isSynthesisMode, setIsSynthesisMode] = useState(false);
   const [isGeneratingQuiz, setIsGeneratingQuiz] = useState(false);
@@ -99,18 +106,11 @@ export default function ResoclassDetailPage() {
     if (savedClasses) {
       try {
         const classes = JSON.parse(savedClasses);
-        const INITIAL_CLASSES = [
-          { id: '1', title: "Neural Network Synapse Mapping", img: "https://lh3.googleusercontent.com/aida-public/AB6AXuDqIaOeAdkoyXd-MDn_Dv1sXs4g0Cn4wXkFR3d2fkkFPn4r08qY09xJ4cu9iaKcVxrmDXDmi74MGFyg3J2KO5Jv4SsgumffiWzH4bSWh-8fveoFzzhL0YEfoJ2Tkjm5Wm-KJTjyP6afoEBoiUvNH1zxvJ83003YWw7vrpIrI3-gGqAAVWkOahVah2i5Le40C36vBhl2_VTSKR58mGt9Of7CMQ1AKZ87y15En-BVAQ7ZwtF7pzCUNK6ldXQchAs6Iou8FAN0PoitHVYw" },
-          { id: '2', title: "Quantum Entanglement Study", img: "https://lh3.googleusercontent.com/aida-public/AB6AXuAIN3uWbWkNPsYutCuT_QqeqVxkOZqeiLPEA99XKMDits09RFLF9dCVpn0FppTN5yNvSRcnwv1CKPWwTnSlBDmMmn8_ZUPv_nYWgA4zdyuJnR6orzajjwu7tYmTJb7Pn0lWYOmamp4z7Lvq8ZwyNauX4MPIeCE9okP-eRZOMrtRJXGd0E1UoYMut2fhBHKOakUKVc3MUYr0Nnwb2lQxiAhc4aD7AHt-XWaTf967Fe3GqWWQjTLZB4PTri0VlSkxphvVcfdWBX8CM014" },
-          { id: '3', title: "Biomedical Resonance Analytics", img: "https://lh3.googleusercontent.com/aida-public/AB6AXuAxP9vUOfpw-cL_YLjwsWdUdvda15tzIilAg0IGu-oozHoT8JrDasLUAB3tA8nL4UvsuLq8NvXUrYOa_7gJMIP-gbmmjJRnRczO7QD7TkU-dOEaoc7yyUUB9HrE_llDhhAULWIOPLQZPFh7wil7_mZDsaVKL1HTlkTcZWgBKNcCPlyVbYVHRT5fpc751GfrgQ3F3su4jS8S6i1wTDnqB4c4nQdA-aK0GtBxrF2qeKLzakgkySMs46uh8oCtzBwQnbFlVAxwDgUwLJWG" }
-        ];
-        const all = [...INITIAL_CLASSES, ...classes];
-        const found = all.find(c => String(c.id) === String(id));
-        if (found) setResoclass(found);
-        else setResoclass({ title: "Neural Network Synapse Mapping", id: id });
-      } catch (e) { console.error("Failed to load class data"); }
+        const found = classes.find((c: any) => String(c.id) === String(id));
+        setResoclass(found || { title: "Class", id });
+      } catch { setResoclass({ title: "Class", id }); }
     } else {
-      setResoclass({ title: "Neural Network Synapse Mapping", id: id });
+      setResoclass({ title: "Class", id });
     }
 
     // Fetch real assets from backend for this room
@@ -155,6 +155,7 @@ export default function ResoclassDetailPage() {
       }
     };
     fetchAssets();
+    loadStagedFiles();
 
     const savedSelection = localStorage.getItem(`reso_selected_${id}`);
     if (savedSelection) {
@@ -174,50 +175,108 @@ export default function ResoclassDetailPage() {
     return () => document.removeEventListener('mousemove', handleMouseMove);
   }, [id]);
 
+  // Upload now STAGES files (extracts + previews) without building the graph.
+  // Teacher reviews the staging area, selects files, then commits to build the graph.
   const handleFileUpload = async (newFiles: FileList | File[]) => {
     const filesArray = Array.from(newFiles);
-    const uploadedAssets = [];
-    
-    for (const file of filesArray) {
-      const data = new FormData();
-      data.append('file', file);
-      data.append('content_type', 'theory');
-      if (id) data.append('room_id', String(id));
-      
-      try {
-        const res = await fetch(`${API_URL}/upload`, {
-          method: 'POST',
-          headers: {
-            'X-Jules-Token': import.meta.env.VITE_JULES_TOKEN || ''
-          },
-          body: data
-        });
-        
-        if (res.ok) {
-          const result = await res.json();
-          uploadedAssets.push({
-            id: result.id,
-            name: file.name,
-            size: (file.size / (1024 * 1024)).toFixed(1) + " MB",
-            date: new Date().toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' }),
-            type: file.name.split('.').pop()?.toLowerCase() || 'file'
+    setIsStaging(true);
+    try {
+      for (const file of filesArray) {
+        const data = new FormData();
+        data.append('file', file);
+        data.append('content_type', 'theory');
+        if (id) data.append('room_id', String(id));
+
+        try {
+          const res = await fetch(`${API_URL}/upload/stage`, {
+            method: 'POST',
+            headers: { 'X-Jules-Token': import.meta.env.VITE_JULES_TOKEN || '' },
+            body: data,
           });
-        } else {
-          const errorData = await res.json().catch(() => ({}));
-          const errorMsg = errorData.detail || `Server returned ${res.status}`;
-          console.error(`Failed to upload ${file.name}:`, errorMsg);
-          alert(`Failed to upload ${file.name}: ${errorMsg}`);
+          if (!res.ok) {
+            const errorData = await res.json().catch(() => ({}));
+            alert(`Failed to stage ${file.name}: ${errorData.detail || `Server returned ${res.status}`}`);
+          }
+        } catch {
+          alert(`Failed to connect to backend for ${file.name}.`);
         }
-      } catch (e: any) {
-        console.error(`Upload error for ${file.name}:`, e);
-        alert(`Failed to connect to backend for ${file.name}.`);
       }
+      await loadStagedFiles();
+    } finally {
+      setIsStaging(false);
     }
-    
-    if (uploadedAssets.length > 0) {
-      const updated = [...files, ...uploadedAssets];
+  };
+
+  const loadStagedFiles = async () => {
+    try {
+      const res = await fetch(`${API_URL}/stage?room_id=${id}`);
+      if (res.ok) {
+        const data = await res.json();
+        setStagedFiles(data.staged || []);
+      }
+    } catch { /* backend offline — staging area stays empty */ }
+  };
+
+  const toggleStageSelection = (stageId: string) => {
+    setSelectedStageIds(prev => {
+      const next = new Set(prev);
+      if (next.has(stageId)) next.delete(stageId);
+      else next.add(stageId);
+      return next;
+    });
+  };
+
+  const handleDiscardStaged = async (stageId: string) => {
+    try {
+      await fetch(`${API_URL}/stage/${stageId}`, { method: 'DELETE' });
+    } catch { /* ignore */ }
+    setSelectedStageIds(prev => {
+      const next = new Set(prev);
+      next.delete(stageId);
+      return next;
+    });
+    await loadStagedFiles();
+  };
+
+  const handleCommitStaged = async () => {
+    const ids = selectedStageIds.size > 0
+      ? Array.from(selectedStageIds)
+      : stagedFiles.map(s => s.stage_id); // commit all if none explicitly selected
+    if (ids.length === 0) {
+      alert("No staged files to build the graph from. Upload a file first.");
+      return;
+    }
+    setIsCommitting(true);
+    try {
+      const res = await fetch(`${API_URL}/stage/commit`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ stage_ids: ids, room_id: id }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.detail || `Server returned ${res.status}`);
+      }
+      const result = await res.json();
+      // Move committed files into the asset list shown for the room
+      const committedNames = result.per_file.map((f: any) => ({
+        id: f.node_ids[0],
+        name: f.filename,
+        size: '—',
+        date: new Date().toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' }),
+        type: f.filename.split('.').pop()?.toLowerCase() || 'file',
+        node_ids: f.node_ids,
+      }));
+      const updated = [...files, ...committedNames];
       setFiles(updated);
       localStorage.setItem(`reso_assets_${id}`, JSON.stringify(updated));
+      setSelectedStageIds(new Set());
+      await loadStagedFiles();
+      alert(`Graph built: ${result.total_nodes_created} nodes created from ${result.committed_count} file(s).`);
+    } catch (e: any) {
+      alert(`Failed to build graph: ${e.message}`);
+    } finally {
+      setIsCommitting(false);
     }
   };
 
@@ -252,6 +311,18 @@ export default function ResoclassDetailPage() {
     }
   }, [selectedNodeIds, id]);
 
+  const toggleEdgeSelection = (link: any) => {
+    const src = typeof link.source === 'object' ? link.source.id : link.source;
+    const tgt = typeof link.target === 'object' ? link.target.id : link.target;
+    const key = `${src}-${tgt}`;
+    setSelectedEdges(prev => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
+
   const onDrop = (e: React.DragEvent) => {
     e.preventDefault();
     setIsDragOver(false);
@@ -259,16 +330,20 @@ export default function ResoclassDetailPage() {
   };
 
   const handleGenerateQuiz = async () => {
-    if (selectedNodeIds.size === 0) {
-      alert("Please select at least one file to generate a quiz from.");
+    const useEdges = selectedEdges.size > 0;
+    if (!useEdges && selectedNodeIds.size === 0) {
+      alert("Select at least one file (concept) — or click edges in the graph to generate a relationship quiz.");
       return;
     }
     setIsGeneratingQuiz(true);
     setActiveTab('quiz');
     setMode('quiz');
     try {
-      const nodesQuery = Array.from(selectedNodeIds).join(',');
-      const res = await fetch(`${API_URL}/quiz/0?node_ids=${nodesQuery}`);
+      // Edge selection takes precedence → relationship-focused quiz
+      const query = useEdges
+        ? `edge_ids=${Array.from(selectedEdges).join(',')}`
+        : `node_ids=${Array.from(selectedNodeIds).join(',')}`;
+      const res = await fetch(`${API_URL}/quiz/0?${query}`);
       const data = await res.json();
       if (!res.ok || data.error) throw new Error(data.error || 'Quiz generation failed');
       setGeneratedQuiz(data);
@@ -287,16 +362,19 @@ export default function ResoclassDetailPage() {
   };
 
   const handleGenerateExercise = async () => {
-    if (selectedNodeIds.size === 0) {
-      alert("Please select at least one file to generate exercises from.");
+    const useEdges = selectedEdges.size > 0;
+    if (!useEdges && selectedNodeIds.size === 0) {
+      alert("Select at least one file (concept) — or click edges in the graph to generate relationship exercises.");
       return;
     }
     setIsGeneratingExercise(true);
     setActiveTab('exercise');
     setMode('exercises');
     try {
-      const nodesQuery = Array.from(selectedNodeIds).join(',');
-      const res = await fetch(`${API_URL}/exercises/0?node_ids=${nodesQuery}`);
+      const query = useEdges
+        ? `edge_ids=${Array.from(selectedEdges).join(',')}`
+        : `node_ids=${Array.from(selectedNodeIds).join(',')}`;
+      const res = await fetch(`${API_URL}/exercises/0?${query}`);
       const data = await res.json();
       if (!res.ok || data.error) throw new Error(data.error || 'Exercise generation failed');
       setGeneratedExercise(data);
@@ -380,50 +458,40 @@ export default function ResoclassDetailPage() {
     setIsValidated(false);
 
     try {
-      const currentContext = generatedQuiz?.questions 
-        ? generatedQuiz.questions.map((q: any, i: number) => `Q${i+1}: ${q.question}`).join('\n')
-        : generatedExercise?.exercises
-        ? generatedExercise.exercises.map((ex: any, i: number) => `EX${i+1}: ${ex.title || ex.exercise || ex.problem}`).join('\n')
-        : 'No current content';
-      
-      const chatRes = await fetch(`${API_URL}/chat`, {
+      // FREE surgical editing — no LLM call. The local regex refiner applies
+      // the exact edit (remove/reorder/fix answer/rewrite) to the current artifact.
+      const currentContent = mode === 'quiz' ? generatedQuiz : generatedExercise;
+      if (!currentContent) {
+        setChatMessages(prev => [...prev, { role: 'system', content: 'Generate content first, then I can refine it.' }]);
+        return;
+      }
+
+      const res = await fetch(`${API_URL}/content/refine`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          message: `Teacher refinement request for generated quiz content. Current questions:\n${currentContext}\n\nTeacher feedback: ${userFeedback}\n\nPlease acknowledge the feedback and confirm you will adjust the content accordingly.`,
-          room_id: String(id),
-          node_ids: Array.from(selectedNodeIds).join(',')
-        })
+          mode: mode === 'quiz' ? 'quiz' : 'exercises',
+          instruction: userFeedback,
+          content: currentContent,
+        }),
       });
 
-      let aiReply = 'I have processed your feedback and will regenerate the content accordingly.';
-      if (chatRes.ok) {
-        const chatData = await chatRes.json();
-        const raw = chatData.response || chatData.reply || chatData.message || aiReply;
-        aiReply = sanitizeAIResponse(raw);
-      }
-
-      setChatMessages(prev => [...prev, { role: 'system', content: aiReply }]);
-      
-      const nodeIdsStr = Array.from(selectedNodeIds).join(',');
-      const endpoint = mode === 'quiz' 
-        ? `${API_URL}/quiz/0?node_ids=${nodeIdsStr}&num_questions=5` 
-        : `${API_URL}/exercises/0?node_ids=${nodeIdsStr}&num_exercises=3`;
-      
-      const regenRes = await fetch(endpoint);
-      if (regenRes.ok) {
-        const regenData = await regenRes.json();
-        if (mode === 'quiz' && regenData.questions && regenData.questions.length > 0) {
-          setGeneratedQuiz(regenData);
-        } else if (mode === 'exercises' && regenData.exercises && regenData.exercises.length > 0) {
-          setGeneratedExercise(regenData);
+      if (res.ok) {
+        const result = await res.json();
+        if (result.applied) {
+          if (mode === 'quiz') setGeneratedQuiz(result.content);
+          else setGeneratedExercise(result.content);
+          setChatMessages(prev => [...prev, { role: 'system', content: `✅ ${result.message}` }]);
+        } else {
+          // Couldn't parse as a free edit — surface the supported-commands help
+          setChatMessages(prev => [...prev, { role: 'system', content: `⚠️ ${result.message}` }]);
         }
+      } else {
+        setChatMessages(prev => [...prev, { role: 'system', content: 'Refinement service unavailable. Please try again.' }]);
       }
-      
-      setChatMessages(prev => [...prev, { role: 'system', content: '✅ Content has been regenerated. Please review the updated version above.' }]);
     } catch (err) {
-      console.error("Chat refinement failed:", err);
-      setChatMessages(prev => [...prev, { role: 'system', content: 'Refinement request received. The engine could not regenerate at this time — please try again.' }]);
+      console.error("Content refinement failed:", err);
+      setChatMessages(prev => [...prev, { role: 'system', content: 'Could not reach the refinement service — please try again.' }]);
     } finally {
       setIsRefining(false);
     }
@@ -692,6 +760,69 @@ export default function ResoclassDetailPage() {
                           <p className="text-[10px] text-on-surface-variant uppercase tracking-widest font-black opacity-60">Academic Assets ({files.length})</p>
                         </div>
                       </div>
+
+                      {/* Staging Area — files awaiting graph build */}
+                      {(stagedFiles.length > 0 || isStaging) && (
+                        <div className="mb-6 rounded-3xl border border-amber-500/30 bg-amber-500/[0.06] p-5">
+                          <div className="flex items-center justify-between mb-4">
+                            <div className="flex items-center gap-3">
+                              <span className="material-symbols-outlined text-amber-400">inventory_2</span>
+                              <div>
+                                <h3 className="text-sm font-black text-amber-300 uppercase tracking-widest">Staging Area</h3>
+                                <p className="text-[9px] text-amber-200/50 uppercase tracking-widest font-bold">
+                                  {isStaging ? 'Extracting…' : `${stagedFiles.length} file(s) awaiting graph build`}
+                                </p>
+                              </div>
+                            </div>
+                            {stagedFiles.length > 0 && (
+                              <button
+                                onClick={handleCommitStaged}
+                                disabled={isCommitting}
+                                className="px-5 py-2.5 rounded-xl bg-amber-500 text-black font-black text-[10px] uppercase tracking-widest hover:brightness-110 transition-all flex items-center gap-2 disabled:opacity-50"
+                              >
+                                {isCommitting
+                                  ? <span className="material-symbols-outlined animate-spin text-sm">sync</span>
+                                  : <span className="material-symbols-outlined text-sm">hub</span>}
+                                {isCommitting ? 'Building…'
+                                  : selectedStageIds.size > 0 ? `Build Graph (${selectedStageIds.size})` : 'Build Graph (All)'}
+                              </button>
+                            )}
+                          </div>
+                          <div className="space-y-2 max-h-48 overflow-y-auto custom-scrollbar pr-2">
+                            {stagedFiles.map((sf) => {
+                              const isSel = selectedStageIds.has(sf.stage_id);
+                              return (
+                                <div
+                                  key={sf.stage_id}
+                                  onClick={() => toggleStageSelection(sf.stage_id)}
+                                  className={`group flex items-center justify-between gap-3 rounded-xl border p-3 cursor-pointer transition-all
+                                    ${isSel ? 'border-amber-400/60 bg-amber-500/10' : 'border-white/10 hover:bg-white/5'}`}
+                                >
+                                  <div className="flex items-center gap-3 min-w-0">
+                                    <div className={`w-5 h-5 rounded border flex items-center justify-center shrink-0 ${isSel ? 'bg-amber-400 border-amber-400 text-black' : 'border-white/20'}`}>
+                                      {isSel && <span className="material-symbols-outlined text-xs">check</span>}
+                                    </div>
+                                    <div className="min-w-0">
+                                      <div className="text-xs font-bold text-white truncate max-w-[220px]">{sf.filename}</div>
+                                      <div className="text-[9px] text-amber-200/40 uppercase tracking-widest font-bold">
+                                        {sf.section_count} section{sf.section_count !== 1 ? 's' : ''} • {(sf.chars / 1000).toFixed(1)}k chars
+                                      </div>
+                                    </div>
+                                  </div>
+                                  <button
+                                    onClick={(e) => { e.stopPropagation(); handleDiscardStaged(sf.stage_id); }}
+                                    className="w-7 h-7 rounded-lg flex items-center justify-center bg-red-500/10 text-red-400 opacity-0 group-hover:opacity-100 transition-opacity hover:bg-red-500 hover:text-white shrink-0"
+                                    title="Discard"
+                                  >
+                                    <span className="material-symbols-outlined text-sm">close</span>
+                                  </button>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+
                       <div className="flex-1 space-y-4 overflow-y-auto custom-scrollbar pr-4">
                         {files.length === 0 ? (
                            <div className="h-full flex flex-col items-center justify-center text-white/20 border-2 border-dashed border-white/5 rounded-3xl p-8">
@@ -871,12 +1002,18 @@ export default function ResoclassDetailPage() {
                             }}
                             nodeVal={(node: any) => node.val || 10}
                             nodeOpacity={0.9}
-                            linkColor={() => '#39FF14'}
-                            linkOpacity={0.15}
-                            linkWidth={1.5}
+                            linkColor={(link: any) => {
+                              const key = `${typeof link.source === 'object' ? link.source.id : link.source}-${typeof link.target === 'object' ? link.target.id : link.target}`;
+                              return selectedEdges.has(key) ? '#00E5FF' : '#39FF14';
+                            }}
+                            linkOpacity={0.25}
+                            linkWidth={(link: any) => {
+                              const key = `${typeof link.source === 'object' ? link.source.id : link.source}-${typeof link.target === 'object' ? link.target.id : link.target}`;
+                              return selectedEdges.has(key) ? 4 : 1.5;
+                            }}
                             linkLabel={(link: any) => {
                               const score = link.value ? (link.value * 100).toFixed(1) : 0;
-                              return `Resonance Score: ${score}%`;
+                              return `Resonance Score: ${score}% — click to select for relationship quiz`;
                             }}
                             linkDirectionalParticles={2}
                             linkDirectionalParticleSpeed={0.005}
@@ -884,6 +1021,7 @@ export default function ResoclassDetailPage() {
                             linkHoverPrecision={10}
                             backgroundColor="rgba(0,0,0,0)"
                             onNodeClick={(node: any) => setSelectedNode(node)}
+                            onLinkClick={(link: any) => toggleEdgeSelection(link)}
                             width={modalDimensions.width}
                             height={modalDimensions.height}
                           />
@@ -903,6 +1041,36 @@ export default function ResoclassDetailPage() {
                               {graphData.nodes.length} Nodes Mapped
                             </div>
                           </div>
+
+                          {/* Edge-selection toolbar — relationship-based generation */}
+                          {selectedEdges.size > 0 && (
+                            <div className="absolute top-10 right-10 z-[60] flex items-center gap-3 bg-[#00E5FF]/10 border border-[#00E5FF]/40 px-5 py-3 rounded-2xl backdrop-blur-md">
+                              <span className="material-symbols-outlined text-[#00E5FF] text-lg">share</span>
+                              <span className="text-[10px] font-black text-[#00E5FF] uppercase tracking-widest">
+                                {selectedEdges.size} relationship{selectedEdges.size > 1 ? 's' : ''} selected
+                              </span>
+                              <button
+                                onClick={() => handleGenerateQuiz()}
+                                disabled={isGeneratingQuiz}
+                                className="ml-2 px-3 py-1.5 bg-[#00E5FF]/20 hover:bg-[#00E5FF]/30 text-[#00E5FF] rounded-lg text-[9px] font-black uppercase tracking-widest transition-all disabled:opacity-50"
+                              >
+                                Quiz
+                              </button>
+                              <button
+                                onClick={() => handleGenerateExercise()}
+                                disabled={isGeneratingExercise}
+                                className="px-3 py-1.5 bg-[#00E5FF]/20 hover:bg-[#00E5FF]/30 text-[#00E5FF] rounded-lg text-[9px] font-black uppercase tracking-widest transition-all disabled:opacity-50"
+                              >
+                                Exercise
+                              </button>
+                              <button
+                                onClick={() => setSelectedEdges(new Set())}
+                                className="px-2 py-1.5 text-white/40 hover:text-white/80 text-[9px] font-bold uppercase tracking-widest transition-all"
+                              >
+                                Clear
+                              </button>
+                            </div>
+                          )}
                         </>
                       )}
                     </div>

@@ -12,30 +12,38 @@ interface Resoclass {
   syncTrend?: number;
 }
 
-const INITIAL_CLASSES: Resoclass[] = [
-  { id: 1, title: "Neural Network Synapse Mapping Room", resonanceScore: 88, students: 342, syncTrend: 80 },
-  { id: 2, title: "Quantum Entanglement Lab", resonanceScore: 96, students: 156, syncTrend: 100 },
-  { id: 3, title: "Biomedical Resonance Cluster", resonanceScore: 72, students: 412, syncTrend: 40 }
-];
-
 export default function ClassStatisticsPage() {
   const { user } = useAuth();
-  const [resoclasses, setResoclasses] = useState<Resoclass[]>(INITIAL_CLASSES);
+  const [resoclasses, setResoclasses] = useState<Resoclass[]>([]);
   const [openMenuId, setOpenMenuId] = useState<string | number | null>(null);
   const [graphStats, setGraphStats] = useState({ nodes: 0, links: 0 });
   const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
 
   useEffect(() => {
-    const fetchStats = async () => {
+    const fetchAll = async () => {
       try {
-        const res = await fetch(`${API_URL}/graph`);
-        if (res.ok) {
-          const data = await res.json();
-          setGraphStats({ nodes: data.nodes?.length || 0, links: data.links?.length || 0 });
+        const [graphRes, roomsRes] = await Promise.all([
+          fetch(`${API_URL}/graph`),
+          fetch(`${API_URL}/rooms`),
+        ]);
+        if (graphRes.ok) {
+          const data = await graphRes.json();
+          setGraphStats({ nodes: data.nodes?.length || 0, links: data.edges?.length || data.links?.length || 0 });
         }
-      } catch (e) { /* silent fallback */ }
+        if (roomsRes.ok) {
+          const roomData = await roomsRes.json();
+          const rooms: Resoclass[] = (roomData.rooms || []).map((r: any) => ({
+            id: r.id,
+            title: r.name || r.title || 'Unnamed Room',
+            resonanceScore: undefined,
+            students: r.students?.length ?? 0,
+            syncTrend: undefined,
+          }));
+          setResoclasses(rooms);
+        }
+      } catch { /* silent fallback — rooms may not be available offline */ }
     };
-    fetchStats();
+    fetchAll();
   }, [API_URL]);
 
   const handleDelete = (id: string | number) => {
@@ -75,9 +83,9 @@ export default function ClassStatisticsPage() {
       try {
         const customClasses = JSON.parse(saved).map((c: any) => ({
           ...c,
-          resonanceScore: Math.floor(Math.random() * (100 - 50 + 1)) + 50,
-          students: Math.floor(Math.random() * 500),
-          syncTrend: Math.floor(Math.random() * 100)
+          resonanceScore: c.resonanceScore,
+          students: c.students ?? 0,
+          syncTrend: c.syncTrend
         }));
         const all = [...customClasses];
         const unique = Array.from(new Map(all.map(item => [item.id, item])).values());

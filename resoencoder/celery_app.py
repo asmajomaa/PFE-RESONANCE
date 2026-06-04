@@ -40,7 +40,10 @@ app = Celery(
     "resonance_tasks",
     broker=redis_url,
     backend=redis_url,
-    include=["resoencoder.tasks.ingest_task"]
+    include=[
+        "resoencoder.tasks.ingest_task",
+        "resoencoder.tasks.agent_tasks",   # assessment, graph-regen, focus-concepts
+    ]
 )
 
 # ─────────────────────────────────────────────────────────────────────────────

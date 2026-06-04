@@ -63,7 +63,7 @@ export default function StudentNeuralMapPage() {
     }
   }, [activeMapId, graphData]);
 
-  const [status, setStatus] = useState({ online: false, nodes: 0, latency: 0.2 });
+  const [status, setStatus] = useState<{ online: boolean; nodes: number; latency: number | null }>({ online: false, nodes: 0, latency: null });
   const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
 
   const fetchStatus = async () => {
@@ -74,7 +74,7 @@ export default function StudentNeuralMapPage() {
         setStatus({
           online: data.status === 'online',
           nodes: data.nodes || 0,
-          latency: 0.2
+          latency: data.latency_ms ?? null
         });
       }
     } catch {
@@ -85,16 +85,13 @@ export default function StudentNeuralMapPage() {
   useEffect(() => {
     const fetchData = async () => {
       try {
-        let graph = { nodes: [], links: [] };
+        const [graphRes, masteryRes] = await Promise.all([
+          fetch(`${API_URL}/graph`),
+          user?.id ? fetch(`${API_URL}/mastery/${user.id}`) : Promise.resolve(null),
+        ]);
 
-        let mastery: Record<string, number> = {};
-        if (user?.id) {
-          const masteryRes = await fetch(`${API_URL}/mastery/${user.id}`);
-          if (masteryRes.ok) {
-            const mData = await masteryRes.json();
-            mastery = mData;
-          }
-        }
+        const graph = graphRes.ok ? await graphRes.json() : { nodes: [], links: [] };
+        const mastery: Record<string, number> = masteryRes?.ok ? await masteryRes.json() : {};
 
         setMasteryData(mastery);
         setGraphData(graph);
@@ -169,7 +166,6 @@ export default function StudentNeuralMapPage() {
 
     const channel = supabase.channel('pedagogical-broadcasts')
       .on('broadcast', { event: 'node-highlight' }, (payload) => {
-        console.log('Received Broadcast:', payload);
         const { node_id, label, teacher, node_data } = payload.payload;
         
         setGraphData(current => {

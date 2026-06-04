@@ -88,15 +88,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const bypassAuth = (role: 'student' | 'teacher') => {
     setUser({
-      id: 'debug-user-id',
-      username: 'debug_user',
-      email: 'debug@resonance.ai',
-      full_name: 'Debug User',
+      id: `dev-${role}-id`,
+      username: `dev_${role}`,
+      email: `dev@resonance.local`,
+      full_name: role === 'teacher' ? 'Dev Teacher' : 'Dev Student',
       role,
     });
-    setToken('debug-token-768d-resonance');
+    setToken(import.meta.env.VITE_DEV_BYPASS_TOKEN || 'dev-bypass');
     setIsLoading(false);
-    navigate(role === 'student' ? '/student' : '/teacher'); // ← replaces router.push
+    navigate(role === 'student' ? '/student' : '/teacher');
   };
 
   const logout = async () => {

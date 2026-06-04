@@ -56,29 +56,45 @@ export default function GeneratePage() {
     }
   };
 
-  const handleChatSubmit = () => {
+  const handleChatSubmit = async () => {
     if (!chatInput.trim()) return;
-    const newMsg = { role: 'user', content: chatInput };
-    setChatMessages(prev => [...prev, newMsg]);
+    const userMsg = { role: 'user', content: chatInput };
+    setChatMessages(prev => [...prev, userMsg]);
     setChatInput('');
     setIsRefining(true);
     setIsValidated(false);
 
-    setTimeout(() => {
-      setChatMessages(prev => [...prev, { role: 'system', content: 'I have regenerated the content based on your feedback. Please review the updated version above.' }]);
-      setIsRefining(false);
-      
-      setGeneratedContent((prev: any) => {
-         if (!prev || !prev.questions) return prev;
-         return {
-           ...prev,
-           questions: prev.questions.map((q: any) => ({
-             ...q,
-             options: [...q.options].reverse()
-           }))
-         };
+    try {
+      const nodeIds = selectedNode ? [selectedNode.id] : [];
+      const res = await fetch(`${API_URL}/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          message: chatInput,
+          node_ids: nodeIds,
+          context: generatedContent ? JSON.stringify(generatedContent).slice(0, 800) : undefined,
+        }),
       });
-    }, 2000);
+      const data = await res.json();
+      const reply = data.response || data.content || data.message || 'Content updated based on your feedback.';
+      setChatMessages(prev => [...prev, { role: 'system', content: reply }]);
+
+      // Re-generate content after refinement feedback
+      if (selectedNode) {
+        const endpoint = mode === 'quiz'
+          ? `${API_URL}/quiz/${selectedNode.id}`
+          : `${API_URL}/exercises/${selectedNode.id}`;
+        const refreshRes = await fetch(endpoint);
+        if (refreshRes.ok) {
+          const refreshed = await refreshRes.json();
+          setGeneratedContent(refreshed);
+        }
+      }
+    } catch (err) {
+      setChatMessages(prev => [...prev, { role: 'system', content: 'Refinement failed. Please try again.' }]);
+    } finally {
+      setIsRefining(false);
+    }
   };
 
   const handleFeedback = async (id: number, rating: number) => {

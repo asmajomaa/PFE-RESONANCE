@@ -194,9 +194,11 @@ class NodeSignature(BaseModel):
 class EncoderConfig(BaseModel):
     """Production configuration for the resonance encoder."""
     model_config = ConfigDict(extra="ignore")
-    
+
     model_name: str = Field(default="nomic-ai/nomic-embed-text-v1.5")
-    backend: str = Field(default="sentence_transformers")
+    # "sentence_transformers" loads model locally (~1GB RAM).
+    # "nomic_api" calls Nomic Atlas REST API (free, ~5MB RAM — required for Render 512MB tier).
+    backend: str = Field(default_factory=lambda: "nomic_api" if os.getenv("NOMIC_API_KEY") else "sentence_transformers")
     device: str = Field(default_factory=lambda: "cuda" if torch.cuda.is_available() else "cpu")
     batch_size: int = Field(default=32, ge=1, le=256)
     max_workers: int = Field(default=4, ge=1, le=16)
@@ -460,11 +462,23 @@ class ResonanceEncoder:
             else:
                 logger.warning("No API keys / config found for LLM labeling. Tier-3 LLM fallback will not be available.")
 
-            if self.cfg.backend == "sentence_transformers":
+            if self.cfg.backend == "nomic_api":
+                # Nomic Atlas REST API — no model loaded locally, ~5 MB RAM.
+                # Required for Render free tier (512 MB limit).
+                self._nomic_api_key = os.getenv("NOMIC_API_KEY", "")
+                if not self._nomic_api_key:
+                    raise EnvironmentError(
+                        "NOMIC_API_KEY is required for backend='nomic_api'. "
+                        "Get a free key at atlas.nomic.ai."
+                    )
+                self._model = None
+                self.resonance_dim = 768
+                logger.info("ResonanceEncoder: using Nomic Atlas API (nomic-embed-text-v1.5) — no local model loaded.")
+
+            elif self.cfg.backend == "sentence_transformers":
                 if not ST_AVAILABLE:
                     raise ImportError("sentence-transformers not installed. pip install sentence-transformers")
-                
-                # Share model body only if SetFit is loaded and its dimension matches requested dimension
+
                 use_setfit_body = False
                 setfit_model = self._setfit_model
                 if setfit_model is not None:
@@ -474,15 +488,14 @@ class ResonanceEncoder:
                             use_setfit_body = True
                     except Exception:
                         pass
-                
+
                 if use_setfit_body and setfit_model is not None:
                     logger.info("Sharing SetFit model body for text embeddings to save memory.")
                     self._model = setfit_model.model_body
                 else:
                     logger.info(f"Loading separate text model: {self.cfg.model_name}")
                     self._model = SentenceTransformer(self.cfg.model_name, device=self.cfg.device, trust_remote_code=True)
-                
-                # Sync dimension
+
                 model_dim = self._model.get_sentence_embedding_dimension()
                 if model_dim is not None and model_dim != self.resonance_dim:
                     logger.warning(f"Dimension mismatch: Config requested {self.resonance_dim}, but model has {model_dim}. Syncing.")
@@ -521,6 +534,37 @@ class ResonanceEncoder:
             embeddings = (outputs.last_hidden_state * mask).sum(dim=1) / mask.sum(dim=1)
         return embeddings.cpu().numpy()
     
+    def _encode_batch_nomic_api(self, texts: List[str]) -> np.ndarray:
+        """Nomic Atlas REST API backend — no local model, ~5 MB RAM.
+
+        Calls https://api-atlas.nomic.ai/v1/embedding/text and returns 768-d embeddings.
+        Free tier: 1M tokens/month. Requires NOMIC_API_KEY env var.
+        """
+        import urllib.request
+        import json as _json
+
+        url = "https://api-atlas.nomic.ai/v1/embedding/text"
+        payload = _json.dumps({
+            "model": "nomic-embed-text-v1.5",
+            "texts": texts,
+            "task_type": "search_document",
+        }).encode()
+        req = urllib.request.Request(
+            url,
+            data=payload,
+            headers={
+                "Authorization": f"Bearer {self._nomic_api_key}",
+                "Content-Type": "application/json",
+            },
+        )
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            data = _json.loads(resp.read())
+        embeddings = np.array(data["embeddings"], dtype=np.float32)
+        if self.cfg.normalize_embeddings:
+            norms = np.linalg.norm(embeddings, axis=1, keepdims=True) + 1e-8
+            embeddings = embeddings / norms
+        return embeddings
+
     def _encode_batch_st(self, texts: List[str]) -> np.ndarray:
         """SentenceTransformers backend batch encoding."""
         if self._model is None:
@@ -559,7 +603,9 @@ class ResonanceEncoder:
                 batch_indices = missing_indices[start:start + batch_size]
                 
                 try:
-                    if self.cfg.backend == "sentence_transformers":
+                    if self.cfg.backend == "nomic_api":
+                        batch_emb = self._encode_batch_nomic_api(batch_texts)
+                    elif self.cfg.backend == "sentence_transformers":
                         batch_emb = self._encode_batch_st(batch_texts)
                     else:
                         batch_emb = self._encode_batch_hf(batch_texts)

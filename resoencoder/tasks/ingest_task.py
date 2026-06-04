@@ -41,12 +41,7 @@ from resoencoder.core.turboquant import TurboQuantizer
 logger = logging.getLogger("ingest_task")
 
 
-# Try loading Supabase client if available
-try:
-    from supabase import create_client, Client
-    SUPABASE_AVAILABLE = True
-except ImportError:
-    SUPABASE_AVAILABLE = False
+from resoencoder.core.supabase_factory import make_supabase_client
 
 
 from resoencoder.core.projection_networks import ResonanceProjectorV3
@@ -188,14 +183,7 @@ def ingest_document(
     projector = load_projector(device)
     adapter = Neo4jAdapter()
 
-    supabase_client: Optional[Client] = None  # type: ignore[name-defined]
-    sb_url = os.getenv("NEXT_PUBLIC_SUPABASE_URL")
-    sb_key = os.getenv("NEXT_PUBLIC_SUPABASE_ANON_KEY")
-    if SUPABASE_AVAILABLE and sb_url and sb_key:
-        try:
-            supabase_client = create_client(sb_url, sb_key)  # type: ignore[name-defined]
-        except Exception as e:
-            logger.warning(f"Supabase connection skipped/failed: {e}")
+    supabase_client = make_supabase_client()
 
     # ── 5. Dual-Layer Encoding: Section nodes + Chunk nodes ──────────────────────
     #
@@ -372,13 +360,15 @@ def ingest_document(
             )
 
             # Supabase mirror — stores original vector for pgvector ANN search
-            # AND an optional compressed column for archival/snapshot cost reduction.
+            # (HNSW index on resonance_nodes.semantic_vector) AND an optional
+            # compressed column for archival/snapshot cost reduction.
             if supabase_client:
                 try:
                     node_uuid = str(uuid.UUID(hex=sig.id.ljust(32, "0")[:32]))
+                    # Keep node_id as the cross-store link to Neo4j + the local graph.
                     row = {
                         "id": node_uuid,
-                        **{k: v for k, v in storage.items() if k != "node_id"},
+                        **storage,
                     }
                     # Archival compression: 768-d → 8 bytes in semantic_vector_compressed.
                     # Never used for similarity search; only for offline snapshots/exports.

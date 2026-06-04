@@ -5,6 +5,23 @@ import io
 import asyncio
 from contextlib import asynccontextmanager
 
+# Patch SSL certs BEFORE any network library imports.
+# Fixes "certificate verify failed" on Windows for Supabase, Redis, HuggingFace.
+try:
+    import ssl
+    import certifi
+    os.environ.setdefault("SSL_CERT_FILE", certifi.where())
+    os.environ.setdefault("REQUESTS_CA_BUNDLE", certifi.where())
+    # Global SSL patch — makes httpx, requests, and aiohttp all trust certifi's CA bundle
+    _orig_ctx = ssl.create_default_context
+    def _patched_ctx(*args, **kwargs):
+        if not args and "cafile" not in kwargs:
+            kwargs["cafile"] = certifi.where()
+        return _orig_ctx(*args, **kwargs)
+    ssl.create_default_context = _patched_ctx
+except ImportError:
+    pass
+
 # Force UTF-8 for Windows console
 if sys.platform == 'win32':
     sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
@@ -28,6 +45,7 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from resoencoder.core.engine import create_resonance_engine, ResonanceEngine
 from resoencoder.core.redis_cache import RedisCache
 from resoencoder.agents.student_agent import StudentAgent
+from resoencoder.core.content_refiner import RegexContentRefiner
 import json
 
 # Global Engine & Redis Instances
@@ -37,6 +55,10 @@ redis_cache = RedisCache()
 # Singleton StudentAgent — shared across the process
 student_agent = StudentAgent()
 _agent_loop_task: Optional[asyncio.Task] = None
+
+# Singleton MasteryManager — shared across the process
+from resoencoder.core.mastery_manager import MasteryManager
+mastery_manager = MasteryManager()
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -170,6 +192,15 @@ class GraphPublishRequest(BaseModel):
     node_ids: List[int]
     room_id: str
 
+class StageCommitRequest(BaseModel):
+    stage_ids: List[str]
+    room_id: Optional[str] = None
+
+class ContentRefineRequest(BaseModel):
+    mode: str                       # "quiz" | "exercises"
+    instruction: str                # teacher's edit, e.g. "remove question 3"
+    content: Dict[str, Any]         # current generated quiz/exercise JSON
+
 # =============================================================================
 # In-Memory Stores (dev mode — production should use Supabase)
 # =============================================================================
@@ -177,6 +208,30 @@ class GraphPublishRequest(BaseModel):
 _rooms: Dict[str, Dict[str, Any]] = {}
 _feedback_store: List[Dict[str, Any]] = []
 _progress_history: Dict[str, List[Dict[str, Any]]] = {}  # student_id -> [{timestamp, node_id, score}]
+
+# Staging store: files uploaded but NOT yet ingested into the graph.
+# Teacher reviews staged files, selects which ones, then commits to build the graph.
+# stage_id -> { stage_id, filename, content_type, room_id, text, section_count, section_titles, staged_at }
+_staged_files: Dict[str, Dict[str, Any]] = {}
+STAGING_FILE = ".staged_files_persist.json"
+
+def _save_staged():
+    try:
+        with open(STAGING_FILE, "w", encoding="utf-8") as f:
+            json.dump(_staged_files, f)
+    except Exception as e:
+        logger.error(f"Failed to save staged files: {e}")
+
+def _load_staged():
+    global _staged_files
+    if os.path.exists(STAGING_FILE):
+        try:
+            with open(STAGING_FILE, "r", encoding="utf-8") as f:
+                _staged_files = json.load(f)
+        except Exception:
+            _staged_files = {}
+
+_load_staged()
 
 # =============================================================================
 # Health & Status
@@ -189,10 +244,13 @@ async def favicon():
 @app.get("/")
 async def root():
     """Health check with engine status and graph stats."""
+    import time
+    t0 = time.monotonic()
     if engine is None:
-        return {"status": "online", "engine": "inactive", "nodes": 0, "edges": 0}
-    
+        return {"status": "online", "engine": "inactive", "nodes": 0, "edges": 0, "latency_ms": 0}
+
     G = engine.graph.graph
+    latency_ms = round((time.monotonic() - t0) * 1000, 2)
     return {
         "status": "online",
         "engine": "active",
@@ -200,7 +258,8 @@ async def root():
         "embedding_dim": engine.encoder.embedding_dim,
         "nodes": G.number_of_nodes(),
         "edges": G.number_of_edges(),
-        "band_anchors": engine.band_anchors is not None
+        "band_anchors": engine.band_anchors is not None,
+        "latency_ms": latency_ms,
     }
 
 # =============================================================================
@@ -421,28 +480,34 @@ async def upload_content(
             f"upload_content: '{filename}' split into {len(sections)} sections."
         )
 
-        # ── Ingest every section as its own node ───────────────────────────────
-        node_ids: List[int] = []
-        for sec in sections:
-            sec_text = f"{sec['title']}\n\n{sec['body']}"
-            sec_meta = {
-                "filename": filename,
-                "content_type": content_type,
-                "node_type": "section",
-                "section_title": sec["title"],
-                "source_type": sec.get("source_type", "text"),
-            }
-            result = engine.process_educational_content(
-                content=sec_text,
-                content_type=content_type,
-                metadata=sec_meta,
-            )
-            if result.get("success"):
-                node_ids.append(result["node_id"])
-            else:
-                logger.warning(
-                    f"Section '{sec['title']}' ingestion failed: {result.get('error')}"
+        # ── Ingest every section as its own node (offloaded to thread pool) ─────
+        # process_educational_content() is CPU-bound + blocking — must not run
+        # on the asyncio event loop or it freezes all other requests.
+        def _ingest_sections() -> List[int]:
+            ids: List[int] = []
+            for sec in sections:
+                sec_text = f"{sec['title']}\n\n{sec['body']}"
+                sec_meta = {
+                    "filename": filename,
+                    "content_type": content_type,
+                    "node_type": "section",
+                    "section_title": sec["title"],
+                    "source_type": sec.get("source_type", "text"),
+                }
+                result = engine.process_educational_content(
+                    content=sec_text,
+                    content_type=content_type,
+                    metadata=sec_meta,
                 )
+                if result.get("success"):
+                    ids.append(result["node_id"])
+                else:
+                    logger.warning(
+                        f"Section '{sec['title']}' ingestion failed: {result.get('error')}"
+                    )
+            return ids
+
+        node_ids: List[int] = await asyncio.to_thread(_ingest_sections)
 
         if not node_ids:
             raise HTTPException(
@@ -498,6 +563,172 @@ async def upload_content(
         logger.error(f"upload_content failed for '{getattr(file, 'filename', '?')}': {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
+
+# =============================================================================
+# File Staging — upload without ingesting; teacher selects then commits to graph
+# =============================================================================
+
+@app.post("/upload/stage")
+async def stage_upload(
+    file: UploadFile = File(...),
+    content_type: str = "theory",
+    room_id: Optional[str] = None,
+):
+    """Stage a file: extract & preview its sections WITHOUT building the graph.
+
+    The teacher reviews staged files, selects which ones to keep, then calls
+    /stage/commit to actually ingest the selected files into the graph.
+    """
+    try:
+        content_bytes = await file.read()
+        filename = file.filename or "unknown_file"
+        text_content = await _extract_text_from_file(filename, content_bytes)
+
+        if not text_content or len(text_content.strip()) < 50:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"File '{filename}' contains too little extractable text "
+                    f"({len(text_content.strip())} chars). Minimum 50 chars required."
+                ),
+            )
+
+        from resoencoder.utils.document_parser import parse_sections_from_text
+        sections = parse_sections_from_text(text_content)
+
+        stage_id = str(uuid.uuid4())[:12]
+        _staged_files[stage_id] = {
+            "stage_id": stage_id,
+            "filename": filename,
+            "content_type": content_type,
+            "room_id": room_id,
+            "text": text_content,
+            "section_count": len(sections),
+            "section_titles": [s.get("title", f"Section {i+1}") for i, s in enumerate(sections)],
+            "chars": len(text_content),
+            "staged_at": _time_module.time(),
+        }
+        _save_staged()
+
+        return {
+            "stage_id": stage_id,
+            "filename": filename,
+            "section_count": len(sections),
+            "section_titles": _staged_files[stage_id]["section_titles"],
+            "chars": len(text_content),
+            "status": "staged",
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"stage_upload failed for '{getattr(file, 'filename', '?')}': {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/stage")
+async def list_staged(room_id: Optional[str] = None):
+    """List staged (not-yet-committed) files, optionally filtered by room."""
+    items = []
+    for sid, data in _staged_files.items():
+        if room_id and data.get("room_id") != room_id:
+            continue
+        # Don't ship the full text in the list view
+        items.append({
+            "stage_id": sid,
+            "filename": data["filename"],
+            "content_type": data["content_type"],
+            "room_id": data.get("room_id"),
+            "section_count": data["section_count"],
+            "section_titles": data["section_titles"],
+            "chars": data["chars"],
+            "staged_at": data["staged_at"],
+        })
+    items.sort(key=lambda x: x["staged_at"], reverse=True)
+    return {"staged": items}
+
+
+@app.delete("/stage/{stage_id}")
+async def discard_staged(stage_id: str):
+    """Discard a staged file without ingesting it."""
+    if stage_id in _staged_files:
+        removed = _staged_files.pop(stage_id)
+        _save_staged()
+        return {"status": "discarded", "stage_id": stage_id, "filename": removed["filename"]}
+    raise HTTPException(status_code=404, detail="Staged file not found")
+
+
+@app.post("/stage/commit")
+async def commit_staged(
+    request: StageCommitRequest,
+    background_tasks: BackgroundTasks = BackgroundTasks(),
+):
+    """Ingest selected staged files into the graph, then remove them from staging."""
+    if not engine:
+        raise HTTPException(status_code=503, detail="Engine not initialized")
+
+    valid = [sid for sid in request.stage_ids if sid in _staged_files]
+    if not valid:
+        raise HTTPException(status_code=400, detail="No valid staged files in selection")
+
+    from resoencoder.utils.document_parser import parse_sections_from_text
+
+    def _ingest_staged() -> Dict[str, Any]:
+        all_node_ids: List[int] = []
+        per_file: List[Dict[str, Any]] = []
+        for sid in valid:
+            staged = _staged_files[sid]
+            sections = parse_sections_from_text(staged["text"])
+            file_node_ids: List[int] = []
+            for sec in sections:
+                sec_text = f"{sec['title']}\n\n{sec['body']}"
+                sec_meta = {
+                    "filename": staged["filename"],
+                    "content_type": staged["content_type"],
+                    "node_type": "section",
+                    "section_title": sec["title"],
+                    "source_type": sec.get("source_type", "text"),
+                }
+                result = engine.process_educational_content(
+                    content=sec_text,
+                    content_type=staged["content_type"],
+                    metadata=sec_meta,
+                )
+                if result.get("success"):
+                    file_node_ids.append(result["node_id"])
+            all_node_ids.extend(file_node_ids)
+            per_file.append({"filename": staged["filename"], "node_ids": file_node_ids})
+
+            # Tag to room if this staged file (or the request) specifies one
+            target_room = request.room_id or staged.get("room_id")
+            if target_room and file_node_ids:
+                try:
+                    engine.tag_nodes([str(nid) for nid in file_node_ids], target_room)
+                except Exception as tag_err:
+                    logger.warning(f"Room tagging failed for '{staged['filename']}': {tag_err}")
+
+        return {"all_node_ids": all_node_ids, "per_file": per_file}
+
+    result = await asyncio.to_thread(_ingest_staged)
+
+    # Remove committed files from staging
+    for sid in valid:
+        _staged_files.pop(sid, None)
+    _save_staged()
+
+    def _save_graph() -> None:
+        try:
+            engine.save(engine.graph.config.save_dir)
+        except Exception as save_err:
+            logger.warning(f"Graph auto-save failed after commit: {save_err}")
+    background_tasks.add_task(_save_graph)
+
+    return {
+        "status": "committed",
+        "committed_count": len(valid),
+        "total_nodes_created": len(result["all_node_ids"]),
+        "node_ids": result["all_node_ids"],
+        "per_file": result["per_file"],
+    }
 
 
 @app.post("/ingest", dependencies=[Depends(verify_jules_token)])
@@ -828,12 +1059,39 @@ async def post_published_content(room_id: str, payload: Dict[str, Any]):
 # Pedagogical Content Generation
 # =============================================================================
 
+def _parse_edge_ids(edge_ids: str) -> list[tuple]:
+    """Parse 'source-target,source-target' into [(src, tgt), ...] integer pairs."""
+    edges: list[tuple] = []
+    for pair in edge_ids.split(','):
+        pair = pair.strip()
+        if '-' not in pair:
+            continue
+        try:
+            s, t = pair.split('-', 1)
+            edges.append((int(s.strip()), int(t.strip())))
+        except ValueError:
+            continue
+    return edges
+
+
 @app.get("/quiz/{node_id}")
-async def get_quiz(node_id: str, num_questions: int = 5, node_ids: Optional[str] = None):
-    """Generate a quiz for a specific content node or multiple nodes."""
+async def get_quiz(node_id: str, num_questions: int = 5, node_ids: Optional[str] = None, edge_ids: Optional[str] = None):
+    """Generate a quiz for content nodes OR relationships (edges).
+
+    - node_ids="1,2,3"   → quiz about those concepts.
+    - edge_ids="1-2,3-5" → quiz about the RELATIONSHIPS between connected concepts.
+    edge_ids takes precedence when provided.
+    """
     if not engine:
         raise HTTPException(status_code=503, detail="Engine not initialized")
     try:
+        # Edge-based (relationship) generation takes precedence
+        if edge_ids:
+            edges = _parse_edge_ids(edge_ids)
+            if not edges:
+                return {"questions": [], "material_title": "No valid edges", "error": "No valid edge pairs provided"}
+            return await engine.generate_quiz_from_edges(edges, num_questions=num_questions)
+
         target_ids: list[int] = []
         if node_ids:
             for nid in node_ids.split(','):
@@ -867,11 +1125,24 @@ async def get_qcm(node_id: int):
     return await get_quiz(str(node_id), num_questions=5)
 
 @app.get("/exercises/{node_id}")
-async def get_exercises(node_id: str, num_exercises: int = 3, node_ids: Optional[str] = None):
-    """Generate exercises for a specific content node or multiple nodes."""
+async def get_exercises(node_id: str, num_exercises: int = 3, node_ids: Optional[str] = None, edge_ids: Optional[str] = None):
+    """Generate exercises for content nodes OR relationships (edges).
+
+    - node_ids="1,2,3"   → exercises about those concepts.
+    - edge_ids="1-2,3-5" → exercises about the RELATIONSHIPS between concepts.
+    edge_ids takes precedence when provided.
+    """
     if not engine:
         raise HTTPException(status_code=503, detail="Engine not initialized")
     try:
+        # Edge-based (relationship) generation takes precedence
+        if edge_ids:
+            edges = _parse_edge_ids(edge_ids)
+            if not edges:
+                return {"id": node_id, "exercises": [], "error": "No valid edge pairs provided"}
+            exercises = await engine.generate_exercises_from_edges(edges, num_exercises=num_exercises)
+            return {"id": node_id, "exercises": exercises, "mode": "relationship"}
+
         target_ids: list[int] = []
         if node_ids:
             for nid in node_ids.split(','):
@@ -970,22 +1241,31 @@ async def chat(request: ChatRequest):
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
-@app.post("/chat/orchestrate")
-async def chat_orchestrate(request: ChatRequest):
+
+# =============================================================================
+# Content Refinement — FREE regex/keyword editor (no LLM API calls)
+# =============================================================================
+
+_content_refiner = RegexContentRefiner()
+
+@app.post("/content/refine")
+async def refine_content(request: ContentRefineRequest):
+    """Apply a surgical, deterministic edit to generated quiz/exercise content.
+
+    Uses the local regex refiner — ZERO LLM cost. The teacher's instruction
+    (e.g. "remove question 3", "set question 2 answer to C") is parsed locally
+    and applied in-place to the exact artifact. Returns the modified content
+    plus an `applied` flag and a human-readable message.
     """
-    Detailed agentic chat endpoint returning multi-hop reasoning history and final synthesis.
-    """
-    if not engine:
-        raise HTTPException(status_code=503, detail="Engine not initialized")
-    
-    if not request.message:
-        raise HTTPException(status_code=400, detail="Message is required")
-        
-    try:
-        response = await engine.chat(request.message, student_id=request.user_id, room_id=request.room_id, node_ids=request.node_ids)
-        return response
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    mode = (request.mode or "").lower()
+    if mode == "quiz":
+        result = _content_refiner.refine_quiz(request.content, request.instruction)
+    elif mode in ("exercise", "exercises"):
+        result = _content_refiner.refine_exercises(request.content, request.instruction)
+    else:
+        raise HTTPException(status_code=400, detail="mode must be 'quiz' or 'exercises'")
+    return result
+
 
 # =============================================================================
 # Quality Score Auditing & Prometheus Metrics
@@ -1172,7 +1452,7 @@ async def update_edge(request: EdgeRequest):
     logger.info(f"Edge updated: {request.source} -> {request.target} (w={request.weight})")
     return {"success": True, "action": "update", "weight": request.weight}
 
-@app.delete("/graph/edge")
+@app.delete("/graph/edge", dependencies=[Depends(verify_jules_token)])
 async def delete_edge(source: int, target: int):
     """Prune: Remove an edge between two nodes."""
     if not engine:

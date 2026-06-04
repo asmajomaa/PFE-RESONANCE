@@ -61,14 +61,21 @@ class RedisCache:
         if not REDIS_AVAILABLE:
             logger.warning("Redis not available — cache operating in no-op mode.")
             return
-        self._client = aioredis.from_url(
-            self._url,
-            encoding="utf-8",
-            decode_responses=True,
-            socket_connect_timeout=5,
-            socket_timeout=5,
-        )
-        # Ping to verify the connection
+
+        kwargs: dict = {
+            "encoding": "utf-8",
+            "decode_responses": True,
+            "socket_connect_timeout": 5,
+            "socket_timeout": 5,
+        }
+
+        # Upstash uses rediss:// (TLS). Windows CA stores often reject Upstash's
+        # intermediate cert chain. Skip verification for the Upstash connection —
+        # the connection is still encrypted, only the cert chain check is skipped.
+        if self._url.startswith("rediss://"):
+            kwargs["ssl_cert_reqs"] = "none"
+
+        self._client = aioredis.from_url(self._url, **kwargs)
         await self._client.ping()
         logger.info(f"RedisCache connected to: {self._url}")
 

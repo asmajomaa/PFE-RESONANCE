@@ -9,6 +9,8 @@ export default function JoinResoclassPage() {
   const [success, setSuccess] = useState("");
   const navigate = useNavigate();
 
+  const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
+
   const handleJoin = async () => {
     if (!code.trim()) return;
     setIsJoining(true);
@@ -16,32 +18,33 @@ export default function JoinResoclassPage() {
     setSuccess("");
 
     try {
-      const MASTER_CLASSES = [
-        { id: 1, title: "Neural Network Synapse Mapping", img: "https://lh3.googleusercontent.com/aida-public/AB6AXuBDeRzAMRfTTSFSjYv4BCw1n1mtlbF8Er5MwZst6wPSx_CD16FDTA6FqFejCmS7HltuHecRgIj_e8Y-yz9YfkzvH0pTO7aUsRTAXqzVhUsvy-XiQC5d4fDwkYqPAmFGAVBvw1NqMxGT2Rr5tGqCzNU6Q9CkYha34kZPi3l5cGtumbgjEDDHwEzubJ13YWzjLd4qjX3ieT5rkw7DsyajmB2SBm0UMPQGVkQe2gi0Z7rzIHYM-bkqjJs-6LzAR7mUYT1bXw3_ioxmcYop", invite_code: "SYN-992X" },
-        { id: 2, title: "Quantum Entanglement Study", img: "https://lh3.googleusercontent.com/aida-public/AB6AXuAIN3uWbWkNPsYutCuT_QqeqVxkOZqeiLPEA99XKMDits09RFLF9dCVpn0FppTN5yNvSRcnwv1CKPWwTnSlBDmMmn8_ZUPv_nYWgA4zdyuJnR6orzajjwu7tYmTJb7Pn0lWYOmamp4z7Lvq8ZwyNauX4MPIeCE9okP-eRZOMrtRJXGd0E1UoYMut2fhBHKOakUKVc3MUYr0Nnwb2lQxiAhc4aD7AHt-XWaTf967Fe3GqWWQjTLZB4PTri0VlSkxphvVcfdWBX8CM014", invite_code: "QUA-112B" }
-      ];
+      // Call real backend — POST /room/join with invite code
+      const res = await fetch(`${API_URL}/room/join`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ invite_code: code.trim().toUpperCase() }),
+      });
 
-      const teacherSaved = localStorage.getItem('reso_classes');
-      const teacherClasses = teacherSaved ? JSON.parse(teacherSaved) : [];
-      
-      const allPossibleClasses = [...MASTER_CLASSES, ...teacherClasses];
-      const found = allPossibleClasses.find((c: any) => c.invite_code === code.trim().toUpperCase());
-
-      if (found) {
-        const joinedSaved = localStorage.getItem('student_joined_classes');
-        const joinedClasses = joinedSaved ? JSON.parse(joinedSaved) : [];
-        
-        if (!joinedClasses.find((c: any) => c.id === found.id)) {
-          joinedClasses.push(found);
-          localStorage.setItem('student_joined_classes', JSON.stringify(joinedClasses));
-        }
-
-        setSuccess(`Decryption Successful: Initializing ${found.title}`);
-        setTimeout(() => navigate("/student/resoclasses"), 2000);
-      } else {
-        setError("Authentication Key Mismatch: Intelligence node not found.");
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        setError(errData.detail || "Authentication Key Mismatch: Intelligence node not found.");
+        return;
       }
-    } catch (err: any) {
+
+      const data = await res.json();
+      const room = data.room || data;
+
+      // Persist joined room to localStorage for offline access
+      const joinedSaved = localStorage.getItem('student_joined_classes');
+      const joinedClasses = joinedSaved ? JSON.parse(joinedSaved) : [];
+      if (!joinedClasses.find((c: any) => String(c.id) === String(room.id))) {
+        joinedClasses.push({ id: room.id, title: room.name || room.title, img: '/room-placeholder.svg' });
+        localStorage.setItem('student_joined_classes', JSON.stringify(joinedClasses));
+      }
+
+      setSuccess(`Decryption Successful: Initializing ${room.name || room.title}`);
+      setTimeout(() => navigate("/student/resoclasses"), 2000);
+    } catch {
       setError("Synchronization Error: Engine resonance unstable.");
     } finally {
       setIsJoining(false);

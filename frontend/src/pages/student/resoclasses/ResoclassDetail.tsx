@@ -17,30 +17,21 @@ export default function ResoclassDetail() {
 
   useEffect(() => {
     const savedClasses = localStorage.getItem('reso_classes');
-    const INITIAL_CLASSES = [
-      { id: '1', title: "Neural Network Synapse Mapping", img: "https://lh3.googleusercontent.com/aida-public/AB6AXuDqIaOeAdkoyXd-MDn_Dv1sXs4g0Cn4wXkFR3d2fkkFPn4r08qY09xJ4cu9iaKcVxrmDXDmi74MGFyg3J2KO5Jv4SsgumffiWzH4bSWh-8fveoFzzhL0YEfoJ2Tkjm5Wm-KJTjyP6afoEBoiUvNH1zxvJ83003YWw7vrpIrI3-gGqAAVWkOahVah2i5Le40C36vBhl2_VTSKR58mGt9Of7CMQ1AKZ87y15En-BVAQ7ZwtF7pzCUNK6ldXQchAs6Iou8FAN0PoitHVYw" },
-      { id: '2', title: "Quantum Entanglement Study", img: "https://lh3.googleusercontent.com/aida-public/AB6AXuAIN3uWbWkNPsYutCuT_QqeqVxkOZqeiLPEA99XKMDits09RFLF9dCVpn0FppTN5yNvSRcnwv1CKPWwTnSlBDmMmn8_ZUPv_nYWgA4zdyuJnR6orzajjwu7tYmTJb7Pn0lWYOmamp4z7Lvq8ZwyNauX4MPIeCE9okP-eRZOMrtRJXGd0E1UoYMut2fhBHKOakUKVc3MUYr0Nnwb2lQxiAhc4aD7AHt-XWaTf967Fe3GqWWQjTLZB4PTri0VlSkxphvVcfdWBX8CM014" },
-      { id: '3', title: "Biomedical Resonance Analytics", img: "https://lh3.googleusercontent.com/aida-public/AB6AXuAxP9vUOfpw-cL_YLjwsWdUdvda15tzIilAg0IGu-oozHoT8JrDasLUAB3tA8nL4UvsuLq8NvXUrYOa_7gJMIP-gbmmjJRnRczO7QD7TkU-dOEaoc7yyUUB9HrE_llDhhAULWIOPLQZPFh7wil7_mZDsaVKL1HTlkTcZWgBKNcCPlyVbYVHRT5fpc751GfrgQ3F3su4jS8S6i1wTDnqB4c4nQdA-aK0GtBxrF2qeKLzakgkySMs46uh8oCtzBwQnbFlVAxwDgUwLJWG" }
-    ];
-
     if (savedClasses) {
       try {
         const classes = JSON.parse(savedClasses);
-        const all = [...INITIAL_CLASSES, ...classes];
-        const found = all.find(c => String(c.id) === String(id));
-        if (found) setResoclass(found);
-        else setResoclass({ title: "Neural Network Synapse Mapping", id: id });
-      } catch (e) { console.error("Failed to load class data"); }
+        const found = classes.find((c: any) => String(c.id) === String(id));
+        setResoclass(found || { title: "Class", id });
+      } catch { setResoclass({ title: "Class", id }); }
     } else {
-      const found = INITIAL_CLASSES.find(c => String(c.id) === String(id));
-      setResoclass(found || { title: "Neural Network Synapse Mapping", id: id });
+      setResoclass({ title: "Class", id });
     }
 
     const savedAssets = localStorage.getItem(`reso_assets_${id}`);
     if (savedAssets) {
       try {
         setFiles(JSON.parse(savedAssets));
-      } catch (e) { console.error("Failed to load assets"); }
+      } catch (e) {  }
     } else if (id === '1') {
       setFiles([
         { name: "Neuro_Connect_Vol4.pdf", size: "14.2 MB", date: "Oct 24, 2023", type: "pdf" },

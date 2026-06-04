@@ -11,11 +11,7 @@ interface Resoroom {
   mastery?: number;
 }
 
-const INITIAL_ROOMS: Resoroom[] = [
-  { id: 1, title: "Neural Network Synapse Mapping", img: "https://lh3.googleusercontent.com/aida-public/AB6AXuBDeRzAMRfTTSFSjYv4BCw1n1mtlbF8Er5MwZst6wPSx_CD16FDTA6FqFejCmS7HltuHecRgIj_e8Y-yz9YfkzvH0pTO7aUsRTAXqzVhUsvy-XiQC5d4fDwkYqPAmFGAVBvw1NqMxGT2Rr5tGqCzNU6Q9CkYha34kZPi3l5cGtumbgjEDDHwEzubJ13YWzjLd4qjX3ieT5rkw7DsyajmB2SBm0UMPQGVkQe2gi0Z7rzIHYM-bkqjJs-6LzAR7mUYT1bXw3_ioxmcYop" },
-  { id: 2, title: "Quantum Entanglement Study", img: "https://lh3.googleusercontent.com/aida-public/AB6AXuBDeRzAMRfTTSFSjYv4BCw1n1mtlbF8Er5MwZst6wPSx_CD16FDTA6FqFejCmS7HltuHecRgIj_e8Y-yz9YfkzvH0pTO7aUsRTAXqzVhUsvy-XiQC5d4fDwkYqPAmFGAVBvw1NqMxGT2Rr5tGqCzNU6Q9CkYha34kZPi3l5cGtumbgjEDDHwEzubJ13YWzjLd4qjX3ieT5rkw7DsyajmB2SBm0UMPQGVkQe2gi0Z7rzIHYM-bkqjJs-6LzAR7mUYT1bXw3_ioxmcYop" },
-  { id: 3, title: "Biomedical Resonance Analytics", img: "https://lh3.googleusercontent.com/aida-public/AB6AXuBDeRzAMRfTTSFSjYv4BCw1n1mtlbF8Er5MwZst6wPSx_CD16FDTA6FqFejCmS7HltuHecRgIj_e8Y-yz9YfkzvH0pTO7aUsRTAXqzVhUsvy-XiQC5d4fDwkYqPAmFGAVBvw1NqMxGT2Rr5tGqCzNU6Q9CkYha34kZPi3l5cGtumbgjEDDHwEzubJ13YWzjLd4qjX3ieT5rkw7DsyajmB2SBm0UMPQGVkQe2gi0Z7rzIHYM-bkqjJs-6LzAR7mUYT1bXw3_ioxmcYop" }
-];
+const PLACEHOLDER_IMG = "/room-placeholder.svg";
 
 export default function StudentDashboard() {
   const { user, token, isLoading: authLoading } = useAuth();
@@ -24,7 +20,7 @@ export default function StudentDashboard() {
   const [resorooms, setResorooms] = useState<Resoroom[]>([]);
   const [editingRoomId, setEditingRoomId] = useState<string | number | null>(null);
   const [editTitle, setEditTitle] = useState("");
-  const [status, setStatus] = useState({ online: false, nodes: 0, latency: 0 });
+  const [status, setStatus] = useState<{ online: boolean; nodes: number; latency: number | null }>({ online: false, nodes: 0, latency: null });
   const [isLoading, setIsLoading] = useState(true);
   const [savedMaps, setSavedMaps] = useState<any[]>([]);
   const [isMounted, setIsMounted] = useState(false);
@@ -51,45 +47,32 @@ export default function StudentDashboard() {
           setStatus({
             online: statusData.status === 'online',
             nodes: statusData.nodes || 0,
-            latency: 0.2 
+            latency: statusData.latency_ms ?? null,
           });
         }
 
-        // 2. Fetch Rooms from Backend
-        let apiRooms: Resoroom[] = [];
+        // 2. Fetch Rooms from Backend, merge with any locally-joined rooms
+        const mergedMap = new Map<string, Resoroom>();
         try {
           const roomsRes = await fetch(`${API_URL}/rooms`);
           if (roomsRes.ok) {
             const roomsData = await roomsRes.json();
-            apiRooms = (roomsData.rooms || []).map((r: any) => ({
-              id: r.id,
-              title: r.name,
-              img: "https://lh3.googleusercontent.com/aida-public/AB6AXuBDeRzAMRfTTSFSjYv4BCw1n1mtlbF8Er5MwZst6wPSx_CD16FDTA6FqFejCmS7HltuHecRgIj_e8Y-yz9YfkzvH0pTO7aUsRTAXqzVhUsvy-XiQC5d4fDwkYqPAmFGAVBvw1NqMxGT2Rr5tGqCzNU6Q9CkYha34kZPi3l5cGtumbgjEDDHwEzubJ13YWzjLd4qjX3ieT5rkw7DsyajmB2SBm0UMPQGVkQe2gi0Z7rzIHYM-bkqjJs-6LzAR7mUYT1bXw3_ioxmcYop",
-              mastery: 0
-            }));
+            (roomsData.rooms || []).forEach((r: any) => {
+              mergedMap.set(String(r.id), { id: r.id, title: r.name || r.title || 'Unnamed Room', img: PLACEHOLDER_IMG, mastery: 0 });
+            });
           }
-        } catch (e) {
-          console.warn("API rooms fetch failed, falling back to local:", e);
+        } catch { /* backend offline — show only locally-joined rooms */ }
+
+        // Merge locally-joined rooms (student joined via invite code)
+        const savedRoomsRaw = localStorage.getItem('reso_rooms');
+        if (savedRoomsRaw) {
+          JSON.parse(savedRoomsRaw).forEach((r: Resoroom) => {
+            if (!mergedMap.has(String(r.id))) mergedMap.set(String(r.id), r);
+          });
         }
 
-        // 3. Load Private Resorooms from LocalStorage and Merge
-        const savedRoomsRaw = localStorage.getItem('reso_rooms');
-        let localRooms: Resoroom[] = savedRoomsRaw ? JSON.parse(savedRoomsRaw) : INITIAL_ROOMS;
-        
-        // Merge rooms (prefer API data for same IDs, then local, then INITIAL_ROOMS)
-        const mergedMap = new Map<string | number, Resoroom>();
-        
-        // Add initial rooms first
-        INITIAL_ROOMS.forEach(r => mergedMap.set(String(r.id), r));
-        // Add local rooms (overwrite initials)
-        localRooms.forEach(r => mergedMap.set(String(r.id), r));
-        // Add API rooms (overwrite both)
-        apiRooms.forEach(r => mergedMap.set(String(r.id), r));
-        
         const finalRooms = Array.from(mergedMap.values());
         setResorooms(finalRooms);
-        
-        // Sync back to local storage
         localStorage.setItem('reso_rooms', JSON.stringify(finalRooms));
 
         // 4. Load Saved Multiresoclass Connections
@@ -105,9 +88,8 @@ export default function StudentDashboard() {
         setSavedMaps(maps.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0)));
         setIsMounted(true);
 
-      } catch (err) {
-        console.error("Dashboard sync failed:", err);
-        setResorooms(INITIAL_ROOMS);
+      } catch {
+        // leave rooms empty — user sees empty state, not fake data
       } finally {
         setIsLoading(false);
       }

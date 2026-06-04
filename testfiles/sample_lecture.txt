@@ -1,0 +1,26 @@
+Title: Introduction to Neural Networks and Deep Learning
+
+Introduction
+In this lecture, we introduce the fundamental concepts of neural networks and deep learning. Modern artificial intelligence has been revolutionized by deep learning, which allows computers to learn complex representations from raw data.
+
+What is a Neural Network?
+An artificial neural network (ANN) is a computational model inspired by the structure and function of biological neural networks in the human brain. It consists of interconnected processing units called neurons or nodes, organized in layers:
+1. Input Layer: Receives raw input data (e.g., pixel values of an image).
+2. Hidden Layers: Perform non-linear transformations and feature extraction.
+3. Output Layer: Produces the final prediction (e.g., classification label or numerical value).
+
+Mathematical Formulation of a Neuron
+Each neuron takes multiple inputs, multiplies them by weights, adds a bias term, and applies an activation function.
+Mathematically, the output y of a single neuron is given by:
+y = f(w1*x1 + w2*x2 + ... + wn*xn + b)
+where:
+- x_i are the input features.
+- w_i are the parameters or weights.
+- b is the bias parameter.
+- f is the activation function (e.g., ReLU, Sigmoid, or Tanh).
+
+Backpropagation and Optimization
+Neural networks are trained using optimization algorithms like Gradient Descent. The network's predictions are compared to target values using a loss function. The error is then backpropagated through the network using the chain rule of calculus to compute gradients of the loss with respect to all weights and biases. These parameters are updated to minimize the loss.
+
+Summary
+Neural networks form the backbone of modern AI systems. By layering simple mathematical transformations, deep neural networks can model highly complex non-linear functions.
