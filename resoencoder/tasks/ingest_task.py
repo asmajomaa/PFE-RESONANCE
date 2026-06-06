@@ -405,7 +405,7 @@ def ingest_document(
                 )
 
         # ── 6d. REQUIRES stitching — SECTION nodes only ───────────────────────
-        band_list  = ["fundamental", "procedural", "analytical", "applicative", "creative"]
+        band_list  = ["fundamental", "foundational", "applied", "analytical", "creative"]
         section_sigs = [(sig, sid) for sig, ntype, sid in all_signatures if ntype == "section"]
         edges_to_create: List[tuple] = []
 

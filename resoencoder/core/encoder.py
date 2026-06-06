@@ -51,6 +51,20 @@ try:
 except ImportError:
     HF_AVAILABLE = False
 
+# Monkey-patch transformers.training_args to prevent ImportError in setfit
+try:
+    import transformers.training_args
+    if not hasattr(transformers.training_args, "default_logdir"):
+        import socket
+        import os
+        from datetime import datetime
+        def default_logdir() -> str:
+            current_time = datetime.now().strftime("%b%d_%H-%M-%S")
+            return os.path.join("runs", current_time + "_" + socket.gethostname())
+        transformers.training_args.default_logdir = default_logdir  # type: ignore[attr-defined]
+except Exception:
+    pass
+
 try:
     from setfit import SetFitModel
     SETFIT_AVAILABLE = True
@@ -691,7 +705,7 @@ class ResonanceEncoder:
           - Tier 2: Cross-Encoder (calibrated threshold >= 0.95)
           - Tier 3: Guarded LLM (Redis cache, daily budget, fallback to Tier 2's top prediction if budget exhausted)
         """
-        keys = ["fundamental", "procedural", "analytical", "applicative", "creative"]
+        keys = ["fundamental", "foundational", "applied", "analytical", "creative"]
         extra_metadata = {}
         
         # ─────────────────────────────────────────────────────────────

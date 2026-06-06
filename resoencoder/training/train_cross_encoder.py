@@ -42,15 +42,20 @@ logger = logging.getLogger("train_cross_encoder")
 CSV_PATH        = Path("data/raw/pedagogical/monash_edm2022_bloom_taxonomy.csv")
 MODEL_OUT_DIR   = Path("models/cross_encoder_resonance_v1")
 CALIB_OUT_DIR   = Path("models/cross_encoder_calibration_v1")
-BASE_MODEL_NAME = "cross-encoder/ms-marco-MiniLM-L-6-v2"
+# stsb-distilroberta-base not in local cache — use ms-marco-MiniLM (cached) as backbone
+_CE_CACHE = Path.home() / ".cache/huggingface/hub/models--cross-encoder--ms-marco-MiniLM-L-6-v2/snapshots"
+_CE_SNAPS = sorted(_CE_CACHE.glob("*")) if _CE_CACHE.exists() else []
+BASE_MODEL_NAME = str(_CE_SNAPS[0]) if _CE_SNAPS else "cross-encoder/ms-marco-MiniLM-L-6-v2"
 
-LABELS = ["fundamental", "procedural", "analytical", "applicative", "creative"]
+# Must match SetFit Tier-1 labels exactly so the cascade is consistent
+LABELS = ["fundamental", "foundational", "applied", "analytical", "creative"]
+# Bloom's → Band mapping (data strategy §4.2): Analyze + Evaluate → analytical
 BAND_MAP = {
     "Remember":   "fundamental",
-    "Understand": "fundamental",
-    "Apply":      "procedural",
+    "Understand": "foundational",
+    "Apply":      "applied",
     "Analyze":    "analytical",
-    "Evaluate":   "applicative",
+    "Evaluate":   "analytical",
     "Create":     "creative",
 }
 BLOOM_COLS = list(BAND_MAP.keys())

@@ -17,6 +17,7 @@ logger = logging.getLogger("build_prerequisite_pairs")
 
 MIN_TEXT  = 30
 BLOOM_ORDER = ["Remember","Understand","Apply","Analyze","Evaluate","Create"]
+CONCEPT_PAIRS_CSV = Path("data/raw/prerequisite/prerequisite_pairs_combined.csv")
 
 def make_id(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()[:12]
@@ -138,6 +139,63 @@ def mine_bloom_pairs(bloom_csv: Path, max_pairs: int = 5_000) -> pd.DataFrame:
         out = out.sample(n=max_pairs, random_state=42).reset_index(drop=True)
     return out
 
+def mine_concept_pairs(csv_path: Path = CONCEPT_PAIRS_CSV) -> pd.DataFrame:
+    """
+    Converts the downloaded AL-CPL / LectureBank / Khan Academy concept pairs
+    into (anchor_text, positive_text) rows compatible with train_projector.py.
+
+    Each row in the CSV is: concept, prerequisite, source, domain
+    → anchor_text = concept name (the advanced concept)
+    → positive_text = prerequisite concept name (what must be learned first)
+
+    These are gold-standard curriculum pairs so confidence is set to 0.95 and
+    difficulty_gap to 1.0 (one curriculum level apart by definition).
+    """
+    if not csv_path.exists():
+        logger.warning(
+            "Concept pairs CSV not found: %s -- skipping. "
+            "Run: python scripts/download_prerequisite_pairs.py",
+            csv_path,
+        )
+        return pd.DataFrame()
+
+    df = pd.read_csv(csv_path)
+    required = {"concept", "prerequisite"}
+    if not required.issubset(df.columns):
+        logger.warning("Concept pairs CSV missing columns %s -- skipping.", required - set(df.columns))
+        return pd.DataFrame()
+
+    df = df.dropna(subset=["concept", "prerequisite"]).copy()
+    df["concept"]      = df["concept"].astype(str).str.strip()
+    df["prerequisite"] = df["prerequisite"].astype(str).str.strip()
+
+    # Drop pairs where text is too short to produce a meaningful embedding
+    df = df[
+        (df["concept"].str.len() >= 3) &
+        (df["prerequisite"].str.len() >= 3)
+    ]
+
+    records = []
+    for _, row in df.iterrows():
+        records.append({
+            "anchor_id":    make_id(row["concept"]),
+            "anchor_text":  row["concept"],
+            "positive_id":  make_id(row["prerequisite"]),
+            "positive_text": row["prerequisite"],
+            "source":       row.get("source", "concept_pairs"),
+            "difficulty_gap": 1.0,
+            "confidence":   0.95,   # gold-standard curriculum pairs
+        })
+
+    out = pd.DataFrame(records).drop_duplicates(subset=["anchor_id", "positive_id"])
+    logger.info(
+        "  Concept pairs loaded: %d  |  sources: %s",
+        len(out),
+        out["source"].value_counts().to_dict(),
+    )
+    return out
+
+
 def print_stats(df: pd.DataFrame) -> None:
     print("\n" + "="*60)
     print("PREREQUISITE PAIRS SUMMARY")
@@ -154,11 +212,13 @@ def print_stats(df: pd.DataFrame) -> None:
 
 def main() -> None:
     p = argparse.ArgumentParser()
-    p.add_argument("--labeled", type=Path, default=Path("data/mapping/final_labeled_dataset.parquet"))
-    p.add_argument("--bloom",   type=Path, default=Path("data/raw/pedagogical/monash_edm2022_bloom_taxonomy.csv"))
-    p.add_argument("--output",  type=Path, default=Path("data/prerequisite_pairs.parquet"))
-    p.add_argument("--max-pairs", type=int, default=25_000)
-    p.add_argument("--seed", type=int, default=42)
+    p.add_argument("--labeled",   type=Path, default=Path("data/mapping/final_labeled_dataset.parquet"))
+    p.add_argument("--bloom",     type=Path, default=Path("data/raw/pedagogical/monash_edm2022_bloom_taxonomy.csv"))
+    p.add_argument("--concepts",  type=Path, default=CONCEPT_PAIRS_CSV,
+                   help="AL-CPL + LectureBank + Khan Academy combined CSV")
+    p.add_argument("--output",    type=Path, default=Path("data/prerequisite_pairs.parquet"))
+    p.add_argument("--max-pairs", type=int,  default=25_000)
+    p.add_argument("--seed",      type=int,  default=42)
     args = p.parse_args()
     random.seed(args.seed); np.random.seed(args.seed)
 
@@ -168,13 +228,18 @@ def main() -> None:
     df = pd.read_parquet(args.labeled)
     logger.info("Loaded %d rows from %s", len(df), args.labeled)
 
-    max_band  = int(args.max_pairs * 0.80)  # Focus heavily on gold-standard band pairs
-    max_bloom = int(args.max_pairs * 0.20)
+    # Budget: 70% band pairs, 15% Bloom pairs, 15% concept pairs
+    max_band    = int(args.max_pairs * 0.70)
+    max_bloom   = int(args.max_pairs * 0.15)
+    max_concept = int(args.max_pairs * 0.15)
 
-    band_pairs  = mine_band_pairs(df, max_pairs=max_band)
-    bloom_pairs = mine_bloom_pairs(args.bloom, max_pairs=max_bloom)
+    band_pairs    = mine_band_pairs(df, max_pairs=max_band)
+    bloom_pairs   = mine_bloom_pairs(args.bloom, max_pairs=max_bloom)
+    concept_pairs = mine_concept_pairs(args.concepts)
+    if len(concept_pairs) > max_concept:
+        concept_pairs = concept_pairs.sample(n=max_concept, random_state=args.seed).reset_index(drop=True)
 
-    all_pairs = pd.concat([p for p in [band_pairs, bloom_pairs] if len(p) > 0], ignore_index=True)
+    all_pairs = pd.concat([p for p in [band_pairs, bloom_pairs, concept_pairs] if len(p) > 0], ignore_index=True)
     all_pairs = all_pairs.drop_duplicates(subset=["anchor_id","positive_id"]).reset_index(drop=True)
     if len(all_pairs) > args.max_pairs:
         all_pairs = all_pairs.sample(n=args.max_pairs, random_state=args.seed).reset_index(drop=True)

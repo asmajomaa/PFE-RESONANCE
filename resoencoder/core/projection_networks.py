@@ -368,7 +368,7 @@ class ResonanceProjectorV3(nn.Module):
                      → L2-normalize
 
     Training target: InfoNCE contrastive loss on prerequisite pairs
-    from the AuCM (Australian Course Map) + AL-CPL datasets.
+    from AL-CPL (2,383) + LectureBank (208) + Khan Academy (500-1,000).
     """
 
     MODEL_VERSION: str = "nomic-v1.5_projector_v3"

@@ -18,7 +18,7 @@ def bootstrap_anchors():
     
     df = pd.DataFrame(data)
     df.to_parquet("data/gold_anchors.parquet")
-    print("✅ Created data/gold_anchors.parquet (Bootstrap)")
+    print("[OK] Created data/gold_anchors.parquet (Bootstrap)")
 
 if __name__ == "__main__":
     bootstrap_anchors()
