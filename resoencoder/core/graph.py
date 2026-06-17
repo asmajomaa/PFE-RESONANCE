@@ -48,7 +48,8 @@ class NodeSignature(BaseModel):
     model_config = ConfigDict(extra="ignore", arbitrary_types_allowed=True)
     
     id: Optional[Union[str, int]] = None
-    embedding: Any  # ndarray or tensor
+    embedding: Any  # 768-d semantic ndarray or tensor
+    projected_embedding: Optional[Any] = None  # 256-d ResonanceProjectorV3 prerequisite vector
     frequency_profile: Any
     concept_distribution: Optional[Dict[str, float]] = None
     primary_concept: Optional[str] = None
@@ -68,11 +69,22 @@ class ResonanceGraphConfig(BaseModel):
     embedding_dim: int = Field(default=768)
     max_neighbors: int = Field(default=10)
     resonance_threshold: float = Field(default=0.3, ge=0.0, le=1.0)
+    # Minimum raw cosine similarity before the full resonance formula is even evaluated.
+    # Prevents academic-prose style overlap (shared words like "study", "analysis")
+    # from producing edges between genuinely unrelated domains.
+    semantic_floor: float = Field(default=0.72, ge=0.0, le=1.0)
 
-    # Scoring weights
-    alpha: float = Field(default=0.5, ge=0.0, le=1.0)  # semantic
-    beta: float = Field(default=0.3, ge=0.0, le=1.0)   # frequency
-    gamma: float = Field(default=0.2, ge=0.0, le=1.0)  # concept
+    # Resonance score ω = w_sem·cos_sem + w_proj·cos_proj + w_band·band_prox
+    # (matches the modeling spec). cos_proj uses the trained ResonanceProjectorV3
+    # 256-d prerequisite vectors so the projector actually drives edge creation.
+    w_sem:  float = Field(default=0.45, ge=0.0, le=1.0)  # semantic (Nomic 768-d)
+    w_proj: float = Field(default=0.45, ge=0.0, le=1.0)  # prerequisite-aware (projector 256-d)
+    w_band: float = Field(default=0.10, ge=0.0, le=1.0)  # Bloom band proximity
+
+    # Legacy weights (no longer used by the scorer; kept for back-compat / config files).
+    alpha: float = Field(default=0.8, ge=0.0, le=1.0)
+    beta: float = Field(default=0.0, ge=0.0, le=1.0)
+    gamma: float = Field(default=0.2, ge=0.0, le=1.0)
 
     # FAISS config
     index_type: str = Field(default="flat", pattern="^(flat|ivf|hnsw)$")
@@ -100,14 +112,22 @@ class ResonanceGraphConfig(BaseModel):
 # ------------------------------------------------------------------
 
 class ResonanceScorer:
-    """Mathematically robust multi-modal resonance scoring."""
-    
-    def __init__(self, alpha: float, beta: float, gamma: float, threshold: float):
-        self.alpha = alpha
-        self.beta = beta
-        self.gamma = gamma
+    """Resonance score ω = w_sem·cos_sem + w_proj·cos_proj + w_band·band_prox.
+
+    cos_sem  : cosine of the two 768-d Nomic semantic vectors (topical relatedness)
+    cos_proj : cosine of the two 256-d ResonanceProjectorV3 vectors (prerequisite fit)
+    band_prox: 1 - |level(A)-level(B)| / N  over the 5 cognitive bands
+    """
+
+    # Config-4 taxonomy — MUST match SetFit's labels (ingest_task band_list).
+    BAND_ORDER = ["fundamental", "foundational", "applied", "analytical", "creative"]
+
+    def __init__(self, w_sem: float, w_proj: float, w_band: float, threshold: float):
+        self.w_sem = w_sem
+        self.w_proj = w_proj
+        self.w_band = w_band
         self.threshold = threshold
-        
+
     @staticmethod
     def _safe_cosine(a: np.ndarray, b: np.ndarray) -> float:
         """Numerically stable cosine similarity."""
@@ -116,59 +136,38 @@ class ResonanceScorer:
         if norm_a < 1e-8 or norm_b < 1e-8:
             return 0.0
         return float(np.dot(a, b) / (norm_a * norm_b))
-    
-    @staticmethod
-    def _align_concepts(c1: Optional[Dict[str, float]], c2: Optional[Dict[str, float]]) -> Tuple[np.ndarray, np.ndarray]:
-        """Safely align concept distributions by common keys."""
-        if not c1 or not c2:
-            return np.array([]), np.array([])
-        
-        common_keys = sorted(set(c1.keys()) & set(c2.keys()))
-        if not common_keys:
-            return np.array([]), np.array([])
-            
-        v1 = np.array([c1[k] for k in common_keys], dtype=np.float32)
-        v2 = np.array([c2[k] for k in common_keys], dtype=np.float32)
-        return v1, v2
-    
+
+    def _band_prox(self, band1: Optional[str], band2: Optional[str]) -> float:
+        """Bloom band proximity in [0, 1]; 0.5 when a band is missing/unknown."""
+        if not band1 or not band2:
+            return 0.5
+        try:
+            i1 = self.BAND_ORDER.index(band1.lower())
+            i2 = self.BAND_ORDER.index(band2.lower())
+        except (ValueError, AttributeError):
+            return 0.5
+        return 1.0 - abs(i1 - i2) / len(self.BAND_ORDER)
+
     def compute(self, emb1: np.ndarray, emb2: np.ndarray,
-                freq1: np.ndarray, freq2: np.ndarray,
-                conc1: Optional[Dict], conc2: Optional[Dict],
+                proj1: Optional[np.ndarray] = None, proj2: Optional[np.ndarray] = None,
                 band1: Optional[str] = None, band2: Optional[str] = None,
                 conf1: float = 1.0, conf2: float = 1.0) -> float:
-        """Compute weighted resonance score with pedagogical band attraction/repulsion.
-        Hardened: Delta is weighted by the average confidence of both nodes.
-        """
-        semantic = self._safe_cosine(emb1, emb2)
-        frequency = self._safe_cosine(freq1, freq2)
-        
-        c1_aligned, c2_aligned = self._align_concepts(conc1, conc2)
-        concept = self._safe_cosine(c1_aligned, c2_aligned) if len(c1_aligned) > 0 else 0.0
-        
-        # Band-Aware Attraction/Repulsion (Delta logic)
-        delta = 0.0
-        if band1 and band2:
-            bands_order = ["fundamental", "procedural", "analytical", "applicative", "creative"]
-            try:
-                idx1 = bands_order.index(band1.lower())
-                idx2 = bands_order.index(band2.lower())
-                
-                # Confidence-Weighted Physics
-                avg_confidence = (conf1 + conf2) / 2.0
-                
-                if idx1 == idx2:
-                    delta = 0.2 * avg_confidence  # Attraction scaled by certainty
-                elif abs(idx1 - idx2) > 1:
-                    delta = -0.1 * avg_confidence # Repulsion scaled by certainty
-            except (ValueError, AttributeError):
-                pass
-        
-        score = (self.alpha * semantic + 
-                 self.beta * frequency + 
-                 self.gamma * concept + 
-                 delta)
-        
-        return float(np.clip(score, 0.0, 1.0))
+        """Compute the resonance score ω between two nodes."""
+        cos_sem = self._safe_cosine(emb1, emb2)
+
+        # cos_proj uses the trained projector vectors when both are present;
+        # otherwise it gracefully falls back to the semantic cosine.
+        if proj1 is not None and proj2 is not None and np.size(proj1) > 0 and np.size(proj2) > 0:
+            cos_proj = self._safe_cosine(
+                np.asarray(proj1, dtype=np.float32), np.asarray(proj2, dtype=np.float32)
+            )
+        else:
+            cos_proj = cos_sem
+
+        band_prox = self._band_prox(band1, band2)
+
+        omega = self.w_sem * cos_sem + self.w_proj * cos_proj + self.w_band * band_prox
+        return float(np.clip(omega, 0.0, 1.0))
 
 # ------------------------------------------------------------------
 # Production Resonance Graph
@@ -189,9 +188,9 @@ class ResonanceGraph:
             self.config.resonance_threshold = threshold
 
         self.scorer = ResonanceScorer(
-            alpha=self.config.alpha,
-            beta=self.config.beta,
-            gamma=self.config.gamma,
+            w_sem=self.config.w_sem,
+            w_proj=self.config.w_proj,
+            w_band=self.config.w_band,
             threshold=self.config.resonance_threshold
         )
 
@@ -209,6 +208,7 @@ class ResonanceGraph:
 
         # Storage (pre-allocated lists for dynamic growth)
         self.embeddings = []
+        self.projected_embeddings = []   # 256-d ResonanceProjectorV3 vectors (parallel to embeddings)
         self.frequency_profiles = []
         self.concept_distributions = []
         self.primary_concepts = []
@@ -338,6 +338,14 @@ class ResonanceGraph:
                 emb_norm = self._normalize(emb)
                 
                 self.embeddings.append(emb_norm)
+                # Store the L2-normalised 256-d projector vector (or None if the
+                # projector was not run) so ResonanceScorer can use cos_proj.
+                proj_raw = getattr(sig, "projected_embedding", None)
+                if proj_raw is not None and len(proj_raw) > 0:
+                    proj_arr = self._normalize(np.array(proj_raw, dtype=np.float32))
+                else:
+                    proj_arr = None
+                self.projected_embeddings.append(proj_arr)
                 self.frequency_profiles.append(freq)
                 self.concept_distributions.append(conc)
                 self.primary_concepts.append(sig.primary_concept)
@@ -380,11 +388,18 @@ class ResonanceGraph:
             
             # Update Node Cache first
             for i in new_ids:
-                self._nx_graph.add_node(i, signature={
-                    "embedding": self.embeddings[i],
-                    "frequency_profile": self.frequency_profiles[i],
-                    "metadata": self.metadata[i]
-                }, metadata=self.metadata[i])
+                self._nx_graph.add_node(
+                    i,
+                    signature={
+                        "embedding": self.embeddings[i],
+                        "frequency_profile": self.frequency_profiles[i],
+                        "metadata": self.metadata[i]
+                    },
+                    metadata=self.metadata[i],
+                    band=self.metadata[i].get("resonance_band", self.primary_concepts[i] if i < len(self.primary_concepts) else "fundamental"),
+                    confidence=self.confidences[i] if i < len(self.confidences) else 0.0,
+                    primary_concept=self.primary_concepts[i] if i < len(self.primary_concepts) else "fundamental",
+                )
             
             self._connect_batch(new_ids)
             
@@ -437,14 +452,31 @@ class ResonanceGraph:
                     continue
 
                 # Skip resonance connection if either node is a chunk node (hierarchical restriction)
-                if (self.metadata[node_id].get("node_type") == "chunk" or 
+                if (self.metadata[node_id].get("node_type") == "chunk" or
                     self.metadata[neighbor_id].get("node_type") == "chunk"):
                     continue
-                    
+
+                # Conceptual-proximity floor: a pair must be close in EITHER the
+                # semantic space OR the projector's prerequisite space before we
+                # score it. Using max() lets the projector connect genuine
+                # prerequisites that are topically distant (its whole purpose),
+                # while still blocking pairs unrelated in both spaces (e.g. anatomy
+                # vs numpy) — those are low in both and get filtered out.
+                raw_semantic = self.scorer._safe_cosine(
+                    self.embeddings[node_id], self.embeddings[neighbor_id]
+                )
+                p_a = self.projected_embeddings[node_id]
+                p_b = self.projected_embeddings[neighbor_id]
+                raw_proj = (
+                    self.scorer._safe_cosine(p_a, p_b)
+                    if (p_a is not None and p_b is not None) else raw_semantic
+                )
+                if max(raw_semantic, raw_proj) < self.config.semantic_floor:
+                    continue
+
                 resonance = self.scorer.compute(
                     self.embeddings[node_id], self.embeddings[neighbor_id],
-                    self.frequency_profiles[node_id], self.frequency_profiles[neighbor_id],
-                    self.concept_distributions[node_id], self.concept_distributions[neighbor_id],
+                    self.projected_embeddings[node_id], self.projected_embeddings[neighbor_id],
                     self.primary_concepts[node_id], self.primary_concepts[neighbor_id],
                     self.confidences[node_id], self.confidences[neighbor_id]
                 )
@@ -480,11 +512,11 @@ class ResonanceGraph:
             for score, idx in zip(scores[0], indices[0]):
                 if idx < 0:
                     continue
-                # Recompute full resonance for accurate ranking
+                # Recompute full resonance for accurate ranking.
+                # Query has no projected vector → proj1=None falls back to cos_sem.
                 resonance = self.scorer.compute(
                     emb_norm.flatten(), self.embeddings[idx],
-                    np.zeros_like(self.frequency_profiles[0]), self.frequency_profiles[idx], # Fallback freq
-                    None, self.concept_distributions[idx],
+                    None, self.projected_embeddings[idx],
                     None, self.primary_concepts[idx],
                     1.0, self.confidences[idx]
                 )
@@ -544,6 +576,23 @@ class ResonanceGraph:
     # =========================================================
     # Persistence (Atomic Save/Load)
     # =========================================================
+    def reset(self) -> None:
+        """Wipe all in-memory graph state back to an empty graph (keeps config/scorer)."""
+        with self._lock:
+            self.embeddings = []
+            self.projected_embeddings = []
+            self.frequency_profiles = []
+            self.concept_distributions = []
+            self.primary_concepts = []
+            self.confidences = []
+            self.metadata = []
+            self.edges = {}
+            self.node_ids = []
+            self.index = self._build_faiss_index()
+            self._faiss_trained = False
+            self._nx_graph = nx.DiGraph()
+        logger.info("ResonanceGraph reset to empty state.")
+
     def save(self, directory: Optional[Path] = None):
         """Atomically save graph state to disk."""
         save_dir = Path(directory or self.config.save_dir)
@@ -573,6 +622,19 @@ class ResonanceGraph:
                 # Save numpy arrays efficiently
                 np.save(tmp_dir / "embeddings.npy", np.vstack(self.embeddings) if self.embeddings else np.empty((0, self.config.embedding_dim)))
                 np.save(tmp_dir / "frequency_profiles.npy", np.vstack(self.frequency_profiles) if self.frequency_profiles else np.empty((0, 0)))
+
+                # Projected 256-d vectors (parallel to embeddings). A zero row
+                # encodes a missing/None vector (real vectors are L2-normalised).
+                if self.projected_embeddings:
+                    proj_dim = next((len(p) for p in self.projected_embeddings if p is not None), 0)
+                    if proj_dim > 0:
+                        proj_mat = np.vstack([
+                            (p if p is not None else np.zeros(proj_dim, dtype=np.float32))
+                            for p in self.projected_embeddings
+                        ]).astype(np.float32)
+                    else:
+                        proj_mat = np.zeros((len(self.projected_embeddings), 0), dtype=np.float32)
+                    np.save(tmp_dir / "projected_embeddings.npy", proj_mat)
                 
                 # Atomic swap
                 final_dir = save_dir / "active"
@@ -608,6 +670,17 @@ class ResonanceGraph:
         # Load arrays
         graph.embeddings = [row for row in np.load(active_dir / "embeddings.npy")]
         graph.frequency_profiles = [row for row in np.load(active_dir / "frequency_profiles.npy")]
+        # Projected vectors: zero row decodes back to None. Old saves (no file)
+        # fall back to all-None so the list stays parallel to embeddings.
+        proj_path = active_dir / "projected_embeddings.npy"
+        if proj_path.exists():
+            proj_rows = np.load(proj_path)
+            graph.projected_embeddings = [
+                (row if row.size > 0 and float(np.linalg.norm(row)) > 1e-8 else None)
+                for row in proj_rows
+            ]
+        else:
+            graph.projected_embeddings = [None] * state["node_count"]
         graph.concept_distributions = state["concept_distributions"]
         graph.metadata = state["metadata"]
         graph.edges = {int(k): v for k, v in state["edges"].items()}

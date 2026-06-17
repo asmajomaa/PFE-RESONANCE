@@ -76,8 +76,13 @@ class PedagogicalOrchestrator:
         return await self.generator.generate_exam(concept, difficulty=7.0)
 
     # --- ReAct Logic ---
-    async def reason(self, task: str, max_hops: int = 5, has_visuals: bool = True) -> Dict[str, Any]:
-        """Execute the ReAct loop: Thought -> Action -> Observation."""
+    async def reason(self, task: str, max_hops: int = 3, has_visuals: bool = True) -> Dict[str, Any]:
+        """Execute the ReAct loop: Thought -> Action -> Observation.
+
+        max_hops bounds the number of (slow) LLM reasoning calls. The IntentRouter
+        already answers common student questions with zero LLM calls, so this loop is
+        the rare fallback for genuinely multi-step queries; 3 hops keeps it responsive.
+        """
         # Dynamic tool filtering based on actual visuals and global enable flag
         active_tools = {}
         for k, v in self.tools.items():

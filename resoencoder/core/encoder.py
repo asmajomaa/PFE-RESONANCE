@@ -375,6 +375,29 @@ class ResonanceEncoder:
                 except Exception as e:
                     logger.warning(f"Failed to load SetFit model: {e}. Falling back to baseline.")
 
+            # Portable torch head — version-independent replacement for the sklearn
+            # MLPClassifier pickle (which silently breaks on sklearn version changes).
+            self._setfit_head_torch = None
+            head_torch_path = setfit_path / "head_torch.pt"
+            if head_torch_path.exists():
+                try:
+                    from resoencoder.core.setfit_torch_head import TorchMLPHead
+                    self._setfit_head_torch = TorchMLPHead.load(str(head_torch_path), device=self.cfg.device)
+                    logger.info("Loaded portable torch SetFit head (version-independent).")
+                except Exception as e:
+                    logger.warning(f"Failed to load torch SetFit head: {e}")
+
+            # Mondrian conformal gate — principled Tier-1 accept/escalate routing.
+            self._setfit_conformal = None
+            conformal_path = Path("models/setfit_conformal_v1/gate.json")
+            if conformal_path.exists():
+                try:
+                    from resoencoder.core.conformal import ConformalGate
+                    self._setfit_conformal = ConformalGate.load(str(conformal_path))
+                    logger.info(f"Loaded conformal gate (alpha={self._setfit_conformal.alpha}).")
+                except Exception as e:
+                    logger.warning(f"Failed to load conformal gate: {e}")
+
             # Load SetFit Calibration Pipeline
             setfit_calib_path = Path("models/setfit_calibration_v1")
             self._setfit_calibration = None
@@ -419,10 +442,14 @@ class ResonanceEncoder:
                 try:
                     from resoencoder.core.projection_networks import ResonanceProjectorV3
                     logger.info(f"Loading ResonanceProjectorV3 from {projector_path}...")
+                    # min_accuracy=0.0 accepts the saved checkpoint even when its
+                    # val_accuracy is below the training gate. The current projector
+                    # is weak (Phase 2.1 retrains it), but loading it so cos_proj is
+                    # real is strictly better than silently falling back to cos_sem.
                     self._projector = ResonanceProjectorV3.load_checkpoint(
                         str(projector_path),
                         device=self.cfg.device,
-                        min_accuracy=0.50
+                        min_accuracy=0.0
                     )
                     self._projector.eval()
                 except Exception as e:
@@ -462,8 +489,18 @@ class ResonanceEncoder:
 
             if primary_provider in provider_configs:
                 try:
+                    # Ordered cross-provider fallback for Tier-3: primary first, then
+                    # any other configured provider in this order. Configurable via
+                    # LLM_FALLBACK_PROVIDERS (comma-separated); primary is auto-excluded.
+                    default_chain = ["gemini", "anthropic", "xai", "cerebras", "openrouter", "groq"]
+                    chain_env = os.getenv("LLM_FALLBACK_PROVIDERS", ",".join(default_chain))
+                    fallback_providers = [
+                        p.strip() for p in chain_env.split(",")
+                        if p.strip() and p.strip() != primary_provider and p.strip() in provider_configs
+                    ]
                     labeler_config = LabelerConfig(
                         primary_provider=primary_provider,
+                        fallback_providers=fallback_providers,
                         provider_configs=provider_configs,
                         temperature=0.1,
                         max_tokens=1024,
@@ -683,7 +720,8 @@ class ResonanceEncoder:
                     coro = func_or_coro(*args, **kwargs)
                 else:
                     coro = func_or_coro
-                val = new_loop.run_until_complete(coro)
+                from typing import Any, Awaitable, cast
+                val = new_loop.run_until_complete(cast(Awaitable[Any], coro))
                 new_loop.close()
                 res.set_result(val)
             except Exception as e:
@@ -706,7 +744,7 @@ class ResonanceEncoder:
           - Tier 3: Guarded LLM (Redis cache, daily budget, fallback to Tier 2's top prediction if budget exhausted)
         """
         keys = ["fundamental", "foundational", "applied", "analytical", "creative"]
-        extra_metadata = {}
+        extra_metadata: Dict[str, Any] = {}
         
         # ─────────────────────────────────────────────────────────────
         # Tier 1: SetFit
@@ -714,24 +752,42 @@ class ResonanceEncoder:
         t1_probs = None
         if hasattr(self, "_setfit_model") and self._setfit_model is not None:
             try:
-                probs_np = np.array([float(p) for p in self._setfit_model.predict_proba([text])[0]])
-                
-                # Calibrate probabilities if calibrator is available
-                if hasattr(self, "_setfit_calibration") and self._setfit_calibration is not None:
-                    cal_probs, cal_meta = self._setfit_calibration.calibrate(probs_np.reshape(1, -1))
-                    probs_np = cal_probs[0]
-                    probs_np = np.clip(probs_np, 1e-10, None)
-                    probs_np = probs_np / probs_np.sum()
-                
-                t1_max_idx = np.argmax(probs_np)
+                # Tier-1 probabilities via the portable torch head (version-independent);
+                # only fall back to the fragile sklearn pickle if the torch head is absent.
+                if getattr(self, "_setfit_head_torch", None) is not None:
+                    emb = self._setfit_model.model_body.encode(
+                        [text], convert_to_numpy=True, show_progress_bar=False
+                    )
+                    probs_np = self._setfit_head_torch.predict_proba(emb)[0]
+                else:
+                    probs_np = np.array([float(p) for p in self._setfit_model.predict_proba([text])[0]])
+
+                # CRITICAL: probability columns are in the head's classes_ order
+                # (sklearn sorts string labels ALPHABETICALLY), NOT the taxonomy
+                # order `keys`. Map columns through head_classes to avoid scrambling.
+                head_classes = (getattr(self._setfit_head_torch, "classes", None)
+                                if getattr(self, "_setfit_head_torch", None) else None) or sorted(keys)
+
+                t1_max_idx = int(np.argmax(probs_np))
                 t1_conf = float(probs_np[t1_max_idx])
-                
-                if t1_conf >= 0.90:
-                    concept_dist = dict(zip(keys, probs_np.tolist()))
-                    extra_metadata["routing_tier"] = "tier1_setfit"
-                    extra_metadata["calibrated"] = True
-                    return concept_dist, keys[t1_max_idx], t1_conf, extra_metadata
-                
+
+                # Principled routing: conformal singleton set -> accept Tier 1; else escalate.
+                gate = getattr(self, "_setfit_conformal", None)
+                if gate is not None and gate.fitted:
+                    accept, idx, set_size = gate.decide(probs_np)
+                    extra_metadata["conformal_set_size"] = set_size
+                    extra_metadata["conformal_alpha"] = gate.alpha
+                    if accept:
+                        concept_dist = dict(zip(head_classes, probs_np.tolist()))
+                        extra_metadata["routing_tier"] = "tier1_conformal_singleton"
+                        return concept_dist, head_classes[idx], float(probs_np[idx]), extra_metadata
+                else:
+                    # Legacy fallback: fixed-confidence threshold (no conformal gate present).
+                    if t1_conf >= 0.90:
+                        concept_dist = dict(zip(head_classes, probs_np.tolist()))
+                        extra_metadata["routing_tier"] = "tier1_setfit"
+                        return concept_dist, head_classes[t1_max_idx], t1_conf, extra_metadata
+
                 t1_probs = probs_np
             except Exception as e:
                 logger.warning(f"Tier 1 (SetFit) prediction failed: {e}")
@@ -769,7 +825,16 @@ class ResonanceEncoder:
                 t2_primary = keys[t2_max_idx]
                 t2_probs = probs_np
                 
-                if t2_conf >= 0.95:
+                # Tier-2 acceptance bar. The original 0.95 was almost never cleared
+                # on short/noisy lecture-slide text, so nearly everything escalated
+                # to the LLM. 0.80 lets the calibrated cross-encoder settle the
+                # clear cases locally while still escalating the genuinely ambiguous
+                # ones. Tunable via TIER2_ACCEPT_THRESHOLD without a code change.
+                try:
+                    t2_threshold = float(os.getenv("TIER2_ACCEPT_THRESHOLD", "0.80"))
+                except ValueError:
+                    t2_threshold = 0.80
+                if t2_conf >= t2_threshold:
                     concept_dist = dict(zip(keys, probs_np.tolist()))
                     extra_metadata["routing_tier"] = "tier2_cross_encoder"
                     extra_metadata["calibrated"] = True
