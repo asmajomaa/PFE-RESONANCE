@@ -10,6 +10,7 @@ from datetime import datetime
 import numpy as np
 import pandas as pd
 import re
+import random
 import logging
 from pydantic import SecretStr
 
@@ -32,7 +33,7 @@ from .encoder import ResonanceEncoder
 from .graph import ResonanceGraph
 from .tuner import ResonanceTuner
 from .vectordb_manager import VectorDBManager
-from .content_generator import ContentGenerator, CognitiveBand
+from .content_generator import ContentGenerator, CognitiveBand, GenerationConfig
 from .labeling import ActorCriticLabeler
 from .agent_orchestrator import PedagogicalOrchestrator
 from .mastery_manager import MasteryManager
@@ -45,7 +46,7 @@ def create_resonance_engine(
     text_model: Optional[str] = None,
     resonance_dim: int = 768,
     frequency_bands: int = 64,
-    resonance_threshold: float = 0.5,
+    resonance_threshold: float = 0.58,  # ω gate; the semantic_floor pre-filter (0.72) handles domain isolation
     device: Optional[str] = None
 ) -> 'ResonanceEngine':
     """
@@ -150,15 +151,50 @@ class ResonanceEngine:
         primary_provider = os.getenv("PRIMARY_PROVIDER", "anthropic")
         logger.info(f"5. Initializing Content Generator (LLM) using {primary_provider}...")
         
-        # Load keys securely
-        anthropic_key = os.getenv("ANTHROPIC_API_KEY", "")
-        cerebras_key = os.getenv("CEREBRAS_API_KEY", "")
-        
+        # Resolve the active provider's key/model from its own env var.
+        provider_key_env = {
+            "anthropic": "ANTHROPIC_API_KEY",
+            "gemini": "GEMINI_API_KEY",
+            "cerebras": "CEREBRAS_API_KEY",
+            "xai": "XAI_API_KEY",
+            "openrouter": "OPENROUTER_API_KEY",
+            "groq": "GROQ_API_KEY",
+        }
+        provider_default_model = {
+            "anthropic": "claude-sonnet-4-6",
+            "gemini": "gemini-2.0-flash",
+            "cerebras": "llama-3.1-70b",
+            "xai": "grok-beta",
+            "openrouter": "anthropic/claude-3.5-sonnet",
+            "groq": "llama-3.1-70b-versatile",
+        }
+        provider_key = os.getenv(provider_key_env.get(primary_provider, "ANTHROPIC_API_KEY"), "")
+        # Gemini: fall back to the AI-Studio key if the dedicated GEMINI_API_KEY is unset
+        # (GeminiProvider also rotates through GOOGLE_API_KEY_2..N as a safety net).
+        if primary_provider == "gemini" and not provider_key:
+            provider_key = os.getenv("GOOGLE_API_KEY", "")
+
+        # Ordered provider fallback chain: try the primary, then each of these in turn
+        # until one succeeds (each loads its own key from env). Configurable via
+        # LLM_FALLBACK_PROVIDERS (comma-separated); the primary is auto-excluded.
+        default_chain = ["gemini", "anthropic", "xai", "cerebras", "openrouter", "groq"]
+        chain_env = os.getenv("LLM_FALLBACK_PROVIDERS", ",".join(default_chain))
+        fallback_providers = [
+            p.strip() for p in chain_env.split(",")
+            if p.strip() and p.strip() != primary_provider
+        ]
+
+        gen_config = GenerationConfig(
+            primary_provider=primary_provider,
+            fallback_providers=fallback_providers,
+        )
+
         # Use SecretStr for transport
         self.generator = ContentGenerator(
-            api_key=anthropic_key if primary_provider == "anthropic" else cerebras_key,
+            api_key=provider_key,
             provider_type=primary_provider,
-            model_name=os.getenv("LLM_MODEL_NAME", "claude-sonnet-4-6" if primary_provider == "anthropic" else "llama-3.1-70b")
+            model_name=os.getenv("LLM_MODEL_NAME", provider_default_model.get(primary_provider, "claude-sonnet-4-6")),
+            config=gen_config,
         )
         
         # 6. Initialize Jules (System Maintenance Agent)
@@ -178,6 +214,11 @@ class ResonanceEngine:
         self.orchestrator.tools["SearchGraph"].func = self._agent_tool_search_graph
         self.orchestrator.tools["SynthesizeLesson"].func = self._agent_tool_synthesize_lesson
         self.orchestrator.tools["VisualAnalyze"].func = self._agent_tool_visual_analyze
+
+        # Phase 2.3: cheap no-LLM intent routing + semantic query cache for /chat
+        from .intent_router import IntentRouter, SemanticQueryCache
+        self.intent_router = IntentRouter()
+        self.query_cache = SemanticQueryCache(threshold=0.95)
         
         # 8. Initialize Mastery Manager (Supabase Sync)
         print("\n8. Initializing Mastery Sync...")
@@ -264,10 +305,19 @@ class ResonanceEngine:
         for node_id in G.nodes():
             node_attr = G.nodes[node_id]
             meta = node_attr.get('metadata', {})
+            band = (node_attr.get('band')
+                    or meta.get('resonance_band')
+                    or meta.get('band')
+                    or node_attr.get('primary_concept')
+                    or 'fundamental')
             nodes.append({
                 "id": node_id,
                 "label": meta.get('title', meta.get('filename', f"Node {node_id}")),
                 "type": node_attr.get('type', 'theory'),
+                "primary_concept": band,
+                "confidence": float(node_attr.get('confidence') or meta.get('confidence') or 0.0),
+                "val": float(node_attr.get('difficulty') or meta.get('difficulty') or 1.0),
+                "group": band,
                 "metadata": meta
             })
             
@@ -868,25 +918,113 @@ class ResonanceEngine:
         try:
             node = self.get_material(node_id)
             content = node.get('content', '')
+            title = node.get('metadata', {}).get('title', f'Material {node_id}') if node else f'Material {node_id}'
+            used_fallback = False
             if not content:
-                # Fallback to tuner extractive summary if content missing
+                # No text at all — best-effort extractive summary from the tuner.
                 summary = self.tuner.generate_summary(node_id, num_sentences)
             else:
+                summary = ""
                 try:
                     res = await self.generator.generate_summary(content, band="fundamental")
-                    
                     if hasattr(res, 'content') and hasattr(res.content, 'summary'):
                         summary = res.content.summary
                     else:
                         summary = str(res.content)
                 except Exception as e:
                     logger.error(f"Summary generation failed: {e}")
-                    summary = "Summary generation failed."
-            
-            return {'node_id': node_id, 'summary': summary, 'success': True}
+                    summary = ""
+                # Content-grounded fallback: never return an empty/failed summary
+                # when we have the material text.
+                if not summary or not summary.strip():
+                    summary = self._template_summary_from_content(content, num_sentences + 1)
+                    used_fallback = bool(summary)
+
+            return {'node_id': node_id, 'title': title, 'summary': summary,
+                    'fallback': used_fallback, 'success': True}
         except Exception as e:
             logger.error(f"Summary generation failed for node {node_id}: {e}")
             return {'node_id': node_id, 'summary': "Summary synthesis failed.", 'success': False}
+
+    # =========================================================================
+    # OFFLINE TEMPLATE FALLBACKS (content-grounded, no LLM)
+    # =========================================================================
+    # These run directly off the node's raw text so a transient LLM outage never
+    # leaves the teacher with an empty quiz/exercise/summary. The questions are
+    # real (extracted from the actual material), not fabricated placeholders.
+
+    @staticmethod
+    def _split_sentences(content: str) -> List[str]:
+        sents = re.split(r'(?<=[.!?])\s+|\n+', content or "")
+        return [s.strip() for s in sents if 30 <= len(s.strip()) <= 260]
+
+    @staticmethod
+    def _key_terms(text: str, min_len: int = 5) -> List[str]:
+        """Distinct content words, longest first (proxy for salience)."""
+        words = [str(w) for w in re.findall(rf'\b[A-Za-zÀ-ÿ]{{{min_len},}}\b', text or "")]
+        seen, out = set(), []
+        for w in sorted(words, key=len, reverse=True):
+            lw = w.lower()
+            if lw not in seen:
+                seen.add(lw)
+                out.append(w)
+        return out
+
+    def _template_quiz_from_content(self, content: str, title: str, num_questions: int = 5) -> List[Dict[str, Any]]:
+        """Fill-in-the-blank MCQs built from real sentences in the material."""
+        sentences = self._split_sentences(content)
+        if not sentences:
+            return []
+        sentences = sorted(set(sentences), key=len, reverse=True)[: num_questions * 2]
+        pool = self._key_terms(content)  # distractor pool drawn from the same text
+        questions: List[Dict[str, Any]] = []
+        for sent in sentences:
+            words = [str(w) for w in re.findall(r'\b[A-Za-zÀ-ÿ]{5,}\b', sent)]
+            if not words:
+                continue
+            answer = max(words, key=len)
+            stem = re.sub(rf'\b{re.escape(answer)}\b', '_____', sent, count=1)
+            distractors = [t for t in pool if t.lower() != answer.lower()]
+            random.shuffle(distractors)
+            options = [answer] + distractors[:3]
+            while len(options) < 4:
+                options.append("—")
+            random.shuffle(options)
+            questions.append({
+                "question": f"Complete the statement: {stem}",
+                "options": options,
+                "correct_answer": answer,
+            })
+            if len(questions) >= num_questions:
+                break
+        return questions
+
+    def _template_exercises_from_content(self, content: str, title: str, num_exercises: int = 3) -> List[Dict[str, Any]]:
+        """Short-answer prompts referencing real concepts from the material."""
+        # Prefer capitalised multi-letter concepts; fall back to long words.
+        concepts = self._key_terms(content, min_len=6)
+        if not concepts:
+            concepts = [title or "this material"]
+        templates = [
+            ("Explain", "Explain «{c}» in your own words and give a concrete example drawn from “{t}”.", "Beginner"),
+            ("Analyze", "Analyze how «{c}» relates to the other key ideas covered in “{t}”.", "Intermediate"),
+            ("Apply", "Describe a real-world situation where «{c}» applies, and justify your reasoning.", "Advanced"),
+        ]
+        exercises: List[Dict[str, Any]] = []
+        for i in range(num_exercises):
+            concept = concepts[i % len(concepts)]
+            verb, tmpl, difficulty = templates[i % len(templates)]
+            exercises.append({
+                "title": f"{verb}: {concept}",
+                "description": tmpl.format(c=concept, t=title or "this material"),
+                "difficulty": difficulty,
+            })
+        return exercises
+
+    def _template_summary_from_content(self, content: str, num_sentences: int = 4) -> str:
+        """Extractive summary: the leading informative sentences of the material."""
+        sentences = self._split_sentences(content)
+        return " ".join(sentences[:num_sentences]) if sentences else ""
 
     async def generate_quiz(
         self, 
@@ -931,11 +1069,22 @@ class ResonanceEngine:
                 except Exception as e:
                     logger.error(f"Quiz generation failed: {e}")
                     questions = []
-            
+
+            # Content-grounded fallback: never hand back an empty quiz when we
+            # actually have the material text (e.g. a transient LLM outage).
+            used_fallback = False
+            if not questions and content:
+                logger.warning(
+                    f"Quiz LLM produced no questions for '{title}' — using offline template fallback."
+                )
+                questions = self._template_quiz_from_content(content, title, num_questions)
+                used_fallback = bool(questions)
+
             return {
-                'material_title': title, 
-                'questions': questions, 
+                'material_title': title,
+                'questions': questions,
                 'num_questions': len(questions),
+                'fallback': used_fallback,
                 'success': True
             }
         except Exception as e:
@@ -982,7 +1131,18 @@ class ResonanceEngine:
                 except Exception as e:
                     logger.error(f"Exercise {i+1}/{num_exercises} generation failed: {e}")
                     continue
-            
+
+            # Content-grounded fallback: never return an empty set when we have text.
+            if not exercises and content:
+                logger.warning(
+                    f"Exercise LLM produced nothing for node {node_id} — using offline template fallback."
+                )
+                title = ""
+                if isinstance(node_id, int):
+                    nd = self.get_material(node_id)
+                    title = nd.get('metadata', {}).get('title', '') if nd else ''
+                exercises = self._template_exercises_from_content(content, title, num_exercises)
+
             return exercises
         except Exception as e:
             logger.error(f"Exercise generation failed for node {node_id}: {e}")
@@ -1431,7 +1591,51 @@ class ResonanceEngine:
         """
         try:
             self._active_room_id = room_id
-            
+            original_message = message
+
+            # ── Phase 2.3: cheap path — semantic cache + no-LLM intent routing ──
+            # Only for general questions (no pinned context files). Complex queries
+            # and pinned-context queries fall through to the full ReAct agent.
+            # All cache ops are best-effort and must never break routing.
+            if not node_ids:
+                # Query embedding for the semantic cache (raw 768-d vector, not a signature).
+                q_emb = None
+                try:
+                    if getattr(self.encoder, "text_model", None) is not None:
+                        q_emb = np.asarray(self.encoder.text_model.encode(original_message),
+                                           dtype=np.float32).ravel()
+                except Exception:
+                    q_emb = None
+
+                if q_emb is not None:
+                    try:
+                        cached = self.query_cache.get(q_emb)
+                    except Exception:
+                        cached = None
+                    if cached is not None:
+                        return {**cached, "cached": True, "timestamp": datetime.now().isoformat()}
+
+                try:
+                    routed = self.intent_router.answer(original_message, self, room_id=room_id)
+                except Exception:
+                    routed = None
+                if routed is not None:
+                    result = {
+                        "success": True,
+                        "response": routed["response"],
+                        "nodes_referenced": routed.get("nodes_referenced", []),
+                        "mastery_update": None,
+                        "routing": routed.get("intent"),
+                        "llm_used": False,
+                        "timestamp": datetime.now().isoformat(),
+                    }
+                    if q_emb is not None:
+                        try:
+                            self.query_cache.put(q_emb, result)
+                        except Exception:
+                            pass
+                    return result
+
             # Context ingestion from selected nodes
             if node_ids:
                 allowed_ids = [str(n).strip() for n in node_ids.split(',') if n.strip()]

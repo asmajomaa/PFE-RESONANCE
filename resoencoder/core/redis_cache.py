@@ -51,6 +51,30 @@ class RedisCache:
     def __init__(self, url: Optional[str] = None):
         self._url    = url or os.getenv("REDIS_URL", "redis://localhost:6379/0")
         self._client: Optional[Any] = None
+        # Explicit opt-out: REDIS_DISABLED=1 (or empty REDIS_URL) → pure no-op mode.
+        # Useful on TLS-intercepting / offline networks where Upstash is unreachable
+        # and the per-request connect timeouts would otherwise stall every LLM call.
+        self._disabled = (
+            os.getenv("REDIS_DISABLED", "").lower() in ("1", "true", "yes")
+            or not self._url.strip()
+        )
+        # Circuit breaker: after this many consecutive runtime failures we trip to
+        # no-op mode so we stop paying the socket-timeout cost on every request.
+        self._fail_count = 0
+        self._fail_threshold = 3
+
+    def _note_success(self) -> None:
+        self._fail_count = 0
+
+    def _note_failure(self, e: Exception) -> None:
+        """Track a runtime failure; trip the breaker to no-op after the threshold."""
+        self._fail_count += 1
+        if self._client is not None and self._fail_count >= self._fail_threshold:
+            logger.warning(
+                f"RedisCache: {self._fail_count} consecutive failures ({e}). "
+                f"Tripping circuit breaker → no-op mode for the rest of this run."
+            )
+            self._client = None
 
     # ─────────────────────────────────────────────────────────────────────────
     # Connection lifecycle
@@ -61,12 +85,15 @@ class RedisCache:
         if not REDIS_AVAILABLE:
             logger.warning("Redis not available — cache operating in no-op mode.")
             return
+        if self._disabled:
+            logger.info("RedisCache disabled (REDIS_DISABLED / empty REDIS_URL) — no-op mode.")
+            return
 
         kwargs: dict = {
             "encoding": "utf-8",
             "decode_responses": True,
-            "socket_connect_timeout": 5,
-            "socket_timeout": 5,
+            "socket_connect_timeout": 2,
+            "socket_timeout": 2,
         }
 
         # Upstash uses rediss:// (TLS). Windows CA stores often reject Upstash's
@@ -75,9 +102,14 @@ class RedisCache:
         if self._url.startswith("rediss://"):
             kwargs["ssl_cert_reqs"] = "none"
 
-        self._client = aioredis.from_url(self._url, **kwargs)
-        await self._client.ping()
-        logger.info(f"RedisCache connected to: {self._url}")
+        try:
+            client = aioredis.from_url(self._url, **kwargs)
+            await client.ping()  # type: ignore[misc]
+            self._client = client
+            logger.info(f"RedisCache connected to: {self._url}")
+        except Exception as e:
+            self._client = None
+            logger.warning(f"RedisCache: connection failed ({e}). Operating in no-op mode.")
 
     async def close(self) -> None:
         """Close the Redis connection pool."""
@@ -110,12 +142,14 @@ class RedisCache:
         key = self._llm_cache_key(text)
         try:
             raw = await self._client.get(key)
+            self._note_success()
             if raw:
                 logger.debug(f"LLM cache HIT: {key[:32]}...")
                 return json.loads(raw)
             return None
         except Exception as e:
             logger.warning(f"Redis GET failed: {e}")
+            self._note_failure(e)
             return None
 
     async def set_llm_cache(self, text: str, result: dict) -> None:
@@ -132,9 +166,11 @@ class RedisCache:
                 time=LLM_CACHE_TTL_SECONDS,
                 value=json.dumps(result),
             )
+            self._note_success()
             logger.debug(f"LLM cache SET: {key[:32]}...")
         except Exception as e:
             logger.warning(f"Redis SET failed: {e}")
+            self._note_failure(e)
 
     async def invalidate_llm_cache(self, text: str) -> None:
         """Explicitly evict a cached LLM result (e.g. after a teacher correction)."""
@@ -175,6 +211,7 @@ class RedisCache:
                 # First call today — set expiry to end of day (24h TTL)
                 await self._client.expire(key, BUDGET_RESET_TTL_SECONDS)
 
+            self._note_success()
             if current > daily_limit:
                 logger.warning(
                     f"Tenant {tenant_id} LLM budget exhausted "
@@ -187,6 +224,7 @@ class RedisCache:
 
         except Exception as e:
             logger.warning(f"Budget check failed: {e} — allowing call (fail-open).")
+            self._note_failure(e)
             return True
 
     async def get_budget_remaining(

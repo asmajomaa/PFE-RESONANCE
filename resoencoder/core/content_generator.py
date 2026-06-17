@@ -444,23 +444,37 @@ class ContentGenerator:
         self._providers: Dict[str, BaseLLMProvider] = {}
         self._init_provider(provider_type, provider_config)
         
-        # Initialize fallbacks with their OWN environment keys
+        # Initialize fallbacks with their OWN environment keys and provider-native
+        # model ids (reusing the primary's model id would send e.g. a Gemini model
+        # name to Anthropic and fail the whole fallback).
         for fallback in self.config.fallback_providers:
             if fallback != provider_type:
                 # Load fallback-specific key from environment
                 env_map = {
-                    "gemini": "GOOGLE_API_KEY",
+                    "gemini": "GEMINI_API_KEY",
                     "groq": "GROQ_API_KEY",
                     "xai": "XAI_API_KEY",
                     "cerebras": "CEREBRAS_API_KEY",
                     "openrouter": "OPENROUTER_API_KEY",
                     "anthropic": "ANTHROPIC_API_KEY"
                 }
+                fb_model_map = {
+                    "gemini": "gemini-2.0-flash",
+                    "groq": "llama-3.1-70b-versatile",
+                    "xai": "grok-beta",
+                    "cerebras": "llama-3.1-70b",
+                    "openrouter": "anthropic/claude-3.5-sonnet",
+                    "anthropic": "claude-sonnet-4-6",
+                }
                 fb_key = os.getenv(env_map.get(fallback, ""), "")
+                # Gemini fallback: tolerate either the dedicated or AI-Studio key.
+                if fallback == "gemini" and not fb_key:
+                    fb_key = os.getenv("GOOGLE_API_KEY", "")
                 if fb_key:
+                    fb_model = os.getenv(f"{fallback.upper()}_MODEL_NAME", fb_model_map.get(fallback, model_name))
                     fb_config = ProviderConfig(
                         api_key=SecretStr(fb_key),
-                        model_name=model_name if fallback != "gemini" else "gemini-1.5-flash",
+                        model_name=fb_model,
                         temperature=self.config.temperature,
                         max_tokens=self.config.max_tokens,
                         timeout_seconds=self.config.provider_timeout_seconds

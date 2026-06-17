@@ -418,6 +418,23 @@ class SyntheticProvider:
         # This will just be bypassed inside LLMLabeler's generate_content
         return None
 
+def _insecure_http_client():
+    """httpx AsyncClient with TLS verification disabled when LLM_INSECURE_SSL is set.
+
+    Some restricted networks intercept TLS and reject the default cert chain — the same
+    reason supabase_factory uses verify=False. Opt-in via env so production stays strict.
+    Returns None otherwise, so each SDK keeps its default (secure) client.
+    """
+    import os
+    if os.getenv("LLM_INSECURE_SSL", "").strip().lower() in ("1", "true", "yes"):
+        try:
+            import httpx
+            return httpx.AsyncClient(verify=False, timeout=httpx.Timeout(60.0))
+        except Exception:
+            return None
+    return None
+
+
 class CerebrasProvider(BaseLLMProvider):
     """Production-ready Cerebras provider for ultra-low latency generation."""
     
@@ -429,7 +446,8 @@ class CerebrasProvider(BaseLLMProvider):
             from openai import AsyncOpenAI
             self.client = AsyncOpenAI(
                 api_key=config.api_key.get_secret_value(),
-                base_url="https://api.cerebras.ai/v1"
+                base_url="https://api.cerebras.ai/v1",
+                http_client=_insecure_http_client(),
             )
             self.logger.info(f"Cerebras provider initialized: {config.model_name}")
         except Exception as e:
@@ -469,7 +487,8 @@ class XAIProvider(BaseLLMProvider):
             from openai import AsyncOpenAI
             self.client = AsyncOpenAI(
                 api_key=config.api_key.get_secret_value(),
-                base_url="https://api.x.ai/v1"
+                base_url="https://api.x.ai/v1",
+                http_client=_insecure_http_client(),
             )
             self.logger.info(f"xAI provider initialized: {config.model_name}")
         except Exception as e:
@@ -521,7 +540,8 @@ class OpenRouterProvider(BaseLLMProvider):
             from openai import AsyncOpenAI
             self.client = AsyncOpenAI(
                 api_key=self.rotator.current_key,
-                base_url="https://openrouter.ai/api/v1"
+                base_url="https://openrouter.ai/api/v1",
+                http_client=_insecure_http_client(),
             )
             self.logger.info(f"OpenRouter initialized with model {self.config.model_name} (Key index: {self.rotator._current_index})")
         except Exception as e:
@@ -573,7 +593,8 @@ class AnthropicProvider(BaseLLMProvider):
         
         try:
             from anthropic import AsyncAnthropic
-            self.client = AsyncAnthropic(api_key=config.api_key.get_secret_value())
+            self.client = AsyncAnthropic(api_key=config.api_key.get_secret_value(),
+                                         http_client=_insecure_http_client())
             self.logger.info(f"Anthropic provider initialized: {config.model_name}")
         except Exception as e:
             self.logger.error(f"Failed to initialize Anthropic: {e}")
@@ -770,44 +791,53 @@ CRITICAL RULES:
                 self.logger.error(f"Synthetic labeling failed: {e}")
                 return None
 
-        provider = self.providers.get(p_name)
-        
-        if not provider:
-            self.logger.error(f"Provider {p_name} not found in configuration")
-            return None
-            
-        # 3. Security scan
+        # 3. Security scan (provider-independent, run once)
         safety_text = str(course.get('text_prompt') or course.get('text') or "")
         if not self.security.validate_prompt_safety(safety_text):
             return None
-            
-        # 4. Generate
-        try:
-            prompt = self._build_prompt(course, content_type, context)
-            messages = [{"role": "user", "content": prompt}]
-            
-            self.logger.info(f"Calling provider: {p_name} ({self.config.provider_configs[p_name].model_name})")
-            response = await provider.generate(messages)
-            
-            # 5. Parse and Validate
-            content = self._extract_json(response['content'])
-            label_data = content.get('label', {})
 
-            # Truncate reasoning to stay within schema limits (8000 chars)
-            if 'reasoning' in label_data and isinstance(label_data['reasoning'], str):
-                label_data['reasoning'] = label_data['reasoning'][:8000]
+        # 4. Generate — try the primary provider, then each fallback in order until
+        # one succeeds ("if it doesn't work, move to the next one").
+        prompt = self._build_prompt(course, content_type, context)
+        messages = [{"role": "user", "content": prompt}]
+        provider_chain = [p_name] + [
+            fp for fp in self.config.fallback_providers if fp != p_name
+        ]
+        last_error: Optional[Exception] = None
+        for current in provider_chain:
+            provider = self.providers.get(current)
+            if not provider:
+                continue
+            try:
+                self.logger.info(f"Calling provider: {current} ({self.config.provider_configs[current].model_name})")
+                response = await provider.generate(messages)
 
-            # Pydantic validation
-            validated_label = LabelResult(**label_data)
-            validated_label = validated_label.normalize_bands()
-            
-            return {
-                "text": content.get('text', ""),
-                "labels": validated_label.model_dump(),
-                "usage": response.get('usage', {}),
-                "model": self.config.provider_configs[p_name].model_name
-            }
-            
-        except Exception as e:
-            self.logger.error(f"Generation failed for {p_name}: {e}")
-            return None
+                # 5. Parse and Validate
+                content = self._extract_json(response['content'])
+                label_data = content.get('label', {})
+
+                # Truncate reasoning to stay within schema limits (8000 chars)
+                if 'reasoning' in label_data and isinstance(label_data['reasoning'], str):
+                    label_data['reasoning'] = label_data['reasoning'][:8000]
+
+                # Pydantic validation
+                validated_label = LabelResult(**label_data)
+                validated_label = validated_label.normalize_bands()
+
+                return {
+                    "text": content.get('text', ""),
+                    "labels": validated_label.model_dump(),
+                    "usage": response.get('usage', {}),
+                    "model": self.config.provider_configs[current].model_name
+                }
+
+            except Exception as e:
+                last_error = e
+                self.logger.error(f"Generation failed for {current}: {e}; falling through to next provider")
+                continue
+
+        if last_error is not None:
+            self.logger.error(f"All providers exhausted in label_course. Last error: {last_error}")
+        else:
+            self.logger.error("No usable provider found in label_course (none configured).")
+        return None
