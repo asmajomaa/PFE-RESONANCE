@@ -1,8 +1,0 @@
-{
-    "python.defaultInterpreterPath": "c:\\Users\\ROG\\Downloads\\resonance_engin\\resonance_engin\\.venv\\Scripts\\python.exe",
-    "python.analysis.extraPaths": [
-        "c:\\Users\\ROG\\Downloads\\resonance_engin\\resonance_engin\\.venv\\Lib\\site-packages"
-    ],
-    "typescript.tsdk": "c:\\Users\\ROG\\OneDrive\\resonance_engin\\resonance_engin\\frontend\\node_modules\\typescript\\lib",
-    "typescript.enablePromptUseWorkspaceTsdk": true
-}

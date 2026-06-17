@@ -62,3 +62,19 @@ check_distribution.py
 scripts/test_*.py
 test_*.py
 tests/
+test_calc.txt
+
+# Runtime engine state (regenerated at runtime — never commit)
+.rooms_persist.json
+.staged_files_persist.json
+.resonance_graph/
+.vector_db/
+mlflow.db
+
+# Experiment tracking & temp training artifacts
+runs/
+tmp_cross_encoder_checkpoints/
+.trash_*/
+
+# Editor / IDE
+.vscode/
