@@ -35,11 +35,44 @@ DEFAULT_HEADING_PATTERNS = [
     re.compile(r"^(\d+(?:\.\d+)*\.?\s+[^\n]{3,})$"),
     # Markdown: "## What is ML"
     re.compile(r"^(#{1,3}\s+[^\n]{3,})$"),
-    # Chapter: "Chapter 1: Intro", "CHAPTER 1 Intro"
-    re.compile(r"^(chapter\s+\d+[:\s][^\n]{2,})$", re.IGNORECASE),
+    # Chapter / Chapitre: "Chapter 1: Intro", "Chapitre 5 Services AWS"
+    re.compile(r"^((?:chapter|chapitre)\s+\d+[:\s][^\n]{2,})$", re.IGNORECASE),
     # Part / Appendix / Section: "Part I: Title", "Appendix A Title", "Section 2.1: Overview"
-    re.compile(r"^((?:part|appendix|section)\s+[^\n]{2,})$", re.IGNORECASE),
+    re.compile(r"^((?:part|partie|appendix|annexe|section)\s+[^\n]{2,})$", re.IGNORECASE),
+    # Standalone short title line (slide-deck headings like "Introduction", "Conclusion",
+    # "Services de Calcul AWS"): 1–8 words, starts uppercase, no terminal punctuation.
+    re.compile(r"^([A-ZÀ-Ý][^\n.!?:;]{2,60})$"),
 ]
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Noise/boilerplate filtering (lecture-slide PDFs repeat author/institution lines
+# and bare slide numbers on every page; these pollute titles and embeddings).
+# ─────────────────────────────────────────────────────────────────────────────
+_NOISE_LINE_PATTERNS = [
+    re.compile(r"^\s*\d{1,4}\s*$"),                       # bare slide/page number: "127"
+    re.compile(r"^\s*[\W_]+\s*$"),                        # only symbols (e.g. wingding glyphs)
+    re.compile(r"\b[\w.+-]+@[\w.-]+\.\w+\b"),             # email lines
+    re.compile(r"^\s*(?:au\.?|a\.?u\.?)\s*\d{4}", re.I),  # "AU. 2025 - 2026"
+    re.compile(r"^\s*(?:dr|pr|m|mme|mr)\.\s+[A-ZÀ-Ý]", re.I),  # "Dr. Naoufel KHAYATI ..."
+    re.compile(r"\bcours\s*[«»\"']", re.I),               # 'Cours « ... »' header band
+    re.compile(r"^\s*(?:isimm|eniso|université|universit)", re.I),  # institution lines
+]
+
+# Honour common abbreviations so "Dr. Naoufel" is not split as a sentence boundary.
+_ABBREV = ("dr", "pr", "mr", "mme", "m", "fig", "ex", "cf", "etc", "vs", "no", "al")
+
+
+def _is_noise_line(line: str) -> bool:
+    s = line.strip()
+    if not s:
+        return False  # blank lines are structural, handled separately
+    return any(p.search(s) for p in _NOISE_LINE_PATTERNS)
+
+
+def _strip_noise(text: str) -> str:
+    """Drop boilerplate/page-number/author lines so titles and embeddings stay clean."""
+    kept = [ln for ln in text.splitlines() if not _is_noise_line(ln)]
+    return "\n".join(kept)
 
 # Minimum image dimensions / size to keep
 _MIN_IMAGE_WIDTH = 100
@@ -50,6 +83,42 @@ _MIN_IMAGE_BYTES = 5_000  # ~5 KB
 def _words(text: str) -> int:
     """Rough word count (token proxy)."""
     return len(text.split())
+
+
+def _clean_title(raw: str, max_words: int = 9) -> str:
+    """Strip heading markers (#, numbering, Chapter/Section/Part) into a clean concept name."""
+    t = (raw or "").strip()
+    t = re.sub(r"^#{1,6}\s*", "", t)                                  # markdown ###
+    t = re.sub(r"^\d+(?:\.\d+)*\.?\s+", "", t)                         # 1.2 / 3.0.1 / 1.
+    t = re.sub(r"^(?:chapter|chapitre|section|part|partie|appendix|annexe)\s+[\w.]+[:\s\-–—]+", "", t, flags=re.IGNORECASE)
+    t = t.strip(" :-–—#\t").strip()
+    if not t:
+        return "Untitled"
+    words = t.split()
+    return " ".join(words[:max_words]) if len(words) > max_words else t
+
+
+def _split_sentence(text: str) -> str:
+    """First sentence, treating known abbreviations (Dr., Fig., etc.) as non-terminal."""
+    text = (text or "").strip()
+    for m in re.finditer(r"[.!?]\s", text):
+        prev = re.findall(r"(\w+)\.?$", text[:m.start() + 1])
+        token = prev[-1].lower() if prev else ""
+        if token in _ABBREV:
+            continue
+        return text[:m.start() + 1].strip()
+    return text
+
+
+def _title_from_body(body: str, max_words: int = 8) -> str:
+    """Derive a concept name from the first meaningful (non-noise) line/sentence."""
+    for ln in (body or "").splitlines():
+        if ln.strip() and not _is_noise_line(ln):
+            body = ln.strip() + "\n" + body
+            break
+    first = _split_sentence(body)
+    title = " ".join(first.split()[:max_words]).strip(" .,:;–—-«»\"'")
+    return title or "Untitled"
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -78,17 +147,19 @@ def parse_sections_from_text(
     if heading_patterns is None:
         heading_patterns = DEFAULT_HEADING_PATTERNS
 
+    text = _strip_noise(text)   # drop slide numbers / author / institution boilerplate
     lines = text.splitlines()
     sections: List[Dict[str, Any]] = []
-    current_title = "Introduction"
+    current_title: Optional[str] = None   # None => no heading seen yet; derive from body
     current_body_lines: List[str] = []
 
-    def _flush(title: str, body_lines: List[str]) -> None:
+    def _flush(title: Optional[str], body_lines: List[str]) -> None:
         body = "\n".join(body_lines).strip()
         if not body:
             return
+        clean = _clean_title(title) if title else _title_from_body(body)
         sections.append({
-            "title": title.strip(),
+            "title": clean,
             "body": body,
             "source_type": "text",
         })
@@ -117,7 +188,7 @@ def parse_sections_from_text(
                 # merge into next
                 sections[i + 1]["body"] = sec["body"] + "\n\n" + sections[i + 1]["body"]
                 continue
-            elif i > 0:
+            elif i > 0 and merged:
                 # merge into previous
                 merged[-1]["body"] += "\n\n" + sec["body"]
                 continue
@@ -126,7 +197,7 @@ def parse_sections_from_text(
     if not merged:
         body = text.strip()
         if body:
-            merged.append({"title": "Introduction", "body": body, "source_type": "text"})
+            merged.append({"title": _title_from_body(body), "body": body, "source_type": "text"})
 
     # ── Sub‑chunk large bodies ──
     finalised: List[Dict[str, Any]] = []

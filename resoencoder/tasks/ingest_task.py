@@ -319,7 +319,11 @@ def ingest_document(
     async def run_db_operations() -> None:
         nonlocal quantizer_fitted
 
-        await adapter.connect()
+        try:
+            await adapter.connect()
+        except Exception as neo4j_err:
+            logger.error(f"Neo4j unavailable, skipping graph wiring: {neo4j_err}")
+            return
         await adapter.create_indexes()
 
         # ── 6a. Fit quantizer on sample for Supabase archival compression ───

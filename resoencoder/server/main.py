@@ -27,7 +27,7 @@ if sys.platform == 'win32':
     sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
     sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding='utf-8')
 
-from fastapi import FastAPI, UploadFile, File, HTTPException, Header, Depends, BackgroundTasks, Response
+from fastapi import FastAPI, UploadFile, File, Form, HTTPException, Header, Depends, BackgroundTasks, Response
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from typing import List, Optional, Dict, Any
@@ -155,6 +155,7 @@ class IngestRequest(BaseModel):
     text: str
     content_type: str = "theory"
     title: str = ""
+    subject: str = ""  # e.g. "anatomy", "python", "physics" — isolates cross-domain edges
 
 class MasteryUpdateRequest(BaseModel):
     student_id: str
@@ -174,7 +175,7 @@ class RoomCreateRequest(BaseModel):
 
 class RoomJoinRequest(BaseModel):
     invite_code: str
-    student_id: str
+    student_id: str = "anonymous"
 
 class EdgeRequest(BaseModel):
     source: int
@@ -206,6 +207,27 @@ class ContentRefineRequest(BaseModel):
 # =============================================================================
 
 _rooms: Dict[str, Dict[str, Any]] = {}
+ROOMS_FILE = ".rooms_persist.json"
+
+def _save_rooms():
+    """Persist rooms (classes, invite codes, enrolments) so they survive restarts."""
+    try:
+        with open(ROOMS_FILE, "w", encoding="utf-8") as f:
+            json.dump(_rooms, f)
+    except Exception as e:
+        logger.error(f"Failed to save rooms: {e}")
+
+def _load_rooms():
+    global _rooms
+    if os.path.exists(ROOMS_FILE):
+        try:
+            with open(ROOMS_FILE, "r", encoding="utf-8") as f:
+                _rooms = json.load(f)
+        except Exception:
+            _rooms = {}
+
+_load_rooms()
+
 _feedback_store: List[Dict[str, Any]] = []
 _progress_history: Dict[str, List[Dict[str, Any]]] = {}  # student_id -> [{timestamp, node_id, score}]
 
@@ -571,8 +593,8 @@ async def upload_content(
 @app.post("/upload/stage")
 async def stage_upload(
     file: UploadFile = File(...),
-    content_type: str = "theory",
-    room_id: Optional[str] = None,
+    content_type: str = Form("theory"),
+    room_id: Optional[str] = Form(None),
 ):
     """Stage a file: extract & preview its sections WITHOUT building the graph.
 
@@ -763,6 +785,7 @@ async def ingest_text(
                 "node_type": "section",
                 "section_title": sec["title"],
                 "source_type": sec.get("source_type", "text"),
+                "subject": request.subject.lower().strip() if request.subject else "",
             }
             result = engine.process_educational_content(
                 content=sec_text,
@@ -830,15 +853,15 @@ async def get_graph(room_id: Optional[str] = None, node_ids: Optional[str] = Non
         node_attr = G.nodes[node_id]
         metadata = node_attr.get('metadata', {})
         
-        # Filtering logic: node_ids takes precedence for explicit user selection
-        if node_ids:
-            allowed_ids = [n.strip() for n in node_ids.split(',')]
-            if str(node_id) not in allowed_ids:
-                continue
-        elif room_id:
+        # Filtering: room_id is always the scope fence; node_ids further narrows within it.
+        if room_id:
             allowed_rooms = [r.strip() for r in room_id.split(',')]
             shared_rooms = metadata.get('rooms', [])
             if not any(r in shared_rooms for r in allowed_rooms):
+                continue
+        if node_ids:
+            allowed_ids = [n.strip() for n in node_ids.split(',')]
+            if str(node_id) not in allowed_ids:
                 continue
         
         content_type = node_attr.get('type', 'theory')
@@ -909,6 +932,50 @@ async def publish_to_room(request: GraphPublishRequest):
     except Exception as e:
         logger.error(f"Publish failed: {e}")
         raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/admin/reset", dependencies=[Depends(verify_jules_token)])
+async def admin_reset(wipe_rooms: bool = False):
+    """Wipe the graph (in-memory + persisted + vector DB) for a clean re-ingest.
+
+    Clears staged files always. Rooms are preserved unless wipe_rooms=true.
+    Protected by the Jules token so it can't be triggered casually.
+    """
+    if not engine:
+        raise HTTPException(status_code=503, detail="Engine not initialized")
+
+    import shutil
+    from pathlib import Path as _Path
+
+    # 1) In-memory graph
+    try:
+        engine.graph.reset()
+    except Exception as e:
+        logger.warning(f"Graph reset failed: {e}")
+
+    # 2) Vector DB table
+    try:
+        await engine.vector_db.drop_table(engine.vector_db.table_name)
+    except Exception as e:
+        logger.warning(f"Vector DB drop failed (continuing): {e}")
+
+    # 3) Persisted graph state on disk (so a restart doesn't reload stale nodes)
+    for sub in ("active", "backup", "tmp_save"):
+        d = _Path(engine.graph.config.save_dir) / sub
+        if d.exists():
+            shutil.rmtree(d, ignore_errors=True)
+
+    # 4) Staged files (always) + rooms (only if explicitly requested)
+    global _staged_files
+    _staged_files = {}
+    _save_staged()
+    if wipe_rooms:
+        global _rooms
+        _rooms = {}
+        _save_rooms()
+
+    return {"status": "reset", "nodes": len(engine.graph.embeddings),
+            "rooms_wiped": wipe_rooms}
+
 
 @app.get("/assets")
 async def get_assets(room_id: Optional[str] = None):
@@ -1165,6 +1232,51 @@ async def get_exercises(node_id: str, num_exercises: int = 3, node_ids: Optional
         print(f"Exercise generation failed for node {node_id}: {e}")
         return {"id": node_id, "exercises": [], "error": str(e)}
 
+@app.get("/summary/{node_id}")
+async def get_summary(node_id: str, num_sentences: int = 4, node_ids: Optional[str] = None):
+    """Generate a study summary for one or more content nodes.
+
+    - node_ids="1,2,3" → a section per concept plus a combined summary.
+    Uses the LLM when reachable, and a content-grounded extractive fallback otherwise.
+    """
+    if not engine:
+        raise HTTPException(status_code=503, detail="Engine not initialized")
+    try:
+        target_ids: list[int] = []
+        if node_ids:
+            for nid in node_ids.split(','):
+                try:
+                    target_ids.append(int(nid.strip()))
+                except ValueError:
+                    pass
+        else:
+            try:
+                target_ids = [int(node_id)]
+            except ValueError:
+                raise HTTPException(status_code=400, detail=f"Invalid node_id '{node_id}': must be an integer")
+
+        if not target_ids:
+            return {"summaries": [], "combined": "", "error": "No valid integer node IDs provided"}
+
+        sections = []
+        for nid in target_ids:
+            res = await engine.generate_summary(nid, num_sentences=num_sentences)
+            sections.append({
+                "node_id": nid,
+                "title": res.get("title", f"Material {nid}"),
+                "summary": res.get("summary", ""),
+                "fallback": res.get("fallback", False),
+            })
+        combined = "\n\n".join(
+            f"{s['title']}: {s['summary']}" for s in sections if s.get("summary")
+        )
+        return {"summaries": sections, "combined": combined}
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"Summary generation failed for node {node_id}: {e}")
+        return {"summaries": [], "combined": "", "error": str(e)}
+
 @app.get("/insights/{node_id}")
 async def get_node_insights(node_id: int):
     """Return detailed insights for a specific node (Resonance Analysis, Summary, etc.)."""
@@ -1375,6 +1487,7 @@ async def create_room(request: RoomCreateRequest):
         "node_ids": []  # which graph nodes are scoped to this room
     }
     _rooms[room_id] = room
+    _save_rooms()
     logger.info(f"Room created: {request.name} (code: {invite_code})")
     return {"success": True, "room": room}
 
@@ -1393,8 +1506,9 @@ async def join_room(request: RoomJoinRequest):
     
     if request.student_id not in target["students"]:
         target["students"].append(request.student_id)
-    
-    return {"success": True, "room_id": target["id"], "room_name": target["name"]}
+        _save_rooms()
+
+    return {"success": True, "room": {"id": target["id"], "name": target["name"]}, "room_id": target["id"], "room_name": target["name"]}
 
 @app.get("/room/{room_id}")
 async def get_room(room_id: str):
@@ -1530,6 +1644,52 @@ async def get_analytics():
     
     return {"matrix": matrix, "bands": bands, "students": all_students}
 
+
+@app.get("/analytics/classes")
+async def analytics_classes():
+    """Real per-class statistics aggregated from BKT student mastery (Phase 2.4).
+
+    For each Resoclass (room): mean mastery of its enrolled students over the class's
+    concept nodes = the true 'Resonance Score' / 'Class Sync' (no simulated values).
+    """
+    if not engine:
+        raise HTTPException(status_code=503, detail="Engine not initialized")
+
+    # node_id -> set(rooms) from the live graph metadata
+    room_node_ids: Dict[str, list] = {}
+    for nid, data in engine.graph.graph.nodes(data=True):
+        for r in ((data.get("metadata", {}) or {}).get("rooms", []) or []):
+            room_node_ids.setdefault(str(r), []).append(int(nid))
+
+    classes = []
+    all_vals: list = []
+    for rid, room in _rooms.items():
+        students = room.get("students", []) or []
+        node_ids = room_node_ids.get(str(rid), [])
+        vals: list = []
+        for sid in students:
+            mmap = engine.mastery.get_mastery_map(sid)
+            for nid in node_ids:
+                vals.append(mmap.get(str(nid), 0.0))  # untested concept counts as 0 mastery
+        has_data = bool(vals)
+        mean = sum(vals) / len(vals) if has_data else None
+        mastered = sum(1 for v in vals if v >= engine.mastery.MASTERY_THRESHOLD)
+        completion = (mastered / len(vals)) if has_data else None
+        if has_data:
+            all_vals.extend(vals)
+        classes.append({
+            "id": rid,
+            "title": room.get("name") or room.get("title") or "Unnamed Class",
+            "students": len(students),
+            "node_count": len(node_ids),
+            "resonance_score": round(mean * 100, 1) if mean is not None else None,
+            "completion": round(completion * 100, 1) if completion is not None else None,
+        })
+
+    mean_sync = round(sum(all_vals) / len(all_vals) * 100, 1) if all_vals else None
+    return {"classes": classes, "mean_class_sync": mean_sync, "has_data": bool(all_vals)}
+
+
 @app.get("/progress/{student_id}")
 async def get_progress(student_id: str):
     """Return time-series mastery data for a student."""
@@ -1567,18 +1727,68 @@ async def update_mastery_with_tracking(request: MasteryUpdateRequest):
     if len(_progress_history[request.student_id]) > 500:
         _progress_history[request.student_id] = _progress_history[request.student_id][-500:]
     
-    # Delegate to engine
+    # Delegate to engine — Bayesian Knowledge Tracing update (score in [0,1]).
     if not engine:
         raise HTTPException(status_code=503, detail="Engine not initialized")
     try:
-        result = engine.mastery.update_student_progress(
+        result = engine.mastery.update_with_bkt(
             student_id=request.student_id,
             node_id=request.node_id,
-            resonance_score=request.score
+            score=request.score,
         )
         return result
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/student/{student_id}/gaps")
+async def student_gaps(student_id: str, threshold: float = 0.5):
+    """Concepts where the student's BKT mastery is below `threshold` (learning gaps).
+
+    Serves Student UC7 (mastered vs review) and Teacher UC6 (monitor gaps).
+    """
+    if not engine:
+        raise HTTPException(status_code=503, detail="Engine not initialized")
+    try:
+        return engine.mastery.get_gaps(student_id, threshold=threshold)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/student/{student_id}/recommended_path")
+async def student_recommended_path(student_id: str):
+    """Prerequisite-ordered list of concepts to review next (lowest Bloom band first).
+
+    Implements the Student-Flow recommendation ("review primary keys first — mastery low"):
+    unmastered concepts are ordered by cognitive band (fundamental -> creative) so
+    foundational gaps are recommended before advanced ones.
+    """
+    if not engine:
+        raise HTTPException(status_code=503, detail="Engine not initialized")
+    try:
+        gaps = engine.mastery.get_gaps(student_id, threshold=engine.mastery.GAP_THRESHOLD)
+        gap_scores = {str(g["node_id"]): g["mastery_score"] for g in gaps.get("gaps", [])}
+
+        band_rank = {"fundamental": 0, "foundational": 1, "applied": 2, "analytical": 3, "creative": 4}
+        graph = engine.get_graph_data()
+        recommended = []
+        for n in graph.get("nodes", []):
+            nid = str(n["id"])
+            if nid not in gap_scores:
+                continue
+            band = (n.get("primary_concept") or n.get("band") or "fundamental")
+            recommended.append({
+                "node_id": nid,
+                "concept": n.get("label") or n.get("name") or f"Node {nid}",
+                "band": band,
+                "mastery_score": gap_scores[nid],
+            })
+        # Foundational gaps first; within a band, weakest mastery first.
+        recommended.sort(key=lambda r: (band_rank.get(r["band"], 1), r["mastery_score"]))
+        return {"success": True, "student_id": student_id, "recommended_path": recommended}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
 
 if __name__ == "__main__":
     import uvicorn
