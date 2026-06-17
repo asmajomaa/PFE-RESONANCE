@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { useAuth } from '@/context/AuthContext';
 
@@ -6,6 +6,29 @@ export default function TeacherSidebar() {
   const location = useLocation();
   const pathname = location.pathname;
   const { user } = useAuth();
+  const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
+
+  // Real "AI Resonance Alert" — surfaces the lowest-mastery class from live analytics.
+  const [alert, setAlert] = useState<string>('Analysing class resonance…');
+  useEffect(() => {
+    fetch(`${API_URL}/analytics/classes`)
+      .then(r => r.ok ? r.json() : null)
+      .then(d => {
+        if (!d || !d.has_data || !(d.classes || []).length) {
+          setAlert('No class activity yet — upload material and enrol students to see resonance.');
+          return;
+        }
+        const withData = d.classes.filter((c: any) => c.resonance_score != null);
+        if (!withData.length) { setAlert('Classes created — awaiting student progress data.'); return; }
+        const weakest = withData.reduce((a: any, b: any) => (b.resonance_score < a.resonance_score ? b : a));
+        if (weakest.resonance_score < 50) {
+          setAlert(`Class resonance low in "${weakest.title}" (${weakest.resonance_score}%). Broadcast a review recommended.`);
+        } else {
+          setAlert(`All classes resonating well (lowest: "${weakest.title}" at ${weakest.resonance_score}%).`);
+        }
+      })
+      .catch(() => setAlert('Resonance analytics unavailable (engine offline).'));
+  }, [API_URL]);
 
   return (
     <aside className="hidden md:flex flex-col w-72 bg-black/20 border-r border-white/5 relative z-20 backdrop-blur-xl sticky top-0 h-screen">
@@ -50,7 +73,7 @@ export default function TeacherSidebar() {
               <h3 className="text-[9px] font-black uppercase tracking-widest text-primary opacity-60">AI Resonance Alert</h3>
               <span className="flex h-1.5 w-1.5 rounded-full bg-primary animate-pulse"></span>
             </div>
-            <p className="text-[10px] leading-relaxed text-white/70 font-medium">Class resonance dropping in "Quantum Study". Broadcast update recommended.</p>
+            <p className="text-[10px] leading-relaxed text-white/70 font-medium">{alert}</p>
           </div>
         </div>
 

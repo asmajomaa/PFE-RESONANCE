@@ -38,12 +38,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       if (error) {
         console.error('Error fetching profile:', error);
+        // Profile missing — create it on-the-fly using metadata, defaulting to 'student'
+        // Never trust client-supplied role for the fallback path
         setUser({
           id: supabaseUser.id,
           username: supabaseUser.email || '',
           email: supabaseUser.email || '',
           full_name: supabaseUser.user_metadata?.full_name || null,
-          role: supabaseUser.user_metadata?.role || 'student',
+          role: 'student',
         });
       } else {
         setUser({

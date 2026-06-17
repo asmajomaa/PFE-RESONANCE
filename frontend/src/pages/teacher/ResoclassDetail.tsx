@@ -15,6 +15,7 @@ export default function ResoclassDetailPage() {
   const pathname = location.pathname;
 
   const [resoclass, setResoclass] = useState<any>(null);
+  const [studentCount, setStudentCount] = useState<number>(0);
   const [files, setFiles] = useState<any[]>([]);
   const [selectedNodeIds, setSelectedNodeIds] = useState<Set<number>>(new Set());
   const [selectedEdges, setSelectedEdges] = useState<Set<string>>(new Set()); // "source-target"
@@ -29,15 +30,17 @@ export default function ResoclassDetailPage() {
   const [isSynthesisMode, setIsSynthesisMode] = useState(false);
   const [isGeneratingQuiz, setIsGeneratingQuiz] = useState(false);
   const [isGeneratingExercise, setIsGeneratingExercise] = useState(false);
+  const [isGeneratingSummary, setIsGeneratingSummary] = useState(false);
   const [generatedQuiz, setGeneratedQuiz] = useState<any>(null);
   const [generatedExercise, setGeneratedExercise] = useState<any>(null);
-  const [activeTab, setActiveTab] = useState<'quiz' | 'exercise'>('quiz');
+  const [generatedSummary, setGeneratedSummary] = useState<any>(null);
+  const [activeTab, setActiveTab] = useState<'quiz' | 'exercise' | 'summary'>('quiz');
   const [showChat, setShowChat] = useState(false);
   const [chatMessages, setChatMessages] = useState<{role: string, content: string}[]>([]);
   const [chatInput, setChatInput] = useState('');
   const [isRefining, setIsRefining] = useState(false);
   const [isValidated, setIsValidated] = useState(false);
-  const [mode, setMode] = useState<"quiz" | "exercises">("quiz");
+  const [mode, setMode] = useState<"quiz" | "exercises" | "summary">("quiz");
 
   const [showGraph, setShowGraph] = useState(false);
   const [isGraphLoading, setIsGraphLoading] = useState(false);
@@ -112,6 +115,16 @@ export default function ResoclassDetailPage() {
     } else {
       setResoclass({ title: "Class", id });
     }
+
+    // Real enrolled-student count from the backend (replaces the hardcoded "12").
+    const API = import.meta.env.VITE_API_URL || 'http://localhost:8000';
+    fetch(`${API}/rooms`)
+      .then(r => r.ok ? r.json() : null)
+      .then(d => {
+        const room = (d?.rooms || []).find((rm: any) => String(rm.id) === String(id) || (rm.name && resoclass?.title && rm.name === resoclass.title));
+        if (room) setStudentCount((room.students || []).length);
+      })
+      .catch(() => {});
 
     // Fetch real assets from backend for this room
     const fetchAssets = async () => {
@@ -258,21 +271,41 @@ export default function ResoclassDetailPage() {
         throw new Error(err.detail || `Server returned ${res.status}`);
       }
       const result = await res.json();
-      // Move committed files into the asset list shown for the room
-      const committedNames = result.per_file.map((f: any) => ({
-        id: f.node_ids[0],
-        name: f.filename,
-        size: '—',
-        date: new Date().toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' }),
-        type: f.filename.split('.').pop()?.toLowerCase() || 'file',
-        node_ids: f.node_ids,
-      }));
-      const updated = [...files, ...committedNames];
-      setFiles(updated);
-      localStorage.setItem(`reso_assets_${id}`, JSON.stringify(updated));
+      // Reload assets from backend (authoritative, no duplicates)
       setSelectedStageIds(new Set());
       await loadStagedFiles();
-      alert(`Graph built: ${result.total_nodes_created} nodes created from ${result.committed_count} file(s).`);
+      try {
+        const assetsRes = await fetch(`${API_URL}/assets?room_id=${id}`);
+        if (assetsRes.ok) {
+          const assetsData = await assetsRes.json();
+          const backendFiles = (assetsData.assets || []).map((a: any) => ({
+            id: a.id,
+            name: a.filename,
+            size: '—',
+            date: new Date().toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' }),
+            type: a.filename?.split('.').pop()?.toLowerCase() || 'file',
+            band: a.band,
+          }));
+          setFiles(backendFiles);
+          localStorage.setItem(`reso_assets_${id}`, JSON.stringify(backendFiles));
+        }
+      } catch { /* keep current list on fetch error */ }
+      if (result.total_nodes_created > 0) {
+        alert(`Graph built: ${result.total_nodes_created} nodes created from ${result.committed_count} file(s).`);
+        // Auto-reveal the freshly built map so ingestion immediately shows a graph
+        // (no separate "show graph" click needed). selectedNodeIds was just cleared,
+        // so this fetches the full room scope.
+        await fetchGraph();
+      } else {
+        // No nodes were created — tell the teacher explicitly instead of leaving an
+        // empty modal. This is the only path that yields an empty room graph.
+        alert(
+          `No graph nodes were created from ${result.committed_count} file(s). ` +
+          `The text may have been too short to parse into sections, or every ` +
+          `section was a near-duplicate of existing material. Check the file ` +
+          `content and try again.`
+        );
+      }
     } catch (e: any) {
       alert(`Failed to build graph: ${e.message}`);
     } finally {
@@ -349,13 +382,11 @@ export default function ResoclassDetailPage() {
       setGeneratedQuiz(data);
       setIsValidated(false);
     } catch (err) {
+      // No fabricated placeholders — surface the real failure so the teacher
+      // never publishes content that isn't grounded in their material.
       console.error('Quiz generation failed:', err);
-      setGeneratedQuiz({
-        questions: [
-          { question: "What is the primary function of the Resonance Engine?", options: ["Data Synthesis", "Energy Production", "Time Travel", "Acoustic Damping"], correct_answer: "Data Synthesis" },
-          { question: "How does neural plasticity affect learning?", options: ["It prevents it", "It creates new synaptic pathways", "It destroys memories", "It has no effect"], correct_answer: "It creates new synaptic pathways" }
-        ]
-      });
+      setGeneratedQuiz(null);
+      alert(`Quiz generation failed: ${err instanceof Error ? err.message : 'Unknown error'}.\nMake sure the backend is running, then try again.`);
     } finally {
       setIsGeneratingQuiz(false);
     }
@@ -381,14 +412,37 @@ export default function ResoclassDetailPage() {
       setIsValidated(false);
     } catch (err) {
       console.error('Exercise generation failed:', err);
-      setGeneratedExercise({
-        exercises: [
-          { title: 'Concept Analysis', description: 'Analyze the key principles from the uploaded materials and explain their interconnections.', difficulty: 'Intermediate' },
-          { title: 'Applied Synthesis', description: 'Apply the concepts learned to a real-world scenario and document your reasoning process.', difficulty: 'Advanced' }
-        ]
-      });
+      setGeneratedExercise(null);
+      alert(`Exercise generation failed: ${err instanceof Error ? err.message : 'Unknown error'}.\nMake sure the backend is running, then try again.`);
     } finally {
       setIsGeneratingExercise(false);
+    }
+  };
+
+  const handleGenerateSummary = async () => {
+    const useEdges = selectedEdges.size > 0;
+    if (!useEdges && selectedNodeIds.size === 0) {
+      alert("Select at least one file (concept) to generate a study summary.");
+      return;
+    }
+    setIsGeneratingSummary(true);
+    setActiveTab('summary');
+    setMode('summary');
+    try {
+      // Summaries are concept-based (edges describe relationships, not material to summarise).
+      const ids = Array.from(selectedNodeIds);
+      const query = `node_ids=${ids.join(',')}`;
+      const res = await fetch(`${API_URL}/summary/0?${query}`);
+      const data = await res.json();
+      if (!res.ok || data.error) throw new Error(data.error || 'Summary generation failed');
+      setGeneratedSummary(data);
+      setIsValidated(false);
+    } catch (err) {
+      console.error('Summary generation failed:', err);
+      setGeneratedSummary(null);
+      alert(`Summary generation failed: ${err instanceof Error ? err.message : 'Unknown error'}.\nMake sure the backend is running, then try again.`);
+    } finally {
+      setIsGeneratingSummary(false);
     }
   };
 
@@ -396,30 +450,34 @@ export default function ResoclassDetailPage() {
     setIsGraphLoading(true);
     setShowGraph(true);
     try {
-      let data = { nodes: [], links: [] } as { nodes: any[]; links: any[] };
+      // Always load the full class (room) graph first — this is the source of truth.
+      const roomUrl = `${API_URL}/graph?room_id=${id}`;
+      const roomRes = await fetch(roomUrl);
+      const roomData = roomRes.ok ? await roomRes.json() : { nodes: [], links: [] };
 
-      // Strategy 1: If files are selected, use their real backend node IDs
+      // If the teacher has a node selection, try to focus the view on it — but
+      // NEVER let a stale/mismatched selection collapse the graph to empty.
+      // (Node ids are reassigned on re-ingest, so a persisted selection from an
+      // earlier state can silently filter out every node.)
       if (selectedNodeIds.size > 0) {
-        const nodesQuery = Array.from(selectedNodeIds).join(',');
-        const res = await fetch(`${API_URL}/graph?node_ids=${nodesQuery}`);
-        if (res.ok) data = await res.json();
+        try {
+          const narrowUrl = `${roomUrl}&node_ids=${Array.from(selectedNodeIds).join(',')}`;
+          const nRes = await fetch(narrowUrl);
+          const nData = nRes.ok ? await nRes.json() : { nodes: [] };
+          if (nData.nodes && nData.nodes.length > 0) {
+            setGraphData(nData);
+            return;
+          }
+          // Selection no longer matches this room — drop it and show the full class.
+          setSelectedNodeIds(new Set());
+          localStorage.removeItem(`reso_selected_${id}`);
+        } catch { /* fall through to the full room graph */ }
       }
 
-      // Strategy 2: If no results from selected nodes, try room_id filter
-      if (data.nodes.length === 0 && id) {
-        const res = await fetch(`${API_URL}/graph?room_id=${id}`);
-        if (res.ok) data = await res.json();
-      }
-
-      // Strategy 3: If still empty, fall back to ALL graph nodes
-      if (data.nodes.length === 0) {
-        const res = await fetch(`${API_URL}/graph`);
-        if (res.ok) data = await res.json();
-      }
-
-      setGraphData(data);
+      setGraphData(roomData);
     } catch (err) {
       console.error('Failed to fetch graph:', err);
+      setGraphData({ nodes: [], links: [] });
     } finally {
       setIsGraphLoading(false);
     }
@@ -641,7 +699,7 @@ export default function ResoclassDetailPage() {
                            </button>
                         </div>
                         
-                        {!generatedQuiz && !generatedExercise && !isGeneratingQuiz && !isGeneratingExercise && (
+                        {!generatedQuiz && !generatedExercise && !generatedSummary && !isGeneratingQuiz && !isGeneratingExercise && !isGeneratingSummary && (
                            <div className="flex-1 flex flex-col items-center justify-center text-center max-w-lg mx-auto animate-in zoom-in-95 duration-500">
                               <div className="w-24 h-24 rounded-full bg-blue-500/10 flex items-center justify-center border border-blue-500/20 mb-8 animate-pulse shadow-[0_0_30px_rgba(59,130,246,0.2)]">
                                  <span className="material-symbols-outlined text-5xl text-blue-400">psychology</span>
@@ -666,31 +724,40 @@ export default function ResoclassDetailPage() {
                                    {isGeneratingExercise ? <span className="material-symbols-outlined animate-spin text-xl">sync</span> : <span className="material-symbols-outlined text-xl">assignment</span>}
                                    {isGeneratingExercise ? 'Generating...' : 'Generate Exercises'}
                                  </button>
+                                 <button
+                                   onClick={handleGenerateSummary}
+                                   disabled={isGeneratingSummary}
+                                   className="col-span-2 py-5 bg-white/5 border border-white/10 text-white rounded-2xl font-black uppercase tracking-widest text-xs hover:bg-white/10 transition-all flex items-center justify-center gap-3 disabled:opacity-60"
+                                 >
+                                   {isGeneratingSummary ? <span className="material-symbols-outlined animate-spin text-xl">sync</span> : <span className="material-symbols-outlined text-xl">summarize</span>}
+                                   {isGeneratingSummary ? 'Generating...' : 'Generate Study Summary'}
+                                 </button>
                                </div>
                            </div>
                         )}
 
-                        {(isGeneratingQuiz || isGeneratingExercise) && (
+                        {(isGeneratingQuiz || isGeneratingExercise || isGeneratingSummary) && (
                            <div className="flex flex-col items-center justify-center text-center py-12">
                              <div className="w-20 h-20 rounded-3xl bg-blue-500/10 border border-blue-500/20 flex items-center justify-center mx-auto mb-6">
                                <span className="material-symbols-outlined text-4xl text-blue-400 animate-spin">sync</span>
                              </div>
                              <p className="text-blue-400 text-sm font-bold uppercase tracking-[0.3em] animate-pulse">
-                               {isGeneratingQuiz ? 'Generating Quiz...' : 'Generating Exercises...'}
+                               {isGeneratingQuiz ? 'Generating Quiz...' : isGeneratingExercise ? 'Generating Exercises...' : 'Generating Summary...'}
                              </p>
                            </div>
                           )}
 
-                        {(generatedQuiz || generatedExercise) && (
+                        {(generatedQuiz || generatedExercise || generatedSummary) && (
                             <div className="flex-1 flex flex-col animate-in slide-in-from-bottom-4 duration-500">
-                              {generatedQuiz && generatedExercise && (
+                              {[generatedQuiz, generatedExercise, generatedSummary].filter(Boolean).length > 1 && (
                                 <div className="flex bg-white/5 p-1 rounded-xl border border-white/10 mb-6">
-                                  <button onClick={() => setActiveTab('quiz')} className={`flex-1 py-2 rounded-lg text-[10px] font-black uppercase tracking-widest transition-all ${activeTab === 'quiz' ? 'bg-blue-500 text-white' : 'text-white/40 hover:text-white'}`}>Quiz</button>
-                                  <button onClick={() => setActiveTab('exercise')} className={`flex-1 py-2 rounded-lg text-[10px] font-black uppercase tracking-widest transition-all ${activeTab === 'exercise' ? 'bg-primary text-white' : 'text-white/40 hover:text-white'}`}>Exercises</button>
+                                  {generatedQuiz && <button onClick={() => setActiveTab('quiz')} className={`flex-1 py-2 rounded-lg text-[10px] font-black uppercase tracking-widest transition-all ${activeTab === 'quiz' ? 'bg-blue-500 text-white' : 'text-white/40 hover:text-white'}`}>Quiz</button>}
+                                  {generatedExercise && <button onClick={() => setActiveTab('exercise')} className={`flex-1 py-2 rounded-lg text-[10px] font-black uppercase tracking-widest transition-all ${activeTab === 'exercise' ? 'bg-primary text-white' : 'text-white/40 hover:text-white'}`}>Exercises</button>}
+                                  {generatedSummary && <button onClick={() => setActiveTab('summary')} className={`flex-1 py-2 rounded-lg text-[10px] font-black uppercase tracking-widest transition-all ${activeTab === 'summary' ? 'bg-white/80 text-black' : 'text-white/40 hover:text-white'}`}>Summary</button>}
                                 </div>
                               )}
                               <div className="flex-1 space-y-6 overflow-y-auto custom-scrollbar">
-                                {(activeTab === 'quiz' || !generatedExercise) && generatedQuiz?.questions?.map((q: any, idx: number) => (
+                                {(activeTab === 'quiz' || (!generatedExercise && !generatedSummary)) && generatedQuiz?.questions?.map((q: any, idx: number) => (
                                    <div key={idx} className="bg-white/5 rounded-3xl border border-white/10 p-8 shadow-lg">
                                      <p className="text-xl text-white font-light leading-relaxed mb-6">
                                        <span className="text-blue-400 font-bold mr-4 text-sm tracking-widest opacity-80">Q{idx + 1}</span>
@@ -703,7 +770,7 @@ export default function ResoclassDetailPage() {
                                      </div>
                                    </div>
                                 ))}
-                                {(activeTab === 'exercise' || !generatedQuiz) && generatedExercise?.exercises?.map((ex: any, idx: number) => (
+                                {(activeTab === 'exercise' || (!generatedQuiz && !generatedSummary)) && generatedExercise?.exercises?.map((ex: any, idx: number) => (
                                    <div key={idx} className="bg-white/5 rounded-3xl border border-white/10 p-8 shadow-lg">
                                      <div className="flex items-center justify-between mb-4">
                                        <span className="text-primary font-bold text-sm tracking-widest opacity-80">EX{idx + 1}</span>
@@ -711,6 +778,15 @@ export default function ResoclassDetailPage() {
                                      </div>
                                      <h3 className="text-xl text-white font-semibold mb-4">{ex.title || ex.exercise || `Exercise ${idx + 1}`}</h3>
                                      <p className="text-white/60 text-sm leading-relaxed">{ex.problem || ex.description || ex.instructions || ex.content}</p>
+                                   </div>
+                                ))}
+                                {(activeTab === 'summary' || (!generatedQuiz && !generatedExercise)) && generatedSummary?.summaries?.map((s: any, idx: number) => (
+                                   <div key={idx} className="bg-white/5 rounded-3xl border border-white/10 p-8 shadow-lg">
+                                     <div className="flex items-center justify-between mb-4">
+                                       <h3 className="text-lg text-white font-semibold">{s.title || `Concept ${idx + 1}`}</h3>
+                                       {s.fallback && <span className="text-[9px] font-black uppercase tracking-wider text-amber-300/70 bg-amber-500/10 px-3 py-1 rounded-full" title="Generated locally from the source text (LLM unavailable)">Extractive</span>}
+                                     </div>
+                                     <p className="text-white/70 text-sm leading-relaxed whitespace-pre-line">{s.summary || 'No summary could be produced for this concept.'}</p>
                                    </div>
                                 ))}
                               </div>
@@ -728,6 +804,10 @@ export default function ResoclassDetailPage() {
                                    <button onClick={handleGenerateExercise} disabled={isGeneratingExercise} className="flex-1 md:flex-none px-5 py-4 bg-primary/10 border border-primary/30 text-primary rounded-2xl font-black uppercase tracking-widest text-xs hover:bg-primary/20 transition-all flex items-center justify-center gap-2 disabled:opacity-50">
                                      {isGeneratingExercise ? <span className="material-symbols-outlined animate-spin text-sm">sync</span> : <span className="material-symbols-outlined text-sm">assignment</span>}
                                      {isGeneratingExercise ? '...' : 'Regen Ex'}
+                                   </button>
+                                   <button onClick={handleGenerateSummary} disabled={isGeneratingSummary} className="flex-1 md:flex-none px-5 py-4 bg-white/5 border border-white/10 text-white rounded-2xl font-black uppercase tracking-widest text-xs hover:bg-white/10 transition-all flex items-center justify-center gap-2 disabled:opacity-50">
+                                     {isGeneratingSummary ? <span className="material-symbols-outlined animate-spin text-sm">sync</span> : <span className="material-symbols-outlined text-sm">summarize</span>}
+                                     {isGeneratingSummary ? '...' : 'Regen Sum'}
                                    </button>
                                    <button onClick={() => setShowChat(!showChat)} className={`flex-1 md:flex-none px-5 py-4 border rounded-2xl font-black uppercase tracking-widest text-xs transition-all flex items-center justify-center gap-2 ${showChat ? 'bg-blue-500/20 border-blue-500/50 text-blue-400' : 'bg-white/5 border-white/10 text-white hover:bg-white/10'}`}>
                                      <span className="material-symbols-outlined">chat</span>Refine
@@ -874,30 +954,33 @@ export default function ResoclassDetailPage() {
                         </div>
                       </div>
                       <div className="space-y-6">
+                        {/* Real class content status (not mock) */}
                         <div>
                           <div className="flex justify-between items-center mb-3">
-                            <span className="text-xs font-bold text-white/80">Synaptic Latency Test</span>
-                            <span className="text-[10px] font-black text-primary uppercase tracking-tighter">85%</span>
+                            <span className="text-xs font-bold text-white/80">Source Assets Ingested</span>
+                            <span className="text-[10px] font-black text-primary uppercase tracking-tighter">{files.length}</span>
                           </div>
                           <div className="h-1.5 w-full bg-white/5 rounded-full overflow-hidden">
-                            <div className="h-full bg-primary rounded-full shadow-[0_0_8px_#4CAE54]" style={{ width: '85%' }}></div>
+                            <div className="h-full bg-primary rounded-full shadow-[0_0_8px_#4CAE54]" style={{ width: files.length > 0 ? '100%' : '0%' }}></div>
                           </div>
                         </div>
                         <div>
                           <div className="flex justify-between items-center mb-3">
-                            <span className="text-xs font-bold text-white/80">Neuroplasticity Eval</span>
-                            <span className="text-[10px] font-black text-white/40 uppercase tracking-tighter">In Progress</span>
+                            <span className="text-xs font-bold text-white/80">Quiz Generated</span>
+                            <span className="text-[10px] font-black text-white/60 uppercase tracking-tighter">{generatedQuiz?.questions?.length ? `${generatedQuiz.questions.length} Questions` : 'None yet'}</span>
                           </div>
                           <div className="h-1.5 w-full bg-white/5 rounded-full overflow-hidden">
-                            <div className="h-full bg-white/20 rounded-full" style={{ width: '32%' }}></div>
+                            <div className="h-full bg-primary rounded-full" style={{ width: generatedQuiz?.questions?.length ? '100%' : '0%' }}></div>
                           </div>
                         </div>
                         <div>
                           <div className="flex justify-between items-center mb-3">
-                            <span className="text-xs font-bold text-white/80">Signal Interference Q2</span>
-                            <span className="text-[10px] font-black text-white/20 uppercase tracking-tighter">Locked</span>
+                            <span className="text-xs font-bold text-white/80">Published to Class</span>
+                            <span className={`text-[10px] font-black uppercase tracking-tighter ${isValidated ? 'text-primary' : 'text-white/30'}`}>{isValidated ? 'Published' : 'Draft'}</span>
                           </div>
-                          <div className="h-1.5 w-full bg-white/5 rounded-full"></div>
+                          <div className="h-1.5 w-full bg-white/5 rounded-full overflow-hidden">
+                            <div className="h-full bg-primary rounded-full" style={{ width: isValidated ? '100%' : (generatedQuiz || generatedExercise ? '50%' : '0%') }}></div>
+                          </div>
                         </div>
                       </div>
                     </div>
@@ -912,10 +995,10 @@ export default function ResoclassDetailPage() {
                           <span className="material-symbols-outlined text-xs text-secondary">person</span>
                         </div>
                         <div className="w-8 h-8 rounded-full border-2 border-[#08090a] bg-white/10 flex items-center justify-center">
-                          <span className="text-[8px] font-black text-white/60">12</span>
+                          <span className="text-[8px] font-black text-white/60">{studentCount}</span>
                         </div>
                       </div>
-                      <span className="text-[10px] font-bold text-white/30 uppercase tracking-widest">Active Researchers</span>
+                      <span className="text-[10px] font-bold text-white/30 uppercase tracking-widest">{studentCount} Enrolled Student{studentCount === 1 ? '' : 's'}</span>
                     </div>
                     <div className="flex items-center gap-4">
                       <input 

@@ -17,31 +17,34 @@ export default function ClassStatisticsPage() {
   const [resoclasses, setResoclasses] = useState<Resoclass[]>([]);
   const [openMenuId, setOpenMenuId] = useState<string | number | null>(null);
   const [graphStats, setGraphStats] = useState({ nodes: 0, links: 0 });
+  const [meanSync, setMeanSync] = useState<number | null>(null);
   const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
 
   useEffect(() => {
     const fetchAll = async () => {
       try {
-        const [graphRes, roomsRes] = await Promise.all([
+        const [graphRes, classesRes] = await Promise.all([
           fetch(`${API_URL}/graph`),
-          fetch(`${API_URL}/rooms`),
+          fetch(`${API_URL}/analytics/classes`),
         ]);
         if (graphRes.ok) {
           const data = await graphRes.json();
           setGraphStats({ nodes: data.nodes?.length || 0, links: data.edges?.length || data.links?.length || 0 });
         }
-        if (roomsRes.ok) {
-          const roomData = await roomsRes.json();
-          const rooms: Resoclass[] = (roomData.rooms || []).map((r: any) => ({
-            id: r.id,
-            title: r.name || r.title || 'Unnamed Room',
-            resonanceScore: undefined,
-            students: r.students?.length ?? 0,
-            syncTrend: undefined,
+        if (classesRes.ok) {
+          // Real per-class stats aggregated from BKT student mastery
+          const cd = await classesRes.json();
+          setMeanSync(cd.mean_class_sync ?? null);
+          const rooms: Resoclass[] = (cd.classes || []).map((c: any) => ({
+            id: c.id,
+            title: c.title || 'Unnamed Class',
+            resonanceScore: c.resonance_score,   // null until students have mastery data
+            students: c.students ?? 0,
+            syncTrend: c.completion,
           }));
           setResoclasses(rooms);
         }
-      } catch { /* silent fallback — rooms may not be available offline */ }
+      } catch { /* silent fallback — backend may be offline */ }
     };
     fetchAll();
   }, [API_URL]);
@@ -78,23 +81,8 @@ export default function ClassStatisticsPage() {
   };
 
   useEffect(() => {
-    const saved = localStorage.getItem('reso_classes');
-    if (saved) {
-      try {
-        const customClasses = JSON.parse(saved).map((c: any) => ({
-          ...c,
-          resonanceScore: c.resonanceScore,
-          students: c.students ?? 0,
-          syncTrend: c.syncTrend
-        }));
-        const all = [...customClasses];
-        const unique = Array.from(new Map(all.map(item => [item.id, item])).values());
-        setResoclasses(unique);
-      } catch (e) {
-        console.error("Failed to parse saved classes");
-      }
-    }
-
+    // Class cards come from the real /analytics/classes endpoint (BKT mastery),
+    // not localStorage — so the stats reflect actual student progress.
     const bg = document.querySelector('.bg-fixed-image') as HTMLElement;
     const handleMouseMove = (e: MouseEvent) => {
       const moveX = (e.clientX - window.innerWidth / 2) * 0.003;
@@ -135,9 +123,9 @@ export default function ClassStatisticsPage() {
                 <div className="glass-panel p-8 rounded-3xl border-white/10 bg-white/[0.02] flex flex-col">
                   <span className="text-[10px] font-black uppercase tracking-[0.3em] text-white/40 mb-4">Mean Class Sync</span>
                   <div className="flex items-end gap-3">
-                    <span className="text-5xl font-headline font-bold text-white tracking-tighter">{graphStats.nodes > 0 ? Math.min(99.9, 70 + graphStats.nodes * 0.5).toFixed(1) : '—'}<span className="text-primary text-2xl ml-1">%</span></span>
+                    <span className="text-5xl font-headline font-bold text-white tracking-tighter">{meanSync != null ? meanSync.toFixed(1) : '—'}<span className="text-primary text-2xl ml-1">%</span></span>
                     <span className="text-primary text-xs font-bold mb-2 flex items-center gap-1">
-                      <span className="material-symbols-outlined text-xs">trending_up</span>{graphStats.nodes > 0 ? '+' + (graphStats.nodes * 0.2).toFixed(1) + '%' : 'N/A'}
+                      <span className="material-symbols-outlined text-xs">{meanSync != null ? 'insights' : 'pending'}</span>{meanSync != null ? 'Avg mastery' : 'No data yet'}
                     </span>
                   </div>
                 </div>
@@ -174,7 +162,7 @@ export default function ClassStatisticsPage() {
                         <div className="flex items-center gap-4">
                           <div className="text-right">
                             <span className="text-[10px] font-black text-white/30 uppercase tracking-widest block mb-1">Resonance Score</span>
-                            <span className="text-3xl font-headline font-bold text-white tracking-tight">{card.resonanceScore}%</span>
+                            <span className="text-3xl font-headline font-bold text-white tracking-tight">{card.resonanceScore != null ? `${card.resonanceScore}%` : '—'}</span>
                           </div>
                           
                           <div className="relative">
@@ -220,9 +208,9 @@ export default function ClassStatisticsPage() {
                             <div className="h-4 w-full relative flex items-center">
                               <div className="absolute inset-0 sparkline-gradient rounded-full opacity-30"></div>
                               <div className="w-full h-[2px] bg-white/10 rounded-full overflow-hidden">
-                                <div 
-                                  className="h-full bg-primary shadow-[0_0_8px_#4CAE54]" 
-                                  style={{ width: `${card.syncTrend}%` }}
+                                <div
+                                  className="h-full bg-primary shadow-[0_0_8px_#4CAE54]"
+                                  style={{ width: `${card.syncTrend ?? 0}%` }}
                                 ></div>
                               </div>
                             </div>

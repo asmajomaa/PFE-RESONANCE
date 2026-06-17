@@ -10,7 +10,31 @@ export default function NewResoclassPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [inviteCode, setInviteCode] = useState("");
   const [createdRoom, setCreatedRoom] = useState<any>(null);
+  const [copied, setCopied] = useState(false);
   const navigate = useNavigate();
+
+  const copyInviteCode = async () => {
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(inviteCode);
+      } else {
+        // Fallback for non-secure contexts (e.g. LAN IP without HTTPS)
+        const ta = document.createElement("textarea");
+        ta.value = inviteCode;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.focus();
+        ta.select();
+        document.execCommand("copy");
+        document.body.removeChild(ta);
+      }
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setCopied(false);
+    }
+  };
 
   const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
 
@@ -171,12 +195,12 @@ export default function NewResoclassPage() {
               </div>
               <div className="flex gap-4 justify-center">
                 <button
-                  onClick={() => { navigator.clipboard.writeText(inviteCode); }}
-                  className="px-6 py-3 bg-white/5 border border-white/10 rounded-xl text-xs font-bold uppercase tracking-widest text-white hover:bg-white/10 transition-all"
+                  onClick={copyInviteCode}
+                  className={`px-6 py-3 border rounded-xl text-xs font-bold uppercase tracking-widest transition-all ${copied ? 'bg-primary/20 border-primary/40 text-primary' : 'bg-white/5 border-white/10 text-white hover:bg-white/10'}`}
                 >
                   <span className="flex items-center gap-2">
-                    <span className="material-symbols-outlined text-sm">content_copy</span>
-                    Copy Code
+                    <span className="material-symbols-outlined text-sm">{copied ? 'check' : 'content_copy'}</span>
+                    {copied ? 'Copied!' : 'Copy Code'}
                   </span>
                 </button>
                 <button
