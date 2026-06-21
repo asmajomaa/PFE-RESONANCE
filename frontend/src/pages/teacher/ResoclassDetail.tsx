@@ -93,16 +93,20 @@ export default function ResoclassDetailPage() {
         }
       };
       
-      // Wait a tiny bit for the scale/zoom transition to start/complete so bounding box is correct
-      const timer = setTimeout(updateSize, 150);
-      
+      // Measure after the open animation finishes (~500ms) so the bounding box
+      // is the final, un-scaled size — measuring mid-animation gives a shrunken
+      // box that can leave the WebGL canvas effectively zero-area / off-screen.
+      const t1 = setTimeout(updateSize, 150);
+      const t2 = setTimeout(updateSize, 550);
+
       window.addEventListener('resize', updateSize);
       return () => {
-        clearTimeout(timer);
+        clearTimeout(t1);
+        clearTimeout(t2);
         window.removeEventListener('resize', updateSize);
       };
     }
-  }, [showGraph]);
+  }, [showGraph, isGraphLoading, graphData]);
 
   useEffect(() => {
     const savedClasses = localStorage.getItem('reso_classes');
@@ -354,6 +358,53 @@ export default function ResoclassDetailPage() {
       else next.add(key);
       return next;
     });
+  };
+
+  // Toggle a graph node in/out of the generation selection set (mirrors edge select).
+  const toggleNodeSelection = (nodeId: number | string) => {
+    setSelectedNodeIds(prev => {
+      const next = new Set(prev);
+      let found = false;
+      for (let item of next) {
+        if (String(item) === String(nodeId)) { next.delete(item); found = true; break; }
+      }
+      if (!found) next.add(nodeId as any);
+      return next;
+    });
+  };
+
+  const isNodeSelected = (nodeId: number | string) =>
+    Array.from(selectedNodeIds).some(sid => String(sid) === String(nodeId));
+
+  // Generate from a SINGLE clicked node, independent of the multi-select set.
+  const handleGenerateFromNode = async (node: any, type: 'quiz' | 'exercise') => {
+    if (!node) return;
+    const query = `node_ids=${node.id}`;
+    if (type === 'quiz') {
+      setIsGeneratingQuiz(true); setActiveTab('quiz'); setMode('quiz');
+      try {
+        const res = await fetch(`${API_URL}/quiz/0?${query}`);
+        const data = await res.json();
+        if (!res.ok || data.error) throw new Error(data.error || 'Quiz generation failed');
+        setGeneratedQuiz(data); setIsValidated(false);
+      } catch (err) {
+        console.error('Quiz generation failed:', err);
+        setGeneratedQuiz(null);
+        alert(`Quiz generation failed: ${err instanceof Error ? err.message : 'Unknown error'}.\nMake sure the backend is running, then try again.`);
+      } finally { setIsGeneratingQuiz(false); }
+    } else {
+      setIsGeneratingExercise(true); setActiveTab('exercise'); setMode('exercises');
+      try {
+        const res = await fetch(`${API_URL}/exercises/0?${query}`);
+        const data = await res.json();
+        if (!res.ok || data.error) throw new Error(data.error || 'Exercise generation failed');
+        setGeneratedExercise(data); setIsValidated(false);
+      } catch (err) {
+        console.error('Exercise generation failed:', err);
+        setGeneratedExercise(null);
+        alert(`Exercise generation failed: ${err instanceof Error ? err.message : 'Unknown error'}.\nMake sure the backend is running, then try again.`);
+      } finally { setIsGeneratingExercise(false); }
+    }
   };
 
   const onDrop = (e: React.DragEvent) => {
@@ -1078,9 +1129,15 @@ export default function ResoclassDetailPage() {
                             ref={graphRef}
                             key={`graph-${id}`}
                             graphData={graphData}
-                            nodeLabel={(node: any) => node.label || node.id}
+                            nodeLabel={(node: any) => `${node.label || node.id} — click to select for generation`}
                             nodeColor={(node: any) => {
                               if (selectedNode && node.id === selectedNode.id) return '#FFFFFF';
+                              // Cyan = picked for content generation (matches edge-selection colour).
+                              if (isNodeSelected(node.id)) return '#00E5FF';
+                              // Global student-performance traffic light from the backend:
+                              // red = high wrong-answer rate, yellow = shaky, green = healthy.
+                              if (node.status === 'red') return '#FF3B30';
+                              if (node.status === 'yellow') return '#FFD60A';
                               return '#39FF14';
                             }}
                             nodeVal={(node: any) => node.val || 10}
@@ -1103,17 +1160,43 @@ export default function ResoclassDetailPage() {
                             linkDirectionalParticleWidth={2}
                             linkHoverPrecision={10}
                             backgroundColor="rgba(0,0,0,0)"
-                            onNodeClick={(node: any) => setSelectedNode(node)}
+                            onNodeClick={(node: any) => { setSelectedNode(node); toggleNodeSelection(node.id); }}
                             onLinkClick={(link: any) => toggleEdgeSelection(link)}
+                            onEngineStop={() => { try { graphRef.current?.zoomToFit(600, 120); } catch { /* graph may have unmounted */ } }}
                             width={modalDimensions.width}
                             height={modalDimensions.height}
                           />
 
-                          <NodeInfoPanel 
+                          <NodeInfoPanel
                             selectedNode={selectedNode}
                             filteredGraphData={graphData}
                             onClose={() => setSelectedNode(null)}
-                          />
+                          >
+                            <div className="space-y-2">
+                              <div className="flex items-center gap-2">
+                                <button
+                                  onClick={() => handleGenerateFromNode(selectedNode, 'quiz')}
+                                  disabled={isGeneratingQuiz}
+                                  className="flex-1 py-3 bg-blue-500/15 border border-blue-500/40 text-blue-300 text-[9px] font-black uppercase tracking-[0.2em] rounded-xl hover:bg-blue-500/25 transition-all disabled:opacity-50"
+                                >
+                                  Quiz
+                                </button>
+                                <button
+                                  onClick={() => handleGenerateFromNode(selectedNode, 'exercise')}
+                                  disabled={isGeneratingExercise}
+                                  className="flex-1 py-3 bg-primary/15 border border-primary/40 text-primary text-[9px] font-black uppercase tracking-[0.2em] rounded-xl hover:bg-primary/25 transition-all disabled:opacity-50"
+                                >
+                                  Exercise
+                                </button>
+                              </div>
+                              <button
+                                onClick={() => toggleNodeSelection(selectedNode.id)}
+                                className={`w-full py-2.5 text-[9px] font-black uppercase tracking-[0.2em] rounded-xl border transition-all ${isNodeSelected(selectedNode.id) ? 'bg-[#00E5FF]/15 border-[#00E5FF]/40 text-[#00E5FF]' : 'bg-white/5 border-white/15 text-white/50 hover:text-white/80'}`}
+                              >
+                                {isNodeSelected(selectedNode.id) ? '✓ In Selection — Remove' : 'Add to Selection'}
+                              </button>
+                            </div>
+                          </NodeInfoPanel>
 
                           <div className="absolute bottom-10 left-10 z-[60] flex items-center gap-6">
                             <div className="flex items-center gap-3 bg-black/40 px-4 py-2 rounded-full border border-white/5 backdrop-blur-md">
@@ -1123,11 +1206,80 @@ export default function ResoclassDetailPage() {
                             <div className="text-[9px] font-bold text-white/20 uppercase tracking-widest">
                               {graphData.nodes.length} Nodes Mapped
                             </div>
+                            {/* Performance legend */}
+                            <div className="flex items-center gap-4 bg-black/40 px-4 py-2 rounded-full border border-white/5 backdrop-blur-md">
+                              <span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-[#39FF14]"></span><span className="text-[9px] font-bold text-white/40 uppercase tracking-widest">OK</span></span>
+                              <span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-[#FFD60A]"></span><span className="text-[9px] font-bold text-white/40 uppercase tracking-widest">Shaky</span></span>
+                              <span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-[#FF3B30]"></span><span className="text-[9px] font-bold text-white/40 uppercase tracking-widest">Failing</span></span>
+                            </div>
                           </div>
+
+                          {/* Struggling-concepts panel — global wrong-answer rate per concept */}
+                          {(() => {
+                            const struggling = graphData.nodes
+                              .filter((n: any) => n.status === 'red' || n.status === 'yellow')
+                              .sort((a: any, b: any) => (b.wrong_rate || 0) - (a.wrong_rate || 0));
+                            if (struggling.length === 0) return null;
+                            return (
+                              <div className="absolute top-10 left-10 z-[60] w-72 bg-black/50 border border-white/10 rounded-2xl backdrop-blur-md overflow-hidden">
+                                <div className="px-4 py-3 border-b border-white/10 flex items-center gap-2">
+                                  <span className="material-symbols-outlined text-[#FF3B30] text-base">warning</span>
+                                  <span className="text-[10px] font-black text-white/70 uppercase tracking-widest">Concepts Needing Attention</span>
+                                </div>
+                                <div className="max-h-60 overflow-y-auto custom-scrollbar">
+                                  {struggling.map((n: any) => (
+                                    <button
+                                      key={n.id}
+                                      onClick={() => setSelectedNode(n)}
+                                      className="w-full flex items-center justify-between gap-3 px-4 py-2.5 hover:bg-white/5 transition-colors text-left"
+                                    >
+                                      <span className="flex items-center gap-2 min-w-0">
+                                        <span className={`w-2 h-2 rounded-full shrink-0 ${n.status === 'red' ? 'bg-[#FF3B30]' : 'bg-[#FFD60A]'}`}></span>
+                                        <span className="text-[11px] text-white/70 truncate">{n.label || `Node ${n.id}`}</span>
+                                      </span>
+                                      <span className="text-[10px] font-mono font-bold text-white/40 shrink-0">
+                                        {Math.round((n.wrong_rate || 0) * 100)}% · {n.attempts || 0}
+                                      </span>
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+                            );
+                          })()}
+
+                          {/* Node-selection toolbar — concept-based generation from graph picks */}
+                          {selectedNodeIds.size > 0 && (
+                            <div className="absolute top-10 right-10 z-[60] flex items-center gap-3 bg-[#00E5FF]/10 border border-[#00E5FF]/40 px-5 py-3 rounded-2xl backdrop-blur-md">
+                              <span className="material-symbols-outlined text-[#00E5FF] text-lg">hub</span>
+                              <span className="text-[10px] font-black text-[#00E5FF] uppercase tracking-widest">
+                                {selectedNodeIds.size} node{selectedNodeIds.size > 1 ? 's' : ''} selected
+                              </span>
+                              <button
+                                onClick={() => handleGenerateQuiz()}
+                                disabled={isGeneratingQuiz}
+                                className="ml-2 px-3 py-1.5 bg-[#00E5FF]/20 hover:bg-[#00E5FF]/30 text-[#00E5FF] rounded-lg text-[9px] font-black uppercase tracking-widest transition-all disabled:opacity-50"
+                              >
+                                Quiz
+                              </button>
+                              <button
+                                onClick={() => handleGenerateExercise()}
+                                disabled={isGeneratingExercise}
+                                className="px-3 py-1.5 bg-[#00E5FF]/20 hover:bg-[#00E5FF]/30 text-[#00E5FF] rounded-lg text-[9px] font-black uppercase tracking-widest transition-all disabled:opacity-50"
+                              >
+                                Exercise
+                              </button>
+                              <button
+                                onClick={() => setSelectedNodeIds(new Set())}
+                                className="px-2 py-1.5 text-white/40 hover:text-white/80 text-[9px] font-bold uppercase tracking-widest transition-all"
+                              >
+                                Clear
+                              </button>
+                            </div>
+                          )}
 
                           {/* Edge-selection toolbar — relationship-based generation */}
                           {selectedEdges.size > 0 && (
-                            <div className="absolute top-10 right-10 z-[60] flex items-center gap-3 bg-[#00E5FF]/10 border border-[#00E5FF]/40 px-5 py-3 rounded-2xl backdrop-blur-md">
+                            <div className={`absolute ${selectedNodeIds.size > 0 ? 'top-28' : 'top-10'} right-10 z-[60] flex items-center gap-3 bg-[#00E5FF]/10 border border-[#00E5FF]/40 px-5 py-3 rounded-2xl backdrop-blur-md`}>
                               <span className="material-symbols-outlined text-[#00E5FF] text-lg">share</span>
                               <span className="text-[10px] font-black text-[#00E5FF] uppercase tracking-widest">
                                 {selectedEdges.size} relationship{selectedEdges.size > 1 ? 's' : ''} selected

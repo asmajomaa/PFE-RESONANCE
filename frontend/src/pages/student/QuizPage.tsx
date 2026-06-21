@@ -37,6 +37,8 @@ export default function QuizPage() {
   const [score, setScore] = useState(0);
   const [materialTitle, setMaterialTitle] = useState('Resonance Assessment');
   const [isWrong, setIsWrong] = useState(false);
+  // Real graph node ids this quiz covers — drives correct attempt attribution.
+  const [attemptNodeIds, setAttemptNodeIds] = useState<number[]>([]);
 
   // Fallback quiz data when backend has no content
   const fallbackQuiz: QuizQuestion[] = [
@@ -74,6 +76,21 @@ export default function QuizPage() {
           data = await api.get(`/quiz/${nodeId}${query}`, { token: token ?? undefined });
         }
         
+        // Resolve the REAL graph node ids this quiz covers, in priority order:
+        // 1) ids echoed by the backend, 2) the node_ids URL param, 3) the path
+        // node id if it's a real (non-'0') id. Never attribute to node 0/fallback.
+        const resolveIds = (): number[] => {
+          if (data && Array.isArray(data.node_ids) && data.node_ids.length > 0) {
+            return data.node_ids.map((n: any) => parseInt(String(n), 10)).filter((n: number) => !isNaN(n));
+          }
+          if (nodeIdsParam) {
+            return nodeIdsParam.split(',').map((n) => parseInt(n.trim(), 10)).filter((n) => !isNaN(n));
+          }
+          const single = parseInt(nodeId, 10);
+          return !isNaN(single) && nodeId !== '0' ? [single] : [];
+        };
+        setAttemptNodeIds(resolveIds());
+
         if (data && data.questions && data.questions.length > 0) {
           // Map backend response to our format
           const mapped: QuizQuestion[] = data.questions.map((q: any, idx: number) => {
@@ -117,12 +134,32 @@ export default function QuizPage() {
   const handleSubmit = async () => {
     if (questions.length === 0 || selectedOption === null) return;
     const current = questions[currentQuestion];
-    if (selectedOption === current.correctAnswer) {
+    const isCorrect = selectedOption === current.correctAnswer;
+
+    // === ATTEMPT LOOPBACK: record EVERY answer (right or wrong) against the REAL
+    // graph node(s) so the teacher dashboard's per-concept wrong-answer rate /
+    // status reflects reality. Skip entirely if we have no real node id (e.g.
+    // offline fallback quiz) rather than polluting a phantom node. ===
+    if (attemptNodeIds.length > 0) {
+      try {
+        await Promise.all(attemptNodeIds.map((nid) =>
+          api.post('/attempt', {
+            student_id: user?.email || 'anonymous',
+            node_id: String(nid),
+            correct: isCorrect,
+          }, { token: token ?? undefined })
+        ));
+      } catch (err) {
+        console.warn('Attempt sync failed (offline mode):', err);
+      }
+    }
+
+    if (isCorrect) {
       const newScore = score + 1;
       setScore(newScore);
       setShowResult(true);
 
-      // === MASTERY LOOPBACK: Persist score to Supabase ===
+      // === MASTERY LOOPBACK: Persist cumulative BKT mastery on success. ===
       try {
         const resonanceScore = Math.min(1.0, (newScore / questions.length) * 1.2);
         await api.post('/mastery/update', {

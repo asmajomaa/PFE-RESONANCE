@@ -83,7 +83,8 @@ export default function ResoclassNeuralMap() {
             const validIds = new Set(nodes.map((n: any) => n.id));
             const links = rawGraph.links
               .filter((l: any) => validIds.has(l.source) && validIds.has(l.target))
-              .map((link: any) => ({ ...link, resonance: Math.floor(Math.random() * 40) + 60 }));
+              // Real resonance from the engine's edge weight — never fabricated.
+              .map((link: any) => ({ ...link, resonance: Math.round((link.value || 0) * 100) }));
 
             const graph = { nodes, links };
             setGraphData(graph);
@@ -134,7 +135,7 @@ export default function ResoclassNeuralMap() {
             const validIds = new Set(nodes.map((n: any) => n.id));
             const links = rawGraph.links
               .filter((l: any) => validIds.has(l.source) && validIds.has(l.target))
-              .map((link: any) => ({ ...link, resonance: link.resonance || Math.floor(Math.random() * 40) + 60 }));
+              .map((link: any) => ({ ...link, resonance: Math.round((link.value || 0) * 100) }));
             const graph = { nodes, links };
             setGraphData(graph);
             setIsGenerated(true);

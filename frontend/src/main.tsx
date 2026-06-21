@@ -2,6 +2,7 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { BrowserRouter } from 'react-router-dom';
 import { AuthProvider } from '@/context/AuthContext';
+import './lib/installAuthFetch'; // side effect: attach Supabase bearer token to backend fetches
 import App from './App';
 import './index.css';
 

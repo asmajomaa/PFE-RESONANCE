@@ -246,7 +246,6 @@ export default function ClassStatisticsPage() {
         <div className="h-5 w-px bg-white/10"></div>
         <div className="flex items-center gap-6">
           <span className="text-[10px] uppercase tracking-[0.15em] text-white/50 font-bold">Active Nodes: {graphStats.nodes}</span>
-          <span className="text-[10px] uppercase tracking-[0.15em] text-white/50 font-bold">Latency: 0.2ms</span>
         </div>
       </div>
     </div>

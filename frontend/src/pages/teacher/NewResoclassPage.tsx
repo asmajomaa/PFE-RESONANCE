@@ -11,6 +11,7 @@ export default function NewResoclassPage() {
   const [inviteCode, setInviteCode] = useState("");
   const [createdRoom, setCreatedRoom] = useState<any>(null);
   const [copied, setCopied] = useState(false);
+  const [error, setError] = useState("");
   const navigate = useNavigate();
 
   const copyInviteCode = async () => {
@@ -51,6 +52,7 @@ export default function NewResoclassPage() {
 
   const handleSubmit = async () => {
     if (!className) return;
+    setError("");
     setIsSubmitting(true);
     
     try {
@@ -82,23 +84,14 @@ export default function NewResoclassPage() {
       setInviteCode(room.invite_code);
       setCreatedRoom(room);
     } catch (err) {
-      console.warn("Backend room creation failed, falling back to local creation:", err);
-      
-      const mockInvite = Math.random().toString(36).substring(2, 8).toUpperCase();
-      const mockRoom = {
-        id: 'local-' + Date.now(),
-        title: className,
-        invite_code: mockInvite,
-        img: "/room-placeholder.svg"
-      };
-
-      const saved = localStorage.getItem('reso_classes');
-      const classes = saved ? JSON.parse(saved) : [];
-      classes.push(mockRoom);
-      localStorage.setItem('reso_classes', JSON.stringify(classes));
-      
-      setInviteCode(mockInvite);
-      setCreatedRoom(mockRoom);
+      // Do NOT fabricate a local-only room: a 'local-*' id never maps to real
+      // engine nodes, so its graph/quizzes can never work. Surface the real
+      // failure so the teacher knows the engine is unreachable and can retry.
+      console.error("Room creation failed:", err);
+      setError(
+        "Could not reach the Resonance Engine to create this Resoclass. " +
+        "Make sure the backend is running, then try again."
+      );
     } finally {
       setIsSubmitting(false);
     }
@@ -160,6 +153,9 @@ export default function NewResoclassPage() {
                       <span className="material-symbols-outlined text-xl">{isSubmitting ? 'sync' : 'lock_open'}</span>
                       {isSubmitting ? 'Initializing...' : 'create Resoclass'}
                     </button>
+                    {error && (
+                      <p className="text-red-400 text-xs font-medium text-center mt-2">{error}</p>
+                    )}
                   </div>
                 </div>
 
@@ -222,8 +218,7 @@ export default function NewResoclassPage() {
         </div>
         <div className="h-5 w-px bg-white/10"></div>
         <div className="flex items-center gap-6">
-          <span className="text-[10px] uppercase tracking-[0.15em] text-white/50 font-bold">Active Nodes: 14</span>
-          <span className="text-[10px] uppercase tracking-[0.15em] text-white/50 font-bold">Latency: 0.2ms</span>
+          <span className="text-[10px] uppercase tracking-[0.15em] text-white/50 font-bold">Resonance Engine</span>
         </div>
       </div>
     </div>

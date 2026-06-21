@@ -1027,9 +1027,10 @@ class ResonanceEngine:
         return " ".join(sentences[:num_sentences]) if sentences else ""
 
     async def generate_quiz(
-        self, 
-        node_id: Union[int, List[int]], 
-        num_questions: int = 3
+        self,
+        node_id: Union[int, List[int]],
+        num_questions: int = 3,
+        band_override: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         Generate a validated quiz for a node using ContentGenerator.
@@ -1055,7 +1056,12 @@ class ResonanceEngine:
                 content = node.get('content', '') if node else ''
                 title = node.get('metadata', {}).get('title', title) if node else title
                 band = node.get('metadata', {}).get('resonance_band', 'fundamental') if node else 'fundamental'
-            
+
+            # An explicit cognitive-band override (e.g. a teacher asking to make the
+            # quiz "harder/more profound") takes precedence over the node's own band.
+            if band_override:
+                band = band_override
+
             if not content:
                 questions = self.tuner.generate_quiz(node_id[0] if isinstance(node_id, list) else node_id, num_questions=num_questions)
             else:
@@ -1092,9 +1098,10 @@ class ResonanceEngine:
             return {'material_title': title, 'questions': [], 'num_questions': 0, 'success': False}
 
     async def generate_exercises(
-        self, 
-        node_id: Union[int, List[int]], 
-        num_exercises: int = 3
+        self,
+        node_id: Union[int, List[int]],
+        num_exercises: int = 3,
+        band_override: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         """
         Generate practice exercises for a node using ContentGenerator.
@@ -1113,7 +1120,11 @@ class ResonanceEngine:
                 node = self.get_material(node_id)
                 content = node.get('content', '') if node else ''
                 band = node.get('metadata', {}).get('resonance_band', 'procedural') if node else 'procedural'
-                
+
+            # Explicit band override (e.g. "make it more profound/harder") wins.
+            if band_override:
+                band = band_override
+
             if not content:
                 return self.tuner.generate_exercises(node_id[0] if isinstance(node_id, list) else node_id, num_exercises=num_exercises)
             

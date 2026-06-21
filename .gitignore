@@ -65,8 +65,11 @@ tests/
 test_calc.txt
 
 # Runtime engine state (regenerated at runtime — never commit)
+.probe_texts.json
 .rooms_persist.json
 .staged_files_persist.json
+.staged_uploads/
+.answer_attempts_persist.json
 .resonance_graph/
 .vector_db/
 mlflow.db

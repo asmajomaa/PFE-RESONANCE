@@ -296,6 +296,29 @@ class ResonanceGraph:
         """L2 normalize for cosine similarity via inner product."""
         norm = np.linalg.norm(vec)
         return vec / (norm + 1e-8) if norm > 1e-8 else vec
+
+    # Reserved scope for material fed directly into the command center (not a resoclass).
+    COMMAND_CENTER_SCOPE = "__command_center__"
+
+    @staticmethod
+    def _scope_of(meta: Optional[Dict[str, Any]]) -> str:
+        """Return the isolation scope of a node.
+
+        Nodes carry an explicit ``scope`` (a resoclass room_id, or the reserved
+        command-center scope). Legacy nodes without one fall back to their first
+        room tag, or the command-center scope when untagged. Edges and
+        deduplication are confined to a single scope so a resoclass graph never
+        links to or merges with the command-center graph or another resoclass.
+        """
+        if not meta:
+            return ResonanceGraph.COMMAND_CENTER_SCOPE
+        s = meta.get("scope")
+        if s:
+            return s
+        rooms = meta.get("rooms")
+        if rooms:
+            return rooms[0]
+        return ResonanceGraph.COMMAND_CENTER_SCOPE
     
     # =========================================================
     # Batch Ingestion (Production-Ready)
@@ -316,8 +339,15 @@ class ResonanceGraph:
                 scores, indices = self.index.search(candidate_matrix, 1)  # type: ignore
                 
                 for i, (sig, score, idx) in enumerate(zip(signatures, scores, indices)):
-                    # Cosine similarity threshold for near-duplicate
-                    if score[0] > 0.99 and idx[0] >= 0:
+                    # Cosine similarity threshold for near-duplicate. Dedup is
+                    # scope-aware: an identical chunk fed to a different resoclass
+                    # must NOT collapse onto the existing node, or the two graphs
+                    # would silently share (and cross-link through) that node.
+                    same_scope = (
+                        idx[0] >= 0
+                        and self._scope_of(self.metadata[int(idx[0])]) == self._scope_of(sig.metadata or {})
+                    )
+                    if score[0] > 0.99 and idx[0] >= 0 and same_scope:
                         logger.info(f"Duplicate node detected: '{sig.primary_concept}' matches existing node {idx[0]} (score: {score[0]:.4f})")
                         duplicate_map[i] = int(idx[0])
                     else:
@@ -420,6 +450,41 @@ class ResonanceGraph:
             if node_id >= len(self.edges): return []
             return self.edges.get(node_id, [])
 
+    def add_relation_edge(
+        self,
+        source_id: int,
+        target_id: int,
+        relation: str,
+        strength: float,
+    ) -> bool:
+        """Add a single *typed* directed edge (e.g. ILLUSTRATES) between two
+        existing nodes.
+
+        Unlike the auto-connect resonance edges (which are untyped and symmetric),
+        this is used to express explicit pedagogical relations — currently a
+        visual node ``-[:ILLUSTRATES]->`` a concept node, mirroring the Neo4j
+        adapter's edge semantics. Idempotent for the same (source, target,
+        relation) triple. Returns True if a new edge was added.
+        """
+        with self._lock:
+            src, tgt = int(source_id), int(target_id)
+            if src == tgt:
+                return False
+            if src >= len(self.embeddings) or tgt >= len(self.embeddings):
+                return False
+            existing = self.edges.setdefault(src, [])
+            if any(e.get("target") == tgt and e.get("relation") == relation for e in existing):
+                return False
+            edge_data = {
+                "target": tgt,
+                "strength": float(strength),
+                "weight": float(strength),
+                "relation": relation,
+            }
+            existing.append(edge_data)
+            self._nx_graph.add_edge(src, tgt, **edge_data)
+            return True
+
     def get_node(self, node_id: int) -> Dict[str, Any]:
         """Aligned node retrieval."""
         with self._lock:
@@ -433,6 +498,52 @@ class ResonanceGraph:
                 "metadata": self.metadata[node_id]
             }
     
+    # =========================================================
+    # Edge typing (PREREQUISITE vs RELATED)
+    # =========================================================
+    def _classify_relation(self, a: int, b: int) -> Tuple[str, Optional[int]]:
+        """Classify the pedagogical relation between two connected concept nodes.
+
+        Direction comes from the cognitive band ordering (fundamental →
+        foundational → applied → analytical → creative): a node in a *lower*
+        band is more foundational, so it is a PREREQUISITE of a node in a higher
+        band. Nodes in the *same* band are siblings — a symmetric RELATED link.
+
+        Returns (relation, prerequisite_node_id). ``prerequisite_node_id`` is the
+        lower-band node for PREREQUISITE, or None for RELATED. Visual nodes keep
+        their own ILLUSTRATES edges and are never retyped here.
+        """
+        # A visual node relates to concepts via ILLUSTRATES, never prerequisite.
+        meta_a = self.metadata[a] if a < len(self.metadata) else {}
+        meta_b = self.metadata[b] if b < len(self.metadata) else {}
+        a_visual = meta_a.get("source_type") == "visual" or meta_a.get("node_type") == "visual"
+        b_visual = meta_b.get("source_type") == "visual" or meta_b.get("node_type") == "visual"
+        if a_visual or b_visual:
+            return "ILLUSTRATES", None
+
+        order = ResonanceScorer.BAND_ORDER
+        band_a = self._node_band(a)
+        band_b = self._node_band(b)
+        ia = order.index(band_a) if band_a in order else -1
+        ib = order.index(band_b) if band_b in order else -1
+
+        if ia >= 0 and ib >= 0 and ia != ib:
+            return "PREREQUISITE", (a if ia < ib else b)
+        return "RELATED", None
+
+    def _node_band(self, i: int) -> str:
+        """Cognitive band used for edge typing. Prefers ``resonance_band`` (the
+        anchor-cosine label shown in the graph) over ``primary_concept`` (SetFit),
+        because the two classifiers can disagree and resonance_band is what the
+        UI displays — keeping edge direction consistent with what users see."""
+        if i < len(self.metadata):
+            rb = self.metadata[i].get("resonance_band")
+            if rb:
+                return str(rb).lower()
+        if i < len(self.primary_concepts) and self.primary_concepts[i]:
+            return str(self.primary_concepts[i]).lower()
+        return ""
+
     # =========================================================
     # Symmetric Edge Construction
     # =========================================================
@@ -454,6 +565,12 @@ class ResonanceGraph:
                 # Skip resonance connection if either node is a chunk node (hierarchical restriction)
                 if (self.metadata[node_id].get("node_type") == "chunk" or
                     self.metadata[neighbor_id].get("node_type") == "chunk"):
+                    continue
+
+                # Scope fence: only connect nodes within the same isolation scope
+                # so a resoclass graph never links to the command-center graph or
+                # to a different resoclass, even though they share one FAISS index.
+                if self._scope_of(self.metadata[node_id]) != self._scope_of(self.metadata[int(neighbor_id)]):
                     continue
 
                 # Conceptual-proximity floor: a pair must be close in EITHER the
@@ -482,14 +599,24 @@ class ResonanceGraph:
                 )
                 
                 if resonance >= self.config.resonance_threshold:
+                    # Type the pedagogical relation. PREREQUISITE is directional
+                    # (lower band → higher band); RELATED is symmetric. Both
+                    # directed edges carry the relation + the prerequisite node
+                    # id so direction is recoverable from either end.
+                    relation, prereq_id = self._classify_relation(node_id, int(neighbor_id))
+
                     # Add outgoing edge
-                    edge_data = {"target": int(neighbor_id), "strength": resonance, "weight": resonance}
+                    edge_data = {"target": int(neighbor_id), "strength": resonance, "weight": resonance, "relation": relation}
+                    if prereq_id is not None:
+                        edge_data["prerequisite_node"] = prereq_id
                     self.edges[node_id].append(edge_data)
                     self._nx_graph.add_edge(node_id, int(neighbor_id), **edge_data)
-                    
+
                     # Add symmetric incoming edge if not already present
                     if node_id not in [e["target"] for e in self.edges.get(int(neighbor_id), [])]:
-                        sym_edge = {"target": node_id, "strength": resonance, "weight": resonance}
+                        sym_edge = {"target": node_id, "strength": resonance, "weight": resonance, "relation": relation}
+                        if prereq_id is not None:
+                            sym_edge["prerequisite_node"] = prereq_id
                         self.edges.setdefault(int(neighbor_id), []).append(sym_edge)
                         self._nx_graph.add_edge(int(neighbor_id), node_id, **sym_edge)
     
@@ -711,7 +838,15 @@ class ResonanceGraph:
             for e in edge_list:
                 # Ensure weight/strength compatibility
                 res = e.get("strength", e.get("weight", 0.5))
-                self._nx_graph.add_edge(int(u), int(e["target"]), strength=res, weight=res)
+                attrs = {"strength": res, "weight": res}
+                # Preserve typed-edge attributes (ILLUSTRATES / PREREQUISITE /
+                # RELATED) so they survive save→load; otherwise a restart would
+                # silently downgrade every edge back to untyped.
+                if e.get("relation"):
+                    attrs["relation"] = e["relation"]
+                if e.get("prerequisite_node") is not None:
+                    attrs["prerequisite_node"] = e["prerequisite_node"]
+                self._nx_graph.add_edge(int(u), int(e["target"]), **attrs)
     
     # =========================================================
     # Utilities & Export

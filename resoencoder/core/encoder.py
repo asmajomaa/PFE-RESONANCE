@@ -1039,14 +1039,21 @@ class ResonanceEncoder:
         if not raw_sentences:
             raw_sentences = [text]
 
+        # Sentence vectors are only used for the centrality score below — they do
+        # NOT need a cognitive band, so they must NOT go through encode_single().
+        # encode_single() runs the full Tier-1/2/3 cascade per call, and short
+        # sentence fragments rarely form a conformal singleton, so each one
+        # escalated to the Tier-3 LLM. That turned one node into dozens of live
+        # LLM calls and dominated ingest latency. Embed the sentences directly in
+        # a single batch instead — the cascade now runs exactly once per node
+        # (the document-level encode_single(text) above).
         sentence_embeddings: List[List[float]] = []
-        for sent in raw_sentences:
-            try:
-                sent_sig = self.encode_single(sent)
-                sentence_embeddings.append(sent_sig.embedding)
-            except Exception:
-                # Fallback: reuse document embedding
-                sentence_embeddings.append(sig.embedding)
+        try:
+            sent_embs = self.compute_embeddings(raw_sentences, show_progress=False)
+            sentence_embeddings = [np.asarray(e, dtype=np.float32).tolist() for e in sent_embs]
+        except Exception:
+            # Fallback: reuse the document embedding for every sentence
+            sentence_embeddings = [list(sig.embedding) for _ in raw_sentences]
 
         # 3. Centrality — cosine similarity of each sentence to the document centroid
         doc_emb = np.array(sig.embedding, dtype=np.float32)

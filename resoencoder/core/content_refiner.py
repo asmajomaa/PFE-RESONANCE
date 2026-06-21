@@ -33,7 +33,7 @@ import re
 import random
 import logging
 from copy import deepcopy
-from typing import Dict, Any, List, Optional, Tuple
+from typing import Dict, Any, List, Optional
 
 logger = logging.getLogger("content_refiner")
 
@@ -76,15 +76,18 @@ class RegexContentRefiner:
     P_EX_DESC = re.compile(r"\b(?:change|set|edit|rewrite)\s+(?:exercise|ex)\s*#?\s*(\d+)\s+description\s+to\s*:?\s*(.+)", re.I)
 
     QUIZ_HELP = (
-        "Free edits I can apply to a quiz: 'remove question 3', 'keep only question 2', "
-        "'shuffle questions', 'shuffle options', 'set question 2 answer to C', "
-        "'change question 1 to: <text>', 'change question 1 option B to: <text>', "
-        "'set question 2 explanation to: <text>'."
+        "I can make it harder/easier or add/remove questions (e.g. 'make it harder', "
+        "'more profound with more questions', '8 questions'), and apply surgical edits: "
+        "'remove question 3', 'keep only question 2', 'shuffle questions', 'shuffle options', "
+        "'set question 2 answer to C', 'change question 1 to: <text>', "
+        "'change question 1 option B to: <text>', 'set question 2 explanation to: <text>'."
     )
     EX_HELP = (
-        "Free edits I can apply to exercises: 'remove exercise 2', 'keep only exercise 1', "
-        "'shuffle exercises', 'change exercise 1 title to: <text>', 'set exercise 2 time to 15', "
-        "'change exercise 1 problem to: <text>', 'change exercise 1 description to: <text>'."
+        "I can make it harder/easier or add/remove exercises (e.g. 'make it more profound', "
+        "'add more exercises', '5 exercises'), and apply surgical edits: 'remove exercise 2', "
+        "'keep only exercise 1', 'shuffle exercises', 'change exercise 1 title to: <text>', "
+        "'set exercise 2 time to 15', 'change exercise 1 problem to: <text>', "
+        "'change exercise 1 description to: <text>'."
     )
 
     # ──────────────────────────────────────────────────────────────────────────
@@ -261,6 +264,70 @@ class RegexContentRefiner:
             return self._ok_ex(p, f"Updated exercise {m.group(1)} description.")
 
         return self._fail_ex(p, f"I couldn't parse that as a free edit. {self.EX_HELP}")
+
+    # ──────────────────────────────────────────────────────────────────────────
+    # Open-ended intent detection (difficulty / quantity → regenerate)
+    # ──────────────────────────────────────────────────────────────────────────
+    # These don't edit the existing artifact in place — they signal that the
+    # caller should REGENERATE the content with adjusted parameters (a harder
+    # cognitive band, more items, etc.). This covers the natural-language asks
+    # the surgical patterns can't, e.g. "make it more profound and add questions".
+    _HARDER = re.compile(
+        r"\b(harder|more\s+(?:difficult|profound|advanced|rigorous|challenging|complex|in[\s-]?depth|deep)|"
+        r"deeper|tougher|more\s+detail|elaborate|expand|sophisticated)\b", re.I,
+    )
+    _EASIER = re.compile(
+        r"\b(easier|simpler|simplify|more\s+basic|less\s+(?:difficult|complex)|gentler|beginner|introductory)\b", re.I,
+    )
+    _MORE = re.compile(r"\b(more|add|extra|additional|increase)\b.{0,20}\b(questions?|items?|exercises?|problems?)\b", re.I)
+    _FEWER = re.compile(r"\b(fewer|less|reduce|shorten|cut\s+down)\b.{0,20}\b(questions?|items?|exercises?|problems?)\b", re.I)
+    _EXACT_COUNT = re.compile(r"\b(\d{1,2})\s+(?:questions?|items?|exercises?|problems?)\b", re.I)
+
+    # Cognitive bands ordered easiest → hardest (matches schemas' complexity weights).
+    _HARDER_BAND = "analytical"
+    _EASIER_BAND = "fundamental"
+
+    def parse_regen_intent(self, instruction: str, current_count: int) -> Optional[Dict[str, Any]]:
+        """Detect an open-ended 'regenerate with new parameters' request.
+
+        Returns None when the instruction is not an open-ended difficulty/quantity
+        ask (so the caller can report the surgical-edit help instead). Otherwise
+        returns {num, band_override, summary} describing how to regenerate.
+        """
+        text = (instruction or "").strip()
+        if not text:
+            return None
+
+        num = max(1, current_count or 1)
+        band: Optional[str] = None
+        notes: List[str] = []
+
+        exact = self._EXACT_COUNT.search(text)
+        if exact:
+            num = max(1, min(15, int(exact.group(1))))
+            notes.append(f"set to {num} items")
+        elif self._MORE.search(text):
+            num = min(15, num + 2)
+            notes.append("added more items")
+        elif self._FEWER.search(text):
+            num = max(1, num - 1)
+            notes.append("trimmed the set")
+
+        if self._HARDER.search(text):
+            band = self._HARDER_BAND
+            notes.append("raised the difficulty (deeper, more analytical)")
+        elif self._EASIER.search(text):
+            band = self._EASIER_BAND
+            notes.append("eased the difficulty")
+
+        if not notes:
+            return None
+
+        return {
+            "num": num,
+            "band_override": band,
+            "summary": "Regenerated — " + "; ".join(notes) + ".",
+        }
 
     # ── helpers ────────────────────────────────────────────────────────────────
     @staticmethod

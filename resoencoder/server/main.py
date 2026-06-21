@@ -46,6 +46,7 @@ from resoencoder.core.engine import create_resonance_engine, ResonanceEngine
 from resoencoder.core.redis_cache import RedisCache
 from resoencoder.agents.student_agent import StudentAgent
 from resoencoder.core.content_refiner import RegexContentRefiner
+from resoencoder.core.sanitizer import sanitizer
 import json
 
 # Global Engine & Redis Instances
@@ -133,10 +134,79 @@ async def verify_jules_token(x_jules_token: Optional[str] = Header(None)):
     if x_jules_token != JULES_API_KEY:
         raise HTTPException(status_code=403, detail="Invalid Resonance Authentication")
 
-# CORS Configuration
+# =============================================================================
+# Per-user authentication & data isolation (Supabase JWT)
+# =============================================================================
+# The backend talks to Supabase with the service_role key, which BYPASSES RLS.
+# Therefore per-user isolation must be enforced HERE: every data route derives
+# the caller's identity from a verified Supabase access token (HS256, signed with
+# the project's JWT secret) rather than trusting a client-supplied id.
+import jwt as _jwt  # PyJWT
+
+SUPABASE_JWT_SECRET = os.getenv("SUPABASE_JWT_SECRET", "")
+# Secure by default. Set AUTH_ENABLED=false ONLY for isolated local dev.
+AUTH_ENABLED = os.getenv("AUTH_ENABLED", "true").strip().lower() not in ("false", "0", "no", "off")
+
+
+class AuthUser(BaseModel):
+    uid: str
+    email: Optional[str] = None
+    role: str = "student"
+
+
+async def get_current_user(authorization: Optional[str] = Header(None)) -> AuthUser:
+    """Validate the Supabase bearer token and return the authenticated user.
+
+    Identity (uid/role) comes from the cryptographically verified token — never
+    from the URL or request body — so a caller cannot impersonate another user.
+    """
+    if not AUTH_ENABLED:
+        # Local-dev escape hatch: treat the caller as a teacher so the UI still
+        # works without tokens. NEVER deploy with AUTH_ENABLED=false.
+        return AuthUser(uid="dev-user", email=None, role="teacher")
+    if not SUPABASE_JWT_SECRET:
+        raise HTTPException(status_code=500,
+                            detail="Auth misconfigured: SUPABASE_JWT_SECRET is not set on the server")
+    if not authorization or not authorization.lower().startswith("bearer "):
+        raise HTTPException(status_code=401, detail="Missing or malformed Authorization header")
+    token = authorization.split(" ", 1)[1].strip()
+    try:
+        payload = _jwt.decode(
+            token, SUPABASE_JWT_SECRET, algorithms=["HS256"], audience="authenticated"
+        )
+    except Exception as e:
+        raise HTTPException(status_code=401, detail=f"Invalid token: {e}")
+    uid = payload.get("sub")
+    if not uid:
+        raise HTTPException(status_code=401, detail="Token missing subject (sub) claim")
+    meta = payload.get("user_metadata") or {}
+    role = (meta.get("role") or payload.get("role") or "student")
+    # Supabase sets the top-level role to "authenticated"; map that to the app default.
+    if role == "authenticated":
+        role = meta.get("role") or "student"
+    return AuthUser(uid=str(uid), email=payload.get("email"), role=str(role))
+
+
+def require_self_or_teacher(user: AuthUser, target_student_id: str) -> None:
+    """A student may only access their own records; a teacher may view any student."""
+    if user.role == "teacher":
+        return
+    if str(target_student_id) != str(user.uid):
+        raise HTTPException(status_code=403, detail="You may only access your own data")
+
+
+def require_teacher(user: AuthUser) -> None:
+    if user.role != "teacher":
+        raise HTTPException(status_code=403, detail="Teacher role required")
+
+
+# CORS Configuration — locked to explicit origins (no "*" with credentials).
+# Set ALLOWED_ORIGINS as a comma-separated list in the environment for production.
+_default_origins = "http://localhost:5173,http://127.0.0.1:5173"
+ALLOWED_ORIGINS = [o.strip() for o in os.getenv("ALLOWED_ORIGINS", _default_origins).split(",") if o.strip()]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=ALLOWED_ORIGINS,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -161,6 +231,12 @@ class MasteryUpdateRequest(BaseModel):
     student_id: str
     node_id: str
     score: float
+
+class AttemptRequest(BaseModel):
+    """One answered assessment question (right or wrong) for global aggregation."""
+    student_id: str
+    node_id: str
+    correct: bool
 
 class ChatRequest(BaseModel):
     message: str
@@ -231,11 +307,123 @@ _load_rooms()
 _feedback_store: List[Dict[str, Any]] = []
 _progress_history: Dict[str, List[Dict[str, Any]]] = {}  # student_id -> [{timestamp, node_id, score}]
 
+# --- Global concept-performance status (teacher dashboard graph colouring) ---
+# Every answered assessment question (right OR wrong) is recorded as one attempt
+# in _answer_attempts via POST /attempt. We aggregate these globally (all students)
+# into a per-concept wrong-answer rate that drives a traffic-light `status`:
+#   red    — students are failing this concept (>= RED_RATE wrong)
+#   yellow — concept is shaky (>= YELLOW_RATE wrong)
+#   green  — healthy / not enough data to flag
+# NOTE: this is distinct from _progress_history (cumulative BKT mastery, which is
+# only ever sent on success) — that signal cannot express a wrong-answer rate.
+YELLOW_RATE = 0.30       # >=30% wrong answers -> yellow
+RED_RATE = 0.50          # >=50% wrong answers -> red
+MIN_ATTEMPTS = 3         # need this many global attempts before flagging (avoid noise)
+
+# node_id -> {"attempts": int, "wrong": int}; one record per answered question.
+_answer_attempts: Dict[int, Dict[str, int]] = {}
+ATTEMPTS_FILE = ".answer_attempts_persist.json"
+
+
+def _save_attempts():
+    """Persist answer attempts so concept status survives a server restart."""
+    try:
+        with open(ATTEMPTS_FILE, "w", encoding="utf-8") as f:
+            json.dump({str(k): v for k, v in _answer_attempts.items()}, f)
+    except Exception as e:
+        logger.error(f"Failed to save answer attempts: {e}")
+
+
+def _load_attempts():
+    global _answer_attempts
+    if os.path.exists(ATTEMPTS_FILE):
+        try:
+            with open(ATTEMPTS_FILE, "r", encoding="utf-8") as f:
+                _answer_attempts = {int(k): v for k, v in json.load(f).items()}
+        except Exception:
+            _answer_attempts = {}
+
+
+_load_attempts()
+
+
+def _record_attempt(node_id: int, correct: bool) -> None:
+    """Record a single answered question (right or wrong) for global aggregation."""
+    rec = _answer_attempts.setdefault(node_id, {"attempts": 0, "wrong": 0})
+    rec["attempts"] += 1
+    if not correct:
+        rec["wrong"] += 1
+    _save_attempts()
+
+
+def _compute_node_performance(node_id_filter: Optional[set] = None) -> Dict[int, Dict[str, Any]]:
+    """Aggregate global student performance per concept node.
+
+    Reads the global answer-attempt store (all students) and computes, for each
+    node: total attempts, wrong-answer count, wrong-answer rate, and a traffic-light
+    `status`. Optionally restrict to `node_id_filter`.
+    """
+    result: Dict[int, Dict[str, Any]] = {}
+    for nid, rec in _answer_attempts.items():
+        if node_id_filter is not None and nid not in node_id_filter:
+            continue
+        attempts = rec["attempts"]
+        wrong_rate = rec["wrong"] / attempts if attempts else 0.0
+        if attempts < MIN_ATTEMPTS:
+            status = "green"  # insufficient evidence to flag
+        elif wrong_rate >= RED_RATE:
+            status = "red"
+        elif wrong_rate >= YELLOW_RATE:
+            status = "yellow"
+        else:
+            status = "green"
+        result[nid] = {
+            "attempts": attempts,
+            "wrong": rec["wrong"],
+            "wrong_rate": round(wrong_rate, 3),
+            "status": status,
+        }
+    return result
+
 # Staging store: files uploaded but NOT yet ingested into the graph.
 # Teacher reviews staged files, selects which ones, then commits to build the graph.
 # stage_id -> { stage_id, filename, content_type, room_id, text, section_count, section_titles, staged_at }
 _staged_files: Dict[str, Dict[str, Any]] = {}
 STAGING_FILE = ".staged_files_persist.json"
+# Raw uploaded bytes for staged files live in sidecar files (not the JSON, which
+# would bloat) so /stage/commit can run visual ingestion on the original PDF.
+STAGED_UPLOADS_DIR = ".staged_uploads"
+
+def _staged_blob_path(stage_id: str) -> str:
+    return os.path.join(STAGED_UPLOADS_DIR, f"{stage_id}.bin")
+
+def _save_staged_blob(stage_id: str, content_bytes: bytes) -> bool:
+    try:
+        os.makedirs(STAGED_UPLOADS_DIR, exist_ok=True)
+        with open(_staged_blob_path(stage_id), "wb") as f:
+            f.write(content_bytes)
+        return True
+    except Exception as e:
+        logger.warning(f"Failed to persist staged blob for {stage_id}: {e}")
+        return False
+
+def _read_staged_blob(stage_id: str) -> Optional[bytes]:
+    path = _staged_blob_path(stage_id)
+    if os.path.exists(path):
+        try:
+            with open(path, "rb") as f:
+                return f.read()
+        except Exception as e:
+            logger.warning(f"Failed to read staged blob for {stage_id}: {e}")
+    return None
+
+def _delete_staged_blob(stage_id: str) -> None:
+    path = _staged_blob_path(stage_id)
+    if os.path.exists(path):
+        try:
+            os.unlink(path)
+        except Exception as e:
+            logger.warning(f"Failed to delete staged blob for {stage_id}: {e}")
 
 def _save_staged():
     try:
@@ -405,11 +593,34 @@ async def _extract_text_from_file(filename: str, content_bytes: bytes) -> str:
             
             full_text = "\n\n".join(pages)
             
-            # OCR Fallback for image-based PDFs
+            # OCR Fallback for image-based PDFs.
+            # Stage 1: local PaddleOCR (zero cost). LLM Vision only if Paddle yields nothing.
             if len(full_text.strip()) < 50:
-                logger.info(f"PDF '{filename}' appears to be image-based. Falling back to Vision OCR...")
-                full_text = await _ocr_pdf_with_vision(content_bytes)
-                
+                logger.info(f"PDF '{filename}' appears to be image-based. Running local PaddleOCR...")
+                try:
+                    from resoencoder.server import paddle_ocr
+                    import asyncio
+                    if paddle_ocr.is_available():
+                        # PaddleOCR is sync/CPU-bound; run off the event loop.
+                        full_text = await asyncio.to_thread(paddle_ocr.ocr_pdf_bytes, content_bytes)
+                except Exception as e:
+                    logger.error(f"PaddleOCR path failed, will try Vision OCR: {e}")
+
+                if len(full_text.strip()) < 50:
+                    logger.info("PaddleOCR yielded no text. Falling back to LLM Vision OCR...")
+                    full_text = await _ocr_pdf_with_vision(content_bytes)
+
+            # Stage 1 completion: recover structured tables (text-based PDFs) as
+            # Markdown so row/column relationships survive into the node text,
+            # instead of collapsing into word-soup. Off the event loop; never fatal.
+            try:
+                from resoencoder.server import doc_structure
+                tables_md = await asyncio.to_thread(doc_structure.extract_pdf_tables, content_bytes)
+                if tables_md:
+                    full_text = f"{full_text}\n\n{tables_md}" if full_text.strip() else tables_md
+            except Exception as e:
+                logger.warning(f"Table extraction failed for '{filename}': {e}")
+
             return full_text
         except Exception as e:
             raise ValueError(f"Failed to parse PDF: {e}")
@@ -438,6 +649,19 @@ async def _extract_text_from_file(filename: str, content_bytes: bytes) -> str:
         except Exception as e:
             raise ValueError(f"Failed to parse PPTX: {e}")
     
+    elif ext in (".png", ".jpg", ".jpeg", ".bmp", ".tiff", ".webp"):
+        # Standalone image: OCR locally with PaddleOCR (Stage 1, zero cost).
+        try:
+            from resoencoder.server import paddle_ocr
+            import asyncio
+            if paddle_ocr.is_available():
+                return await asyncio.to_thread(paddle_ocr.ocr_image_bytes, content_bytes)
+            logger.warning("PaddleOCR unavailable; cannot OCR image file.")
+            return ""
+        except Exception as e:
+            logger.error(f"Image OCR failed for {filename}: {e}")
+            return ""
+
     elif ext in (".txt", ".md", ".csv", ".json", ".py", ".r", ".tex"):
         # Plain text files — try UTF-8 first, fallback to latin-1
         try:
@@ -483,6 +707,9 @@ async def upload_content(
         content_bytes = await file.read()
         filename = file.filename or "unknown_file"
         text_content = await _extract_text_from_file(filename, content_bytes)
+        # Pre-cascade cleaning: repair mojibake, strip control chars / page-number
+        # boilerplate, normalise whitespace — before sectioning & classification.
+        text_content = sanitizer.clean(text_content)
 
         if not text_content or len(text_content.strip()) < 50:
             raise HTTPException(
@@ -509,6 +736,9 @@ async def upload_content(
             ids: List[int] = []
             for sec in sections:
                 sec_text = f"{sec['title']}\n\n{sec['body']}"
+                # Skip near-empty / pure-noise sections (low floor keeps real ones).
+                if not sanitizer.is_valid(sec_text, min_length=15):
+                    continue
                 sec_meta = {
                     "filename": filename,
                     "content_type": content_type,
@@ -551,6 +781,31 @@ async def upload_content(
                     f"Room tagging failed for '{filename}': {tag_err}"
                 )
 
+        # ── Visual content ingestion (Stage 4) ────────────────────────────────
+        # For PDFs, extract embedded figures, caption them locally (Qwen-VL →
+        # PaddleOCR → placeholder), create 'visual' nodes in the resonance space
+        # and link them to concepts via ILLUSTRATES. Never breaks the upload.
+        visual_node_ids: List[int] = []
+        if filename.lower().endswith(".pdf"):
+            try:
+                from resoencoder.server import visual_ingest
+                if visual_ingest.is_enabled():
+                    visual_node_ids = await asyncio.to_thread(
+                        visual_ingest.ingest_pdf_visuals,
+                        engine,
+                        content_bytes,
+                        {"filename": filename, "content_type": content_type},
+                        room_id,  # scope (None => command-center)
+                        room_id,  # room_id for post-hoc tagging
+                    )
+                    if visual_node_ids:
+                        node_ids.extend(visual_node_ids)
+                        logger.info(
+                            f"{len(visual_node_ids)} visual node(s) ingested from '{filename}'."
+                        )
+            except Exception as vis_err:
+                logger.warning(f"Visual ingestion failed for '{filename}': {vis_err}")
+
         # ── Persist graph in a background task (non-blocking) ──────────────────
         def _save_graph() -> None:
             try:
@@ -573,7 +828,8 @@ async def upload_content(
                 "type": content_type,
                 "filename": filename,
                 "chars_extracted": len(text_content),
-                "sections_ingested": len(node_ids),
+                "sections_ingested": len(node_ids) - len(visual_node_ids),
+                "visuals_ingested": len(visual_node_ids),
                 "node_ids": node_ids,
                 "room_id": room_id,
             },
@@ -605,6 +861,9 @@ async def stage_upload(
         content_bytes = await file.read()
         filename = file.filename or "unknown_file"
         text_content = await _extract_text_from_file(filename, content_bytes)
+        # Pre-cascade cleaning: repair mojibake, strip control chars / page-number
+        # boilerplate, normalise whitespace — before sectioning & classification.
+        text_content = sanitizer.clean(text_content)
 
         if not text_content or len(text_content.strip()) < 50:
             raise HTTPException(
@@ -619,6 +878,9 @@ async def stage_upload(
         sections = parse_sections_from_text(text_content)
 
         stage_id = str(uuid.uuid4())[:12]
+        # Persist the raw bytes so /stage/commit can run visual ingestion on the
+        # original PDF (the JSON record only keeps extracted text).
+        has_raw = _save_staged_blob(stage_id, content_bytes)
         _staged_files[stage_id] = {
             "stage_id": stage_id,
             "filename": filename,
@@ -629,6 +891,7 @@ async def stage_upload(
             "section_titles": [s.get("title", f"Section {i+1}") for i, s in enumerate(sections)],
             "chars": len(text_content),
             "staged_at": _time_module.time(),
+            "has_raw": has_raw,
         }
         _save_staged()
 
@@ -674,6 +937,7 @@ async def discard_staged(stage_id: str):
     """Discard a staged file without ingesting it."""
     if stage_id in _staged_files:
         removed = _staged_files.pop(stage_id)
+        _delete_staged_blob(stage_id)
         _save_staged()
         return {"status": "discarded", "stage_id": stage_id, "filename": removed["filename"]}
     raise HTTPException(status_code=404, detail="Staged file not found")
@@ -699,16 +963,24 @@ async def commit_staged(
         per_file: List[Dict[str, Any]] = []
         for sid in valid:
             staged = _staged_files[sid]
+            # Isolation scope is fixed at ingest time: a resoclass upload is scoped
+            # to its room so its nodes only ever link within that resoclass; an
+            # upload with no room is command-center material.
+            target_room = request.room_id or staged.get("room_id")
+            scope = target_room or "__command_center__"
             sections = parse_sections_from_text(staged["text"])
             file_node_ids: List[int] = []
             for sec in sections:
                 sec_text = f"{sec['title']}\n\n{sec['body']}"
+                if not sanitizer.is_valid(sec_text, min_length=15):
+                    continue
                 sec_meta = {
                     "filename": staged["filename"],
                     "content_type": staged["content_type"],
                     "node_type": "section",
                     "section_title": sec["title"],
                     "source_type": sec.get("source_type", "text"),
+                    "scope": scope,
                 }
                 result = engine.process_educational_content(
                     content=sec_text,
@@ -728,13 +1000,39 @@ async def commit_staged(
                 except Exception as tag_err:
                     logger.warning(f"Room tagging failed for '{staged['filename']}': {tag_err}")
 
+            # ── Visual content ingestion (Stage 4) ─────────────────────────────
+            # Run on the original PDF bytes (stored at stage time). Visual nodes
+            # carry the same scope/room so they link within this resoclass.
+            if staged["filename"].lower().endswith(".pdf"):
+                raw_bytes = _read_staged_blob(sid)
+                if raw_bytes:
+                    try:
+                        from resoencoder.server import visual_ingest
+                        if visual_ingest.is_enabled():
+                            v_ids = visual_ingest.ingest_pdf_visuals(
+                                engine,
+                                raw_bytes,
+                                {"filename": staged["filename"], "content_type": staged["content_type"]},
+                                scope,
+                                target_room,
+                            )
+                            if v_ids:
+                                all_node_ids.extend(v_ids)
+                                per_file[-1].setdefault("visual_node_ids", []).extend(v_ids)
+                                logger.info(
+                                    f"{len(v_ids)} visual node(s) ingested from staged '{staged['filename']}'."
+                                )
+                    except Exception as vis_err:
+                        logger.warning(f"Visual ingestion failed for '{staged['filename']}': {vis_err}")
+
         return {"all_node_ids": all_node_ids, "per_file": per_file}
 
     result = await asyncio.to_thread(_ingest_staged)
 
-    # Remove committed files from staging
+    # Remove committed files from staging (and their sidecar blobs)
     for sid in valid:
         _staged_files.pop(sid, None)
+        _delete_staged_blob(sid)
     _save_staged()
 
     def _save_graph() -> None:
@@ -769,12 +1067,15 @@ async def ingest_text(
     try:
         # ── Section-based parsing ──────────────────────────────────────────────
         from resoencoder.utils.document_parser import parse_sections_from_text
-        sections = parse_sections_from_text(request.text)
+        cleaned_text = sanitizer.clean(request.text)
+        sections = parse_sections_from_text(cleaned_text)
         logger.info(f"ingest_text: Pasted text split into {len(sections)} sections.")
         
         node_ids: List[int] = []
         for sec in sections:
             sec_text = f"{sec['title']}\n\n{sec['body']}"
+            if not sanitizer.is_valid(sec_text, min_length=15):
+                continue
             sec_title = sec["title"]
             if sec_title == "Introduction" and request.title:
                 sec_title = request.title
@@ -786,6 +1087,8 @@ async def ingest_text(
                 "section_title": sec["title"],
                 "source_type": sec.get("source_type", "text"),
                 "subject": request.subject.lower().strip() if request.subject else "",
+                # Directly-fed command-center material — isolated from resoclasses.
+                "scope": "__command_center__",
             }
             result = engine.process_educational_content(
                 content=sec_text,
@@ -832,11 +1135,14 @@ async def ingest_text(
 # =============================================================================
 
 @app.get("/graph")
-async def get_graph(room_id: Optional[str] = None, node_ids: Optional[str] = None):
+async def get_graph(room_id: Optional[str] = None, node_ids: Optional[str] = None, scope: Optional[str] = None):
     """
     Return the graph structure.
-    If room_id is provided, filters for nodes shared with that room.
+    If room_id is provided, filters for nodes shared with that room (a resoclass).
     If node_ids is provided (comma-separated), filters for those specific nodes.
+    With no room_id, returns ONLY the command-center graph (material fed directly
+    to the command center) — resoclass uploads are isolated and excluded. Pass
+    scope=all to retrieve every node across all scopes (admin/global view).
     """
     if not engine:
         raise HTTPException(status_code=503, detail="Engine not initialized")
@@ -845,10 +1151,13 @@ async def get_graph(room_id: Optional[str] = None, node_ids: Optional[str] = Non
     
     nodes = []
     links = []
-    
+
     # Track which nodes we're including to filter links
     included_nodes = set()
-    
+
+    # Global concept-performance status for teacher-dashboard graph colouring.
+    perf = _compute_node_performance()
+
     for node_id in G.nodes():
         node_attr = G.nodes[node_id]
         metadata = node_attr.get('metadata', {})
@@ -859,12 +1168,22 @@ async def get_graph(room_id: Optional[str] = None, node_ids: Optional[str] = Non
             shared_rooms = metadata.get('rooms', [])
             if not any(r in shared_rooms for r in allowed_rooms):
                 continue
+        elif scope != "all":
+            # No resoclass requested → command-center graph only. Resoclass-scoped
+            # nodes are isolated and excluded unless scope=all is explicitly asked.
+            if engine.graph._scope_of(metadata) != "__command_center__":
+                continue
         if node_ids:
             allowed_ids = [n.strip() for n in node_ids.split(',')]
             if str(node_id) not in allowed_ids:
                 continue
         
-        content_type = node_attr.get('type', 'theory')
+        # The nx node carries no top-level 'type'; visual nodes are identified by
+        # their metadata (source_type/node_type == 'visual'). Derive the render
+        # type so figures show up as their own group (5) in the 3-D field.
+        content_type = node_attr.get('type') or metadata.get('content_type', 'theory')
+        if metadata.get('source_type') == 'visual' or metadata.get('node_type') == 'visual':
+            content_type = 'visual'
         group_map = {'theory': 1, 'exercise': 2, 'code': 3, 'example': 4, 'visual': 5}
         group = group_map.get(content_type, 1)
 
@@ -884,10 +1203,18 @@ async def get_graph(room_id: Optional[str] = None, node_ids: Optional[str] = Non
         if hasattr(g_obj, 'confidences') and nid < len(g_obj.confidences):
             confidence = float(g_obj.confidences[nid])
 
+        node_perf = perf.get(nid, {"attempts": 0, "wrong": 0, "wrong_rate": 0.0,
+                                   "mean_score": 0.0, "status": "green"})
+
         nodes.append({
             "id": nid,
             "type": content_type,
             "group": group,
+            # Global student-performance traffic light (teacher dashboard):
+            # red/yellow = high wrong-answer rate on this concept.
+            "status": node_perf["status"],
+            "wrong_rate": node_perf["wrong_rate"],
+            "attempts": node_perf["attempts"],
             # val drives the sphere size — scale by confidence so high-quality
             # nodes appear larger in the 3-D field
             "val": max(5, confidence * 20),
@@ -903,12 +1230,22 @@ async def get_graph(room_id: Optional[str] = None, node_ids: Optional[str] = Non
         
     for u, v, data in G.edges(data=True):
         if u in included_nodes and v in included_nodes:
-            links.append({
+            link = {
                 "source": int(u),
                 "target": int(v),
-                "value": float(data.get('weight', 0.5))
-            })
-    
+                "value": float(data.get('weight', 0.5)),
+            }
+            # Typed edges carry a relation (ILLUSTRATES / PREREQUISITE / RELATED);
+            # surface it plus the prerequisite end so the frontend can style and
+            # orient the links (e.g. draw a directional arrow for prerequisites).
+            relation = data.get('relation')
+            if relation:
+                link["relation"] = relation
+            prereq = data.get('prerequisite_node')
+            if prereq is not None:
+                link["prerequisite_node"] = int(prereq)
+            links.append(link)
+
     return {"nodes": nodes, "links": links}
 
 @app.post("/graph/publish")
@@ -968,6 +1305,7 @@ async def admin_reset(wipe_rooms: bool = False):
     global _staged_files
     _staged_files = {}
     _save_staged()
+    shutil.rmtree(STAGED_UPLOADS_DIR, ignore_errors=True)
     if wipe_rooms:
         global _rooms
         _rooms = {}
@@ -1157,7 +1495,10 @@ async def get_quiz(node_id: str, num_questions: int = 5, node_ids: Optional[str]
             edges = _parse_edge_ids(edge_ids)
             if not edges:
                 return {"questions": [], "material_title": "No valid edges", "error": "No valid edge pairs provided"}
-            return await engine.generate_quiz_from_edges(edges, num_questions=num_questions)
+            edge_quiz = await engine.generate_quiz_from_edges(edges, num_questions=num_questions)
+            # Attribute attempts to every concept node involved in the relationships.
+            edge_quiz["node_ids"] = sorted({n for pair in edges for n in pair})
+            return edge_quiz
 
         target_ids: list[int] = []
         if node_ids:
@@ -1176,6 +1517,10 @@ async def get_quiz(node_id: str, num_questions: int = 5, node_ids: Optional[str]
             return {"questions": [], "material_title": "No valid nodes", "error": "No valid integer node IDs provided"}
 
         quiz_data = await engine.generate_quiz(target_ids if len(target_ids) > 1 else target_ids[0], num_questions=num_questions)
+        # Echo the real graph node ids so the client attributes attempts correctly
+        # (otherwise it falls back to node '0' and the dashboard never colours).
+        if isinstance(quiz_data, dict):
+            quiz_data["node_ids"] = target_ids
         return quiz_data
     except Exception as e:
         # Graceful fallback: return empty quiz instead of 500
@@ -1208,7 +1553,12 @@ async def get_exercises(node_id: str, num_exercises: int = 3, node_ids: Optional
             if not edges:
                 return {"id": node_id, "exercises": [], "error": "No valid edge pairs provided"}
             exercises = await engine.generate_exercises_from_edges(edges, num_exercises=num_exercises)
-            return {"id": node_id, "exercises": exercises, "mode": "relationship"}
+            return {
+                "id": node_id,
+                "exercises": exercises,
+                "mode": "relationship",
+                "node_ids": sorted({n for pair in edges for n in pair}),
+            }
 
         target_ids: list[int] = []
         if node_ids:
@@ -1227,7 +1577,7 @@ async def get_exercises(node_id: str, num_exercises: int = 3, node_ids: Optional
             return {"id": node_id, "exercises": [], "error": "No valid integer node IDs provided"}
 
         exercises = await engine.generate_exercises(target_ids if len(target_ids) > 1 else target_ids[0], num_exercises=num_exercises)
-        return {"id": node_id, "exercises": exercises}
+        return {"id": node_id, "exercises": exercises, "node_ids": target_ids}
     except Exception as e:
         print(f"Exercise generation failed for node {node_id}: {e}")
         return {"id": node_id, "exercises": [], "error": str(e)}
@@ -1336,19 +1686,22 @@ async def classify_text(request: Dict[str, str]):
 # =============================================================================
 
 @app.post("/chat")
-async def chat(request: ChatRequest):
+async def chat(request: ChatRequest, user: AuthUser = Depends(get_current_user)):
     """
     Agentic chat endpoint for pedagogical reasoning.
     engine.chat() is already async.
     """
     if not engine:
         raise HTTPException(status_code=503, detail="Engine not initialized")
-    
+
     if not request.message:
         raise HTTPException(status_code=400, detail="Message is required")
-        
+
+    # Mastery updates from chat are attributed to the authenticated caller, not a
+    # client-supplied user_id.
+    effective_user_id = user.uid if user.role != "teacher" else (request.user_id or user.uid)
     try:
-        response = await engine.chat(request.message, student_id=request.user_id, room_id=request.room_id, node_ids=request.node_ids)
+        response = await engine.chat(request.message, student_id=effective_user_id, room_id=request.room_id, node_ids=request.node_ids)
         return response
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
@@ -1376,6 +1729,41 @@ async def refine_content(request: ContentRefineRequest):
         result = _content_refiner.refine_exercises(request.content, request.instruction)
     else:
         raise HTTPException(status_code=400, detail="mode must be 'quiz' or 'exercises'")
+
+    # If no surgical edit matched, the teacher may be asking for an open-ended
+    # change ("make it harder / more profound / add questions"). Detect that
+    # intent and REGENERATE the content from the same source nodes with adjusted
+    # difficulty / quantity, rather than failing with the rigid-command help.
+    if not result.get("applied") and engine:
+        content = request.content or {}
+        node_ids = content.get("node_ids") or []
+        node_ids = [int(n) for n in node_ids if str(n).strip().lstrip("-").isdigit()]
+        if node_ids:
+            is_quiz = mode == "quiz"
+            current_count = len(content.get("questions" if is_quiz else "exercises", []) or [])
+            intent = _content_refiner.parse_regen_intent(request.instruction, current_count or (5 if is_quiz else 3))
+            if intent:
+                try:
+                    target = node_ids if len(node_ids) > 1 else node_ids[0]
+                    if is_quiz:
+                        regen = await engine.generate_quiz(
+                            target, num_questions=intent["num"], band_override=intent["band_override"]
+                        )
+                        if isinstance(regen, dict) and regen.get("questions"):
+                            regen["node_ids"] = node_ids
+                            return {"content": regen, "applied": True, "regenerated": True, "message": intent["summary"]}
+                    else:
+                        exercises = await engine.generate_exercises(
+                            target, num_exercises=intent["num"], band_override=intent["band_override"]
+                        )
+                        if exercises:
+                            new_content = {**content, "exercises": exercises, "node_ids": node_ids}
+                            return {"content": new_content, "applied": True, "regenerated": True, "message": intent["summary"]}
+                    # Regeneration produced nothing usable — fall through to the
+                    # original (unapplied) result so the teacher still gets feedback.
+                except Exception as e:
+                    logger.error(f"Refine-regeneration failed: {e}")
+
     return result
 
 
@@ -1411,11 +1799,12 @@ async def post_graph_audit():
 # NOTE: The POST /mastery/update endpoint is defined below (with progress tracking).
 
 @app.get("/mastery/{student_id}")
-async def get_mastery(student_id: str):
+async def get_mastery(student_id: str, user: AuthUser = Depends(get_current_user)):
     """Fetch all mastered concepts for a student to build a visual roadmap."""
+    require_self_or_teacher(user, student_id)
     if not engine:
         raise HTTPException(status_code=503, detail="Engine not initialized")
-    
+
     try:
         # Use the mastery manager from engine
         result = engine.mastery.get_student_roadmap(student_id)
@@ -1425,11 +1814,12 @@ async def get_mastery(student_id: str):
         return {}
 
 @app.get("/roadmap/{student_id}")
-async def get_roadmap(student_id: str):
+async def get_roadmap(student_id: str, user: AuthUser = Depends(get_current_user)):
     """Fetch a personalized learning roadmap for a student. engine.get_student_roadmap() is async."""
+    require_self_or_teacher(user, student_id)
     if not engine:
         raise HTTPException(status_code=503, detail="Engine not initialized")
-        
+
     try:
         response = await engine.get_student_roadmap(student_id)
         return response
@@ -1690,9 +2080,59 @@ async def analytics_classes():
     return {"classes": classes, "mean_class_sync": mean_sync, "has_data": bool(all_vals)}
 
 
+@app.get("/analytics/node_status")
+async def analytics_node_status(room_id: Optional[str] = None):
+    """Per-concept global wrong-answer rate + traffic-light status for the teacher.
+
+    Aggregates every student's graded attempts (global performance) per concept node
+    and flags concepts the class is struggling with (yellow/red). Optionally scope to
+    a single Resoclass via `room_id`. Nodes are returned worst-first so the dashboard
+    can surface the most-failed concepts at the top.
+    """
+    if not engine:
+        raise HTTPException(status_code=503, detail="Engine not initialized")
+
+    # Optional room scope: restrict to nodes tagged for the room.
+    node_filter: Optional[set] = None
+    if room_id:
+        allowed_rooms = [r.strip() for r in room_id.split(',')]
+        node_filter = set()
+        for nid, data in engine.graph.graph.nodes(data=True):
+            shared = (data.get("metadata", {}) or {}).get("rooms", []) or []
+            if any(r in shared for r in allowed_rooms):
+                node_filter.add(int(nid))
+
+    perf = _compute_node_performance(node_filter)
+
+    # Attach human-readable concept labels from the graph.
+    G = engine.graph.graph
+    rows = []
+    for nid, rec in perf.items():
+        label = f"Node {nid}"
+        if nid in G.nodes:
+            meta = G.nodes[nid].get("metadata", {}) or {}
+            label = meta.get("section_title") or meta.get("title") or meta.get("filename") or label
+        rows.append({"node_id": nid, "concept": label, **rec})
+
+    # Worst concepts first: red before yellow before green, then by wrong rate.
+    status_rank = {"red": 0, "yellow": 1, "green": 2}
+    rows.sort(key=lambda r: (status_rank.get(r["status"], 2), -r["wrong_rate"]))
+
+    flagged = sum(1 for r in rows if r["status"] in ("red", "yellow"))
+    has_data = any(rec["attempts"] > 0 for rec in perf.values())
+    return {
+        "nodes": rows,
+        "flagged_count": flagged,
+        "has_data": has_data,
+        "thresholds": {"yellow": YELLOW_RATE, "red": RED_RATE,
+                       "min_attempts": MIN_ATTEMPTS},
+    }
+
+
 @app.get("/progress/{student_id}")
-async def get_progress(student_id: str):
+async def get_progress(student_id: str, user: AuthUser = Depends(get_current_user)):
     """Return time-series mastery data for a student."""
+    require_self_or_teacher(user, student_id)
     history = _progress_history.get(student_id, [])
     
     # Also check the mastery manager
@@ -1713,8 +2153,12 @@ async def get_progress(student_id: str):
     return {"student_id": student_id, "history": history, "total_entries": len(history)}
 
 @app.post("/mastery/update")
-async def update_mastery_with_tracking(request: MasteryUpdateRequest):
+async def update_mastery_with_tracking(request: MasteryUpdateRequest, user: AuthUser = Depends(get_current_user)):
     """Wraps mastery update to also record progress history."""
+    # Identity is taken from the verified token — a caller can only write their
+    # own mastery, regardless of the student_id supplied in the body.
+    if user.role != "teacher":
+        request.student_id = user.uid
     # Record in progress history
     if request.student_id not in _progress_history:
         _progress_history[request.student_id] = []
@@ -1741,12 +2185,35 @@ async def update_mastery_with_tracking(request: MasteryUpdateRequest):
         raise HTTPException(status_code=500, detail=str(e))
 
 
+@app.post("/attempt")
+async def record_answer_attempt(request: AttemptRequest):
+    """Record a single answered assessment question (right or wrong).
+
+    Drives the global per-concept wrong-answer rate / traffic-light status used to
+    colour the teacher dashboard graph. Unlike /mastery/update (BKT, sent only on
+    success), this MUST be called for every answered question so wrong answers count.
+    """
+    try:
+        nid = int(request.node_id)
+    except (ValueError, TypeError):
+        raise HTTPException(status_code=400, detail="node_id must be an integer")
+    _record_attempt(nid, request.correct)
+    rec = _answer_attempts[nid]
+    return {
+        "success": True,
+        "node_id": nid,
+        "attempts": rec["attempts"],
+        "wrong": rec["wrong"],
+    }
+
+
 @app.get("/student/{student_id}/gaps")
-async def student_gaps(student_id: str, threshold: float = 0.5):
+async def student_gaps(student_id: str, threshold: float = 0.5, user: AuthUser = Depends(get_current_user)):
     """Concepts where the student's BKT mastery is below `threshold` (learning gaps).
 
     Serves Student UC7 (mastered vs review) and Teacher UC6 (monitor gaps).
     """
+    require_self_or_teacher(user, student_id)
     if not engine:
         raise HTTPException(status_code=503, detail="Engine not initialized")
     try:
@@ -1756,13 +2223,14 @@ async def student_gaps(student_id: str, threshold: float = 0.5):
 
 
 @app.get("/student/{student_id}/recommended_path")
-async def student_recommended_path(student_id: str):
+async def student_recommended_path(student_id: str, user: AuthUser = Depends(get_current_user)):
     """Prerequisite-ordered list of concepts to review next (lowest Bloom band first).
 
     Implements the Student-Flow recommendation ("review primary keys first — mastery low"):
     unmastered concepts are ordered by cognitive band (fundamental -> creative) so
     foundational gaps are recommended before advanced ones.
     """
+    require_self_or_teacher(user, student_id)
     if not engine:
         raise HTTPException(status_code=503, detail="Engine not initialized")
     try:
