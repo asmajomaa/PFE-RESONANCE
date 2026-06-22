@@ -655,9 +655,25 @@ class ContentGenerator:
         **kwargs
     ) -> tuple[str, str]:
         """Construct system and user prompts with band-specific guidance."""
-        # Convert string to enum for dictionary lookup
+        # Convert band string to the CognitiveBand enum for instruction lookup.
+        # The cascade emits the canonical taxonomy (fundamental/foundational/
+        # applied/analytical/creative); this enum uses a Bloom-ish set
+        # (fundamental/procedural/analytical/applicative/creative). Bridge them so
+        # an 'applied'/'foundational' node gets real band-specific guidance instead
+        # of silently falling back to FUNDAMENTAL.
+        _CANON_TO_ENUM = {
+            "fundamental": "fundamental",
+            "foundational": "fundamental",   # early building blocks -> fundamental
+            "applied": "applicative",        # canonical 'applied' == enum 'applicative'
+            "applicative": "applicative",
+            "procedural": "procedural",
+            "analytical": "analytical",
+            "evaluative": "analytical",
+            "creative": "creative",
+        }
         try:
-            band_enum = CognitiveBand(band.lower() if isinstance(band, str) else band)
+            _raw = (band.lower() if isinstance(band, str) else str(band).lower())
+            band_enum = CognitiveBand(_CANON_TO_ENUM.get(_raw, _raw))
         except (ValueError, AttributeError):
             band_enum = CognitiveBand.FUNDAMENTAL
             

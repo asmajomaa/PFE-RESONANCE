@@ -150,13 +150,25 @@ class IntentRouter:
 
 
 class SemanticQueryCache:
-    """Tiny in-process semantic cache: returns a prior answer for a near-identical query."""
+    """Persistent, feedback-aware semantic answer cache — the agent's RAG memory
+    over its OWN past answers.
 
-    def __init__(self, threshold: float = 0.95, max_size: int = 256):
+    A near-identical question is answered from memory with NO LLM call. Because the
+    store is persisted to disk, the cache (and thus the share of questions served
+    locally) *grows over time across restarts* — the agent "learns" to answer more
+    questions for free. A thumbs-down prunes the offending answer so it is never
+    served again, so quality improves with use too. All ops are best-effort and
+    never raise into the caller."""
+
+    def __init__(self, threshold: float = 0.95, max_size: int = 512,
+                 persist_path: Optional[str] = None):
         self.threshold = threshold
         self.max_size = max_size
+        self.persist_path = persist_path
         self._embs: List[np.ndarray] = []
         self._responses: List[Dict[str, Any]] = []
+        if persist_path:
+            self._load()
 
     def get(self, emb: np.ndarray) -> Optional[Dict[str, Any]]:
         if not self._embs:
@@ -175,3 +187,58 @@ class SemanticQueryCache:
         if len(self._embs) > self.max_size:
             self._embs.pop(0)
             self._responses.pop(0)
+        self._save()
+
+    def prune_nodes(self, node_ids: List[Any]) -> int:
+        """Drop cached answers that referenced any of these nodes (e.g. after a
+        thumbs-down) so a poor answer is never served from memory again."""
+        try:
+            nid = {int(n) for n in node_ids if str(n).strip().lstrip("-").isdigit()}
+        except Exception:
+            return 0
+        if not nid:
+            return 0
+        keep_e, keep_r, removed = [], [], 0
+        for e, r in zip(self._embs, self._responses):
+            refs = {int(x) for x in (r.get("nodes_referenced") or [])
+                    if str(x).strip().lstrip("-").isdigit()}
+            if refs & nid:
+                removed += 1
+                continue
+            keep_e.append(e)
+            keep_r.append(r)
+        if removed:
+            self._embs, self._responses = keep_e, keep_r
+            self._save()
+        return removed
+
+    def _save(self) -> None:
+        if not self.persist_path:
+            return
+        try:
+            import json
+            import os
+            tmp = self.persist_path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump({
+                    "threshold": self.threshold,
+                    "embs": [e.tolist() for e in self._embs],
+                    "responses": self._responses,
+                }, f)
+            os.replace(tmp, self.persist_path)  # atomic
+        except Exception:
+            pass  # cache persistence is best-effort
+
+    def _load(self) -> None:
+        if not self.persist_path:
+            return
+        try:
+            import json
+            import os
+            if os.path.exists(self.persist_path):
+                with open(self.persist_path, "r", encoding="utf-8") as f:
+                    d = json.load(f)
+                self._embs = [np.asarray(e, dtype=np.float32).ravel() for e in d.get("embs", [])]
+                self._responses = list(d.get("responses", []))
+        except Exception:
+            self._embs, self._responses = [], []

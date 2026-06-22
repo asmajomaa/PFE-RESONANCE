@@ -745,7 +745,16 @@ class ResonanceEncoder:
         """
         keys = ["fundamental", "foundational", "applied", "analytical", "creative"]
         extra_metadata: Dict[str, Any] = {}
-        
+
+        # Third independent signal: the anchor-cosine band (canonical) computed in
+        # engine.ingest_text and passed via metadata. Used to (a) short-circuit
+        # Tier-1 when it agrees with SetFit (skip the cross-encoder) and (b) vote
+        # in the local committee, so the LLM fires only on genuine disagreement.
+        anchor_band = str(metadata.get("resonance_band") or "").lower()
+        if anchor_band not in keys:
+            anchor_band = ""
+        t1_band: Optional[str] = None
+
         # ─────────────────────────────────────────────────────────────
         # Tier 1: SetFit
         # ─────────────────────────────────────────────────────────────
@@ -788,6 +797,15 @@ class ResonanceEncoder:
                         extra_metadata["routing_tier"] = "tier1_setfit"
                         return concept_dist, head_classes[t1_max_idx], t1_conf, extra_metadata
 
+                t1_band = str(head_classes[t1_max_idx]).lower()
+                # Anchor short-circuit: SetFit's top band agrees with the
+                # independent anchor classifier -> a 2-signal consensus. Accept
+                # locally WITHOUT running the cross-encoder (faster, and more
+                # trustworthy than either single bar).
+                if anchor_band and t1_band == anchor_band:
+                    concept_dist = dict(zip(head_classes, probs_np.tolist()))
+                    extra_metadata["routing_tier"] = "tier1_anchor_agreement"
+                    return concept_dist, t1_band, max(t1_conf, 0.75), extra_metadata
                 t1_probs = probs_np
             except Exception as e:
                 logger.warning(f"Tier 1 (SetFit) prediction failed: {e}")
@@ -841,6 +859,49 @@ class ResonanceEncoder:
                     return concept_dist, t2_primary, t2_conf, extra_metadata
             except Exception as e:
                 logger.warning(f"Tier 2 (Cross-Encoder) prediction failed: {e}")
+
+        # ─────────────────────────────────────────────────────────────
+        # Local committee + soft floor (before paying for the LLM)
+        # ─────────────────────────────────────────────────────────────
+        # Vote among the three independent local signals (SetFit, cross-encoder,
+        # anchor). If any TWO agree, accept that band locally — a 2-of-3 consensus
+        # is more reliable than any single model's raw score, and costs nothing.
+        votes = []
+        if t1_band:
+            votes.append(t1_band)
+        if t2_probs is not None:
+            votes.append(t2_primary)
+        if anchor_band:
+            votes.append(anchor_band)
+        tally: Dict[str, int] = {}
+        for b in votes:
+            tally[b] = tally.get(b, 0) + 1
+        winner = max(tally, key=lambda k: tally[k]) if tally else None
+        if winner and tally[winner] >= 2:
+            if t2_probs is not None:
+                concept_dist = dict(zip(keys, t2_probs.tolist()))
+                conf = t2_conf if winner == t2_primary else max(t2_conf, 0.70)
+            else:
+                concept_dist = {k: (0.6 if k == winner else 0.1) for k in keys}
+                conf = 0.70
+            extra_metadata["routing_tier"] = "committee_2of3"
+            extra_metadata["committee_votes"] = tally
+            return concept_dist, winner, conf, extra_metadata
+
+        # Soft floor: trust the cross-encoder's top band unless its calibrated
+        # confidence is genuinely low. Only BELOW the floor (true ambiguity AND no
+        # consensus) do we escalate to the paid Tier-3 LLM — i.e. "call the LLM
+        # only when it's too low". Tunable via TIER3_ESCALATION_FLOOR.
+        if t2_probs is not None:
+            try:
+                t3_floor = float(os.getenv("TIER3_ESCALATION_FLOOR", "0.55"))
+            except ValueError:
+                t3_floor = 0.55
+            if t2_conf >= t3_floor:
+                concept_dist = dict(zip(keys, t2_probs.tolist()))
+                extra_metadata["routing_tier"] = "tier2_local_softaccept"
+                extra_metadata["calibrated"] = True
+                return concept_dist, t2_primary, t2_conf, extra_metadata
 
         # ─────────────────────────────────────────────────────────────
         # Tier 3: Guarded LLM

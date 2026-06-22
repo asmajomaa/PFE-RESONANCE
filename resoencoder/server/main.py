@@ -1796,6 +1796,116 @@ async def chat(request: ChatRequest, user: AuthUser = Depends(get_current_user))
 
 _content_refiner = RegexContentRefiner()
 
+# --- Content-critique feedback log (so the agent learns from past exchanges) ---
+_CONTENT_FEEDBACK_FILE = ".content_feedback_persist.json"
+_content_feedback: List[Dict[str, Any]] = []
+
+def _load_content_feedback():
+    global _content_feedback
+    if os.path.exists(_CONTENT_FEEDBACK_FILE):
+        try:
+            with open(_CONTENT_FEEDBACK_FILE, "r", encoding="utf-8") as f:
+                _content_feedback = json.load(f)
+        except Exception:
+            _content_feedback = []
+
+_load_content_feedback()
+
+def _record_content_feedback(mode: str, content: Dict[str, Any], instruction: str, argued: Dict[str, Any]) -> None:
+    """Persist a teacher critique + the agent's reasoned position, so future
+    generations/arguments for the same concept can take it into account."""
+    try:
+        entry = {
+            "node_ids": (content or {}).get("node_ids") or [],
+            "mode": mode,
+            "instruction": instruction,
+            "position": argued.get("position"),
+            "rationale": argued.get("rationale"),
+            "ts": _time_module.time(),
+        }
+        _content_feedback.append(entry)
+        del _content_feedback[:-500]  # keep the last 500
+        with open(_CONTENT_FEEDBACK_FILE, "w", encoding="utf-8") as f:
+            json.dump(_content_feedback, f)
+    except Exception as e:
+        logger.warning(f"Content feedback persist failed: {e}")
+
+def _recent_content_critique(node_ids: List[int]) -> Optional[str]:
+    """Most recent prior teacher critique touching any of these nodes."""
+    nid_set = {int(n) for n in node_ids if str(n).strip().lstrip("-").isdigit()}
+    for e in reversed(_content_feedback):
+        if nid_set & {int(n) for n in (e.get("node_ids") or []) if str(n).strip().lstrip("-").isdigit()}:
+            return e.get("instruction")
+    return None
+
+
+async def _agent_argue_content(mode: str, instruction: str, content: Dict[str, Any]) -> Dict[str, Any]:
+    """The agent DEFENDS its work: given a teacher's free-form critique, it argues
+    — with evidence from the cognitive band and the source material — whether the
+    requested change is pedagogically justified, instead of silently editing.
+    Returns a structured {position, rationale, recommendation} so the teacher can
+    accept or insist (and the exchange is logged for future learning)."""
+    node_ids = (content or {}).get("node_ids") or []
+    node_ids = [int(n) for n in node_ids if str(n).strip().lstrip("-").isdigit()]
+    source_text, band = "", "unknown"
+    if node_ids and engine:
+        try:
+            node = engine.graph.get_node(node_ids[0])
+            meta = (node or {}).get("metadata", {}) or {}
+            source_text = (meta.get("_raw_text") or meta.get("content") or "")[:1500]
+            band = meta.get("resonance_band", band)
+        except Exception:
+            pass
+    items = (content or {}).get("questions" if mode == "quiz" else "exercises", []) or []
+    prior = _recent_content_critique(node_ids)
+    prior_line = (
+        f"\nA teacher PREVIOUSLY raised this about the same concept: \"{prior}\" — "
+        "factor that history into your reasoning.\n" if prior else ""
+    )
+    prompt = (
+        "You are an expert pedagogical content designer reviewing your OWN generated "
+        f"{mode}. You designed it at cognitive band '{band}' from this source material:\n"
+        f'"""\n{source_text}\n"""\n\n'
+        f"It currently has {len(items)} item(s). A teacher asks for this change:\n"
+        f'"{instruction}"\n'
+        f"{prior_line}\n"
+        "Act like a professional who can defend good work AND concede when the teacher "
+        "is right. Decide whether the change is pedagogically justified, citing the "
+        "cognitive band and the source as evidence. Respond ONLY as compact JSON:\n"
+        '{"position": "agree" | "push_back", '
+        '"rationale": "1-3 sentences arguing WHY, grounded in the band and source", '
+        '"recommendation": "what you will do, or what you suggest instead"}'
+    )
+    try:
+        raw = await engine.generator.generate_reasoning(prompt)
+    except Exception as e:
+        logger.error(f"Agent argue generation failed: {e}")
+        return {"applied": False, "argued": False, "message": "Reasoning model unavailable."}
+
+    import json as _json
+    import re as _re
+    parsed = None
+    try:
+        m = _re.search(r"\{.*\}", raw or "", _re.DOTALL)
+        if m:
+            parsed = _json.loads(m.group(0))
+    except Exception:
+        parsed = None
+    if not isinstance(parsed, dict):
+        parsed = {"position": "push_back", "rationale": (raw or "").strip()[:600], "recommendation": ""}
+
+    rationale = str(parsed.get("rationale", "")).strip()
+    return {
+        "applied": False,
+        "argued": True,
+        "mode": mode,
+        "position": str(parsed.get("position", "push_back")),
+        "rationale": rationale,
+        "recommendation": str(parsed.get("recommendation", "")).strip(),
+        "message": rationale or "The agent reviewed your request.",
+    }
+
+
 @app.post("/content/refine")
 async def refine_content(request: ContentRefineRequest):
     """Apply a surgical, deterministic edit to generated quiz/exercise content.
@@ -1846,6 +1956,18 @@ async def refine_content(request: ContentRefineRequest):
                     # original (unapplied) result so the teacher still gets feedback.
                 except Exception as e:
                     logger.error(f"Refine-regeneration failed: {e}")
+
+    # Not a surgical edit and not a recognized regen-intent → treat it as a
+    # free-form critique and let the agent DEFEND its work (argue, with evidence,
+    # whether the change is justified) instead of returning rigid help text.
+    if not result.get("applied") and engine:
+        try:
+            argued = await _agent_argue_content(mode, request.instruction, request.content or {})
+            if argued.get("argued"):
+                _record_content_feedback(mode, request.content or {}, request.instruction, argued)
+                return argued
+        except Exception as e:
+            logger.error(f"Agent argue failed: {e}")
 
     return result
 
@@ -2071,7 +2193,16 @@ async def submit_feedback(request: FeedbackRequest):
     }
     _feedback_store.append(entry)
     logger.info(f"Feedback received: {request.rating} on {request.content_type} node={request.node_id}")
-    return {"success": True, "feedback_id": entry["id"]}
+
+    # Learning signal: a thumbs-down prunes any cached agent answer that leaned on
+    # this node, so a poor answer is never served from memory again.
+    pruned = 0
+    if request.rating < 0 and engine and getattr(engine, "query_cache", None) is not None:
+        try:
+            pruned = engine.query_cache.prune_nodes([request.node_id])
+        except Exception as e:
+            logger.warning(f"Cache prune on feedback failed: {e}")
+    return {"success": True, "feedback_id": entry["id"], "cache_pruned": pruned}
 
 @app.get("/feedback")
 async def get_feedback(node_id: Optional[int] = None):

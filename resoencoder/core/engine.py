@@ -218,7 +218,10 @@ class ResonanceEngine:
         # Phase 2.3: cheap no-LLM intent routing + semantic query cache for /chat
         from .intent_router import IntentRouter, SemanticQueryCache
         self.intent_router = IntentRouter()
-        self.query_cache = SemanticQueryCache(threshold=0.95)
+        # Persistent, feedback-aware answer memory: the agent learns to answer
+        # more questions for free over time (RAG over its own past answers), and
+        # a thumbs-down prunes a bad answer so it's never reused.
+        self.query_cache = SemanticQueryCache(threshold=0.95, persist_path=".query_cache_persist.json")
         
         # 8. Initialize Mastery Manager (Supabase Sync)
         print("\n8. Initializing Mastery Sync...")
@@ -449,8 +452,25 @@ class ResonanceEngine:
                 best_score = score
                 best_band = band
                 
+        # Canonical taxonomy alignment. The anchor pickle uses a Bloom-ish label
+        # set (Fundamental/Procedural/Analytical/Evaluative/Creative); map it to
+        # the canonical bands used by the cascade, conformal gate, and graph
+        # BAND_ORDER (fundamental/foundational/applied/analytical/creative) so
+        # `resonance_band` is consistent everywhere — edge typing, display, and
+        # the committee vote. Unknown labels fall back to lowercase.
+        _ANCHOR_TO_CANONICAL = {
+            "fundamental": "fundamental",
+            "foundational": "foundational",
+            "procedural": "applied",
+            "applicative": "applied",
+            "applied": "applied",
+            "analytical": "analytical",
+            "evaluative": "analytical",
+            "creative": "creative",
+        }
+        canonical_band = _ANCHOR_TO_CANONICAL.get(str(best_band).lower(), str(best_band).lower())
         source = "layer1_anchor" if best_score > 0.85 else "layer2_deberta"
-        return {"band": best_band, "confidence": best_score, "source": source}
+        return {"band": canonical_band, "confidence": best_score, "source": source}
         
     def ingest_batch(self, materials: List[Dict[str, Any]]) -> List[int]:
         """

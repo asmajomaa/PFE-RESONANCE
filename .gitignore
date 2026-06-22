@@ -66,6 +66,8 @@ test_calc.txt
 
 # Runtime engine state (regenerated at runtime — never commit)
 .probe_texts.json
+.query_cache_persist.json
+.content_feedback_persist.json
 .rooms_persist.json
 .staged_files_persist.json
 .staged_uploads/
