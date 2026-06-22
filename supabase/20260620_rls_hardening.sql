@@ -18,10 +18,13 @@ drop policy if exists "System can update mastery" on student_mastery;
 drop policy if exists "Students can view own mastery" on student_mastery;
 
 -- Read-own only for authenticated users.
+-- Cast both sides to text: the deployed student_id column may be text (schema.sql)
+-- or uuid (mastery.sql); ::text makes the comparison work either way and avoids
+-- "operator does not exist: uuid = text".
 create policy "mastery_select_own"
   on student_mastery for select
   to authenticated
-  using ( auth.uid() = student_id );
+  using ( auth.uid()::text = student_id::text );
 
 -- No insert/update/delete policies for authenticated users => denied by default.
 -- service_role bypasses RLS, so the FastAPI backend can still write mastery.
@@ -52,7 +55,7 @@ begin
     -- Remove any permissive policies, then leave the table with no policies
     -- => authenticated users are denied; service_role still bypasses RLS.
     execute (
-      select coalesce(string_agg(format('drop policy if exists %I on resonance_documents;', polname), ' '), '')
+      select coalesce(string_agg(format('drop policy if exists %I on resonance_documents;', policyname), ' '), '')
       from pg_policies
       where schemaname = 'public' and tablename = 'resonance_documents'
     );

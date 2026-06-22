@@ -49,6 +49,9 @@ MAX_IMAGES_PER_DOC = int(os.getenv("VISUAL_MAX_IMAGES", "12"))
 ILLUSTRATES_TOP_K = int(os.getenv("VISUAL_ILLUSTRATES_K", "3"))
 # Allow disabling the heavy VLM independently (OCR-only captioning).
 VLM_CAPTION_ENABLED = _env_flag("VISUAL_VLM_ENABLED", "1")
+# Speed guard: at most this many images per document may use the heavy VLM; the
+# rest fall back to OCR/placeholder so an image-heavy upload can't stall ingestion.
+VLM_MAX_PER_DOC = int(os.getenv("VISUAL_VLM_MAX_PER_DOC", "6"))
 # Quantization for the VLM. Default None (full bf16, ~6GB) because the 4-bit
 # path needs bitsandbytes, which isn't installed and is fragile on Windows.
 # Set VISUAL_VLM_QUANT=4bit only if bitsandbytes is available.
@@ -163,9 +166,12 @@ def _looks_like_latex(s: str) -> bool:
     return len(s) <= 120 and any(op in s for op in ("=", "^", "_")) and any(c.isalnum() for c in s)
 
 
-def caption_image_bytes(image_bytes: bytes) -> str:
+def caption_image_bytes(image_bytes: bytes, allow_vlm: bool = True) -> str:
     """Best-effort local caption for a single image. Returns "" if nothing
-    meaningful could be produced (caller supplies a placeholder)."""
+    meaningful could be produced (caller supplies a placeholder).
+
+    ``allow_vlm`` lets the caller cap the heavy VLM per document (speed guard):
+    when False, captioning uses only OCR / formula recognition."""
     tmp_path: Optional[str] = None
     try:
         from PIL import Image
@@ -203,7 +209,8 @@ def caption_image_bytes(image_bytes: bytes) -> str:
             logger.debug(f"Formula recognition skipped: {e}")
 
         # c) VLM caption (heuristic placeholder starts with "[Figure"/"[Visual block").
-        vlm = _get_vlm()
+        # Skipped when the per-doc VLM budget is exhausted (speed guard).
+        vlm = _get_vlm() if allow_vlm else None
         if vlm is not None:
             try:
                 cap = (vlm.caption(tmp_path) or "").strip()
@@ -290,7 +297,8 @@ def ingest_pdf_visuals(
     visual_ids: List[int] = []
 
     for i, img in enumerate(images):
-        caption = caption_image_bytes(img["bytes"])
+        # Speed guard: only the first VLM_MAX_PER_DOC images may use the heavy VLM.
+        caption = caption_image_bytes(img["bytes"], allow_vlm=(i < VLM_MAX_PER_DOC))
         if not caption:
             caption = (
                 f"Figure {i + 1} on page {img['page'] + 1} of {filename} "

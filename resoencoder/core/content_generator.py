@@ -865,13 +865,19 @@ REQUIRED JSON STRUCTURE:
         return f"Generate {content_type.value} content about: {text}"
 
     async def _validate_and_enrich(
-        self, 
+        self,
         raw_content: Dict[str, Any],
         content_type: ContentType,
         band: str,
-        source_text: str
+        source_text: str,
+        _revised: bool = False,
     ) -> tuple[Union[SummaryContent, ExerciseContent, ExamContent, QuizContent, Dict[str, Any]], List[str]]:
-        """Validate generated content against schema and pedagogical criteria."""
+        """Validate generated content against schema and pedagogical criteria.
+
+        If the validators flag issues and self-critique is enabled, runs ONE
+        LLM critique-and-revise pass and keeps whichever version scores better
+        (``_revised`` guards against recursion). Clean first-pass content skips
+        the extra call entirely, so the cost is paid only when quality is weak."""
         errors: List[str] = []
         
         try:
@@ -926,8 +932,75 @@ REQUIRED JSON STRUCTURE:
                 errors.append(f"Readability mismatch: {readability['feedback']}")
         except Exception as ex:
             self.logger.warning(f"Readability check skipped: {ex}")
-        
+
+        # ── Self-critique pass (cost-gated) ──────────────────────────────────
+        # Only when the validators flagged real issues AND we haven't already
+        # revised: one LLM critique-and-revise, then re-validate and keep the
+        # better version. Good first-pass content returns immediately (no cost).
+        if errors and not _revised and self._self_critique_enabled():
+            try:
+                revised_raw = await self._critique_and_revise(
+                    raw_content, content_type, band, source_text, errors
+                )
+                if isinstance(revised_raw, dict) and revised_raw:
+                    rev_content, rev_errors = await self._validate_and_enrich(
+                        revised_raw, content_type, band, source_text, _revised=True
+                    )
+                    if len(rev_errors) < len(errors):
+                        self.logger.info(
+                            f"Self-critique improved {content_type}: "
+                            f"{len(errors)} -> {len(rev_errors)} issue(s)"
+                        )
+                        return rev_content, rev_errors
+            except Exception as ex:
+                self.logger.warning(f"Self-critique pass failed: {ex}")
+
         return content, errors
+
+    def _self_critique_enabled(self) -> bool:
+        import os
+        return os.getenv("SELF_CRITIQUE_ENABLED", "1").strip().lower() not in ("0", "false", "no", "off")
+
+    async def _critique_and_revise(
+        self,
+        raw_content: Dict[str, Any],
+        content_type: ContentType,
+        band: str,
+        source_text: str,
+        errors: List[str],
+    ) -> Optional[Dict[str, Any]]:
+        """One LLM pass: critique the draft against the band + source and return an
+        improved version with the same JSON schema (or None on failure)."""
+        import json as _json
+        wrapper = {
+            ContentType.SUMMARY: "summary",
+            ContentType.EXERCISE: "exercise",
+            ContentType.EXAM: "exam_exercise",
+            ContentType.QUIZ: "quiz",
+        }.get(content_type, "content")
+        ctype = getattr(content_type, "value", str(content_type))
+        issues = "; ".join(errors)
+        system_prompt = (
+            "You are a senior pedagogical content designer revising your OWN draft. "
+            "Fix the flagged issues while preserving the exact JSON schema. Output only JSON."
+        )
+        user_prompt = (
+            f"Revise this {ctype} for cognitive band '{band}'.\n"
+            f'Source material:\n"""\n{source_text[:1500]}\n"""\n\n'
+            f"Current draft (JSON):\n{_json.dumps(raw_content)[:2500]}\n\n"
+            f"Quality issues to fix: {issues}\n\n"
+            f"Return an IMPROVED version with the SAME top-level key '{wrapper}' and the "
+            f"same field structure. Return ONLY the JSON object."
+        )
+        messages = [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt},
+        ]
+        resp = await self._generate_with_fallback(messages, "self_critique")
+        if isinstance(resp, dict):
+            parsed = self._extract_json(resp.get("content", ""))
+            return parsed if isinstance(parsed, dict) else None
+        return None
 
     async def generate_summary(
         self, 
