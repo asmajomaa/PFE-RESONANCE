@@ -16,9 +16,12 @@ class ResonanceStorage:
         self._initialize_table()
 
     def _initialize_table(self):
-        """Create table if not exists with correct schema, healing dimension mismatches."""
+        """Create table if not exists with correct schema, healing dimension
+        mismatches AND corrupt/unopenable tables (drop + recreate)."""
         if self.table_name in self.db.table_names():
-            # Check for existing table schema dimension
+            # Verify the table opens and matches our model dimension. If it can't
+            # be opened (corrupt/dangling) or the dim differs, drop and rebuild —
+            # otherwise the later open_table() would crash server startup.
             try:
                 table = self.db.open_table(self.table_name)
                 vector_field = table.schema.field("vector")
@@ -28,7 +31,13 @@ class ResonanceStorage:
                         print(f"⚠️ ResonanceStorage: Dimension mismatch in {self.table_name} (DB: {existing_dim}d, Model: {self.dim}d). Rebuilding...")
                         self.db.drop_table(self.table_name)
             except Exception as e:
-                print(f"⚠️ ResonanceStorage: Failed to verify table dimension: {e}")
+                print(f"⚠️ ResonanceStorage: Table '{self.table_name}' unopenable ({e}); rebuilding.")
+                try:
+                    self.db.drop_table(self.table_name)
+                except Exception:
+                    # Catalog entry is dangling — remove the stray table directory.
+                    import shutil
+                    shutil.rmtree(os.path.join(self.db_path, f"{self.table_name}.lance"), ignore_errors=True)
 
         if self.table_name not in self.db.table_names():
             # Schema definition via dummy data matching our active model dimension

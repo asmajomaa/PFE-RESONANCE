@@ -233,10 +233,11 @@ class MasteryUpdateRequest(BaseModel):
     score: float
 
 class AttemptRequest(BaseModel):
-    """One answered assessment question (right or wrong) for global aggregation."""
+    """One answered assessment question (right or wrong), per student and class."""
     student_id: str
     node_id: str
     correct: bool
+    room_id: Optional[str] = None  # resoclass scope; None => global bucket
 
 class ChatRequest(BaseModel):
     message: str
@@ -307,80 +308,152 @@ _load_rooms()
 _feedback_store: List[Dict[str, Any]] = []
 _progress_history: Dict[str, List[Dict[str, Any]]] = {}  # student_id -> [{timestamp, node_id, score}]
 
-# --- Global concept-performance status (teacher dashboard graph colouring) ---
-# Every answered assessment question (right OR wrong) is recorded as one attempt
-# in _answer_attempts via POST /attempt. We aggregate these globally (all students)
-# into a per-concept wrong-answer rate that drives a traffic-light `status`:
-#   red    — students are failing this concept (>= RED_RATE wrong)
-#   yellow — concept is shaky (>= YELLOW_RATE wrong)
-#   green  — healthy / not enough data to flag
-# NOTE: this is distinct from _progress_history (cumulative BKT mastery, which is
-# only ever sent on success) — that signal cannot express a wrong-answer rate.
-YELLOW_RATE = 0.30       # >=30% wrong answers -> yellow
-RED_RATE = 0.50          # >=50% wrong answers -> red
-MIN_ATTEMPTS = 3         # need this many global attempts before flagging (avoid noise)
+# --- Per-class concept-performance status (teacher dashboard graph colouring) ---
+# Every answered assessment question (right OR wrong) is recorded per student and
+# per room (resoclass) via POST /attempt. A node's traffic-light `status` reflects
+# the fraction of DISTINCT STUDENTS struggling with it (a student "struggles" when
+# the majority of their attempts on that node were wrong) — matching "the majority
+# of my students get this wrong", and scoped to the class so two classes sharing a
+# concept don't pollute each other:
+#   red    — >= RED_RATE of students struggling (the majority)
+#   yellow — >= YELLOW_RATE of students struggling
+#   green  — healthy / not enough students to flag
+# NOTE: distinct from _progress_history (cumulative BKT mastery, sent only on success).
+YELLOW_RATE = 0.30       # >=30% of students struggling -> yellow
+RED_RATE = 0.50          # >=50% of students struggling (majority) -> red
+MIN_STUDENTS = 2         # need this many distinct students before flagging (avoid noise)
+GLOBAL_ROOM = "__global__"  # bucket for attempts with no room (direct/command-center)
 
-# node_id -> {"attempts": int, "wrong": int}; one record per answered question.
-_answer_attempts: Dict[int, Dict[str, int]] = {}
+# room_id -> node_id -> student_id -> {"attempts": int, "wrong": int}
+_answer_attempts: Dict[str, Dict[int, Dict[str, Dict[str, int]]]] = {}
 ATTEMPTS_FILE = ".answer_attempts_persist.json"
 
 
 def _save_attempts():
     """Persist answer attempts so concept status survives a server restart."""
     try:
+        out = {
+            room: {str(nid): students for nid, students in nodes.items()}
+            for room, nodes in _answer_attempts.items()
+        }
         with open(ATTEMPTS_FILE, "w", encoding="utf-8") as f:
-            json.dump({str(k): v for k, v in _answer_attempts.items()}, f)
+            json.dump(out, f)
     except Exception as e:
         logger.error(f"Failed to save answer attempts: {e}")
 
 
 def _load_attempts():
+    """Load attempts, migrating the legacy flat {node_id: {attempts,wrong}} shape."""
     global _answer_attempts
-    if os.path.exists(ATTEMPTS_FILE):
-        try:
-            with open(ATTEMPTS_FILE, "r", encoding="utf-8") as f:
-                _answer_attempts = {int(k): v for k, v in json.load(f).items()}
-        except Exception:
-            _answer_attempts = {}
+    _answer_attempts = {}
+    if not os.path.exists(ATTEMPTS_FILE):
+        return
+    try:
+        with open(ATTEMPTS_FILE, "r", encoding="utf-8") as f:
+            raw = json.load(f)
+    except Exception:
+        return
+    # Legacy flat format: top-level values look like {"attempts":..,"wrong":..}.
+    is_legacy = bool(raw) and all(
+        isinstance(v, dict) and "attempts" in v for v in raw.values()
+    )
+    if is_legacy:
+        legacy_nodes: Dict[int, Dict[str, Dict[str, int]]] = {}
+        for nid_s, rec in raw.items():
+            try:
+                nid = int(nid_s)
+            except (ValueError, TypeError):
+                continue
+            legacy_nodes[nid] = {"__legacy__": {"attempts": rec.get("attempts", 0), "wrong": rec.get("wrong", 0)}}
+        _answer_attempts = {GLOBAL_ROOM: legacy_nodes}
+        return
+    # New nested format.
+    for room, nodes in raw.items():
+        room_nodes = _answer_attempts.setdefault(room, {})
+        for nid_s, students in (nodes or {}).items():
+            try:
+                nid = int(nid_s)
+            except (ValueError, TypeError):
+                continue
+            room_nodes[nid] = {
+                sid: {"attempts": rec.get("attempts", 0), "wrong": rec.get("wrong", 0)}
+                for sid, rec in (students or {}).items()
+            }
 
 
 _load_attempts()
 
 
-def _record_attempt(node_id: int, correct: bool) -> None:
-    """Record a single answered question (right or wrong) for global aggregation."""
-    rec = _answer_attempts.setdefault(node_id, {"attempts": 0, "wrong": 0})
+def _record_attempt(
+    node_id: int,
+    correct: bool,
+    student_id: str = "__anon__",
+    room_id: Optional[str] = None,
+) -> None:
+    """Record one answered question (right or wrong) for a student in a room."""
+    room = room_id or GLOBAL_ROOM
+    rec = (
+        _answer_attempts
+        .setdefault(room, {})
+        .setdefault(node_id, {})
+        .setdefault(student_id, {"attempts": 0, "wrong": 0})
+    )
     rec["attempts"] += 1
     if not correct:
         rec["wrong"] += 1
     _save_attempts()
 
 
-def _compute_node_performance(node_id_filter: Optional[set] = None) -> Dict[int, Dict[str, Any]]:
-    """Aggregate global student performance per concept node.
+def _compute_node_performance(
+    room_id: Optional[str] = None,
+    node_id_filter: Optional[set] = None,
+) -> Dict[int, Dict[str, Any]]:
+    """Per-node traffic-light status from the fraction of DISTINCT STUDENTS struggling.
 
-    Reads the global answer-attempt store (all students) and computes, for each
-    node: total attempts, wrong-answer count, wrong-answer rate, and a traffic-light
-    `status`. Optionally restrict to `node_id_filter`.
+    A student "struggles" with a node when the majority of their attempts on it were
+    wrong. `status` is driven by the share of struggling students (matching "the
+    majority of my students get this wrong"). When `room_id` is given, only that
+    class's attempts count; otherwise all rooms are merged (global teacher view).
     """
+    rooms = [room_id] if room_id else list(_answer_attempts.keys())
+
+    # Merge node -> student -> {attempts, wrong} across the selected rooms.
+    merged: Dict[int, Dict[str, Dict[str, int]]] = {}
+    for r in rooms:
+        for nid, students in _answer_attempts.get(r, {}).items():
+            if node_id_filter is not None and nid not in node_id_filter:
+                continue
+            node_students = merged.setdefault(nid, {})
+            for sid, rec in students.items():
+                ms = node_students.setdefault(sid, {"attempts": 0, "wrong": 0})
+                ms["attempts"] += rec["attempts"]
+                ms["wrong"] += rec["wrong"]
+
     result: Dict[int, Dict[str, Any]] = {}
-    for nid, rec in _answer_attempts.items():
-        if node_id_filter is not None and nid not in node_id_filter:
-            continue
-        attempts = rec["attempts"]
-        wrong_rate = rec["wrong"] / attempts if attempts else 0.0
-        if attempts < MIN_ATTEMPTS:
+    for nid, students in merged.items():
+        total_students = len(students)
+        struggling = sum(
+            1 for rec in students.values()
+            if rec["attempts"] > 0 and rec["wrong"] / rec["attempts"] > 0.5
+        )
+        total_attempts = sum(rec["attempts"] for rec in students.values())
+        total_wrong = sum(rec["wrong"] for rec in students.values())
+        student_wrong_rate = struggling / total_students if total_students else 0.0
+        if total_students < MIN_STUDENTS:
             status = "green"  # insufficient evidence to flag
-        elif wrong_rate >= RED_RATE:
+        elif student_wrong_rate >= RED_RATE:
             status = "red"
-        elif wrong_rate >= YELLOW_RATE:
+        elif student_wrong_rate >= YELLOW_RATE:
             status = "yellow"
         else:
             status = "green"
         result[nid] = {
-            "attempts": attempts,
-            "wrong": rec["wrong"],
-            "wrong_rate": round(wrong_rate, 3),
+            "attempts": total_attempts,
+            "wrong": total_wrong,
+            "students": total_students,
+            "struggling_students": struggling,
+            # wrong_rate now = fraction of students struggling (what the UI shows as %).
+            "wrong_rate": round(student_wrong_rate, 3),
             "status": status,
         }
     return result
@@ -599,7 +672,6 @@ async def _extract_text_from_file(filename: str, content_bytes: bytes) -> str:
                 logger.info(f"PDF '{filename}' appears to be image-based. Running local PaddleOCR...")
                 try:
                     from resoencoder.server import paddle_ocr
-                    import asyncio
                     if paddle_ocr.is_available():
                         # PaddleOCR is sync/CPU-bound; run off the event loop.
                         full_text = await asyncio.to_thread(paddle_ocr.ocr_pdf_bytes, content_bytes)
@@ -653,7 +725,6 @@ async def _extract_text_from_file(filename: str, content_bytes: bytes) -> str:
         # Standalone image: OCR locally with PaddleOCR (Stage 1, zero cost).
         try:
             from resoencoder.server import paddle_ocr
-            import asyncio
             if paddle_ocr.is_available():
                 return await asyncio.to_thread(paddle_ocr.ocr_image_bytes, content_bytes)
             logger.warning("PaddleOCR unavailable; cannot OCR image file.")
@@ -732,6 +803,13 @@ async def upload_content(
         # ── Ingest every section as its own node (offloaded to thread pool) ─────
         # process_educational_content() is CPU-bound + blocking — must not run
         # on the asyncio event loop or it freezes all other requests.
+        # Isolation scope is fixed AT CREATION (not via post-hoc tag_nodes), so
+        # _connect_batch fences edges correctly: nodes only link within their own
+        # resoclass (or command-center). Tagging after creation left nodes in the
+        # command-center scope at edge-build time, which both leaked edges to
+        # command-center material and missed intra-room links.
+        scope = room_id or "__command_center__"
+
         def _ingest_sections() -> List[int]:
             ids: List[int] = []
             for sec in sections:
@@ -745,6 +823,7 @@ async def upload_content(
                     "node_type": "section",
                     "section_title": sec["title"],
                     "source_type": sec.get("source_type", "text"),
+                    "scope": scope,
                 }
                 result = engine.process_educational_content(
                     content=sec_text,
@@ -795,8 +874,8 @@ async def upload_content(
                         engine,
                         content_bytes,
                         {"filename": filename, "content_type": content_type},
-                        room_id,  # scope (None => command-center)
-                        room_id,  # room_id for post-hoc tagging
+                        scope,    # explicit scope at creation (matches sections)
+                        room_id,  # room_id for post-hoc rooms-list tagging
                     )
                     if visual_node_ids:
                         node_ids.extend(visual_node_ids)
@@ -1155,8 +1234,10 @@ async def get_graph(room_id: Optional[str] = None, node_ids: Optional[str] = Non
     # Track which nodes we're including to filter links
     included_nodes = set()
 
-    # Global concept-performance status for teacher-dashboard graph colouring.
-    perf = _compute_node_performance()
+    # Concept-performance status for teacher-dashboard graph colouring — scoped to
+    # the viewed resoclass when a room is given, else global across all classes.
+    perf_room = room_id.split(',')[0].strip() if room_id else None
+    perf = _compute_node_performance(room_id=perf_room)
 
     for node_id in G.nodes():
         node_attr = G.nodes[node_id]
@@ -1225,6 +1306,8 @@ async def get_graph(room_id: Optional[str] = None, node_ids: Optional[str] = Non
             # These two fields are consumed directly by ResonanceField.tsx
             "primary_concept": primary_concept,
             "confidence": confidence,
+            # Figure caption / formula LaTeX for visual nodes (shown in NodeInfoPanel).
+            "caption": metadata.get('caption') if metadata.get('source_type') == 'visual' else None,
         })
         included_nodes.add(node_id)
         
@@ -2102,7 +2185,8 @@ async def analytics_node_status(room_id: Optional[str] = None):
             if any(r in shared for r in allowed_rooms):
                 node_filter.add(int(nid))
 
-    perf = _compute_node_performance(node_filter)
+    perf_room = room_id.split(',')[0].strip() if room_id else None
+    perf = _compute_node_performance(room_id=perf_room, node_id_filter=node_filter)
 
     # Attach human-readable concept labels from the graph.
     G = engine.graph.graph
@@ -2125,7 +2209,7 @@ async def analytics_node_status(room_id: Optional[str] = None):
         "flagged_count": flagged,
         "has_data": has_data,
         "thresholds": {"yellow": YELLOW_RATE, "red": RED_RATE,
-                       "min_attempts": MIN_ATTEMPTS},
+                       "min_students": MIN_STUDENTS},
     }
 
 
@@ -2187,23 +2271,26 @@ async def update_mastery_with_tracking(request: MasteryUpdateRequest, user: Auth
 
 @app.post("/attempt")
 async def record_answer_attempt(request: AttemptRequest):
-    """Record a single answered assessment question (right or wrong).
+    """Record a single answered assessment question (right or wrong), per student
+    and per resoclass.
 
-    Drives the global per-concept wrong-answer rate / traffic-light status used to
-    colour the teacher dashboard graph. Unlike /mastery/update (BKT, sent only on
-    success), this MUST be called for every answered question so wrong answers count.
+    Drives the per-class, per-student concept traffic-light status used to colour
+    the teacher dashboard graph. Unlike /mastery/update (BKT, sent only on success),
+    this MUST be called for every answered question so wrong answers count.
     """
     try:
         nid = int(request.node_id)
     except (ValueError, TypeError):
         raise HTTPException(status_code=400, detail="node_id must be an integer")
-    _record_attempt(nid, request.correct)
-    rec = _answer_attempts[nid]
+    _record_attempt(nid, request.correct, request.student_id, request.room_id)
+    room = request.room_id or GLOBAL_ROOM
+    rec = _answer_attempts[room][nid][request.student_id]
     return {
         "success": True,
         "node_id": nid,
-        "attempts": rec["attempts"],
-        "wrong": rec["wrong"],
+        "room_id": request.room_id,
+        "student_attempts": rec["attempts"],
+        "student_wrong": rec["wrong"],
     }
 
 

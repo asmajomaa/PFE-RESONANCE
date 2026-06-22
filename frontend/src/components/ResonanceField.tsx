@@ -9,14 +9,33 @@ interface ResonanceFieldProps {
 export default function ResonanceField({ data, onNodeSelect }: ResonanceFieldProps) {
     const graphRef = useRef<any>(null);
     const [cullingDistance, setCullingDistance] = useState(200);
+    // Nodes are uniform (on-theme green) at rest; hovering reveals the band color.
+    const [hoveredNode, setHoveredNode] = useState<any>(null);
 
+    // Uniform resting color — the site's signature green, so the field reads
+    // calm/on-theme until you interrogate a node by hovering.
+    const REST_COLOR = "#0df259";
+    const VISUAL_COLOR = "#e879f9"; // figures / visual nodes (revealed on hover)
+
+    // Keys MUST match the backend cognitive bands (graph.py BAND_ORDER):
+    // fundamental -> foundational -> applied -> analytical -> creative.
     const LUMINA_COLORS: Record<string, string> = {
         "fundamental": "#38bdf8",
-        "procedural": "#818cf8",
+        "foundational": "#818cf8",
+        "applied": "#f59e0b",
         "analytical": "#10b981",
-        "applicative": "#f59e0b",
         "creative": "#ef4444"
     };
+
+    // Typed-edge colors (relation from the backend) — always on, to convey structure.
+    const RELATION_COLORS: Record<string, string> = {
+        "PREREQUISITE": "rgba(245, 158, 11, 0.6)", // amber, directional
+        "RELATED": "rgba(56, 189, 248, 0.35)",     // sky, symmetric
+        "ILLUSTRATES": "rgba(232, 121, 249, 0.5)", // magenta, figure link
+    };
+
+    const isVisual = (node: any) => node?.type === 'visual' || node?.group === 5;
+    const nodeBand = (node: any) => (node?.band || node?.primary_concept || '').toLowerCase();
 
     useEffect(() => {
         if (graphRef.current && data.links.length > 0) {
@@ -34,12 +53,22 @@ export default function ResonanceField({ data, onNodeSelect }: ResonanceFieldPro
             <ForceGraph3D
                 ref={graphRef}
                 graphData={data}
-                nodeLabel={(node: any) => `${node.label || node.name} [${node.primary_concept || 'Unknown'}]`}
+                nodeLabel={(node: any) => `${node.label || node.name} [${node.band || node.primary_concept || 'Unknown'}]`}
                 nodeColor={(node: any) => {
-                    const band = node.primary_concept?.toLowerCase() || "";
-                    return LUMINA_COLORS[band] || "#64748b";
+                    // At rest: uniform on-theme green. On hover: reveal the band
+                    // (or figure) color so the field is calm until interrogated.
+                    if (hoveredNode && node === hoveredNode) {
+                        if (isVisual(node)) return VISUAL_COLOR;
+                        return LUMINA_COLORS[nodeBand(node)] || "#64748b";
+                    }
+                    return REST_COLOR;
                 }}
-                nodeVal={(node: any) => (node.confidence || 0.5) * 10}
+                onNodeHover={(node: any) => setHoveredNode(node || null)}
+                nodeVal={(node: any) => {
+                    // Figures read slightly larger so they're distinguishable at rest.
+                    const base = (node.confidence || 0.5) * 10;
+                    return isVisual(node) ? base * 1.6 + 4 : base;
+                }}
                 nodeOpacity={0.9}
                 
                 nodeVisibility={(node: any) => {
@@ -58,9 +87,21 @@ export default function ResonanceField({ data, onNodeSelect }: ResonanceFieldPro
                 
                 linkWidth={(link: any) => (link.weight || 0.5) * 2}
                 linkColor={(link: any) => {
+                    // Color by pedagogical relation when typed; else weight-based.
+                    if (link.relation && RELATION_COLORS[link.relation]) {
+                        return RELATION_COLORS[link.relation];
+                    }
                     const weight = link.weight || 0.5;
-                    return weight > 0.7 ? "rgba(56, 189, 248, 0.4)" : "rgba(239, 68, 68, 0.3)";
+                    return weight > 0.7 ? "rgba(56, 189, 248, 0.4)" : "rgba(148, 163, 184, 0.3)";
                 }}
+                // Directional arrow only on the prerequisite->dependent edge so a
+                // single arrow per pair points from the prerequisite to what needs it.
+                linkDirectionalArrowLength={(link: any) => {
+                    const srcId = typeof link.source === 'object' ? link.source.id : link.source;
+                    return (link.relation === 'PREREQUISITE' && srcId === link.prerequisite_node) ? 4 : 0;
+                }}
+                linkDirectionalArrowRelPos={1}
+                linkDirectionalArrowColor={() => "rgba(245, 158, 11, 0.9)"}
                 linkDirectionalParticles={2}
                 linkDirectionalParticleSpeed={(link: any) => (link.weight || 0.5) * 0.01}
                 linkHoverPrecision={10}
@@ -82,10 +123,22 @@ export default function ResonanceField({ data, onNodeSelect }: ResonanceFieldPro
             />
 
             <div className="absolute top-4 left-4 flex flex-col gap-2 bg-black/40 p-3 rounded-lg border border-white/10 backdrop-blur-md">
+                <div className="text-[9px] uppercase tracking-widest text-white/40 font-black">Bands · hover a node</div>
                 {Object.entries(LUMINA_COLORS).map(([band, color]) => (
                     <div key={band} className="flex items-center gap-2 text-[10px] uppercase tracking-widest text-white/70">
                         <div className="w-2 h-2 rounded-full" style={{ backgroundColor: color }} />
                         {band}
+                    </div>
+                ))}
+                <div className="flex items-center gap-2 text-[10px] uppercase tracking-widest text-white/70">
+                    <div className="w-2 h-2 rounded-full" style={{ backgroundColor: VISUAL_COLOR }} />
+                    figure
+                </div>
+                <div className="mt-1 pt-2 border-t border-white/10 text-[9px] uppercase tracking-widest text-white/40 font-black">Links</div>
+                {Object.entries(RELATION_COLORS).map(([rel, color]) => (
+                    <div key={rel} className="flex items-center gap-2 text-[10px] uppercase tracking-widest text-white/70">
+                        <div className="w-3 h-[2px] rounded" style={{ backgroundColor: color }} />
+                        {rel.toLowerCase()}
                     </div>
                 ))}
             </div>

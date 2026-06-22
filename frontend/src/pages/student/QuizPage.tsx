@@ -147,6 +147,7 @@ export default function QuizPage() {
             student_id: user?.email || 'anonymous',
             node_id: String(nid),
             correct: isCorrect,
+            room_id: roomId || undefined,
           }, { token: token ?? undefined })
         ));
       } catch (err) {

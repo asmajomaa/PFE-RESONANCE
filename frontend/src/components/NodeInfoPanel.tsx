@@ -37,7 +37,24 @@ export default function NodeInfoPanel({ selectedNode, filteredGraphData, onClose
           <p className="text-[9px] text-white/30 uppercase tracking-widest mb-1.5 font-black">Resonance Vector</p>
           <p className="text-xs font-bold text-primary uppercase tracking-wider">{selectedNode.type || 'Theoretical'}</p>
         </div>
-        
+
+        {selectedNode.band && (
+          <div className="p-4 bg-white/5 rounded-2xl border border-white/10">
+            <p className="text-[9px] text-white/30 uppercase tracking-widest mb-1.5 font-black">Cognitive Band</p>
+            <p className="text-xs font-bold text-white uppercase tracking-wider">{selectedNode.band}</p>
+          </div>
+        )}
+
+        {/* Figure caption / formula LaTeX for visual nodes */}
+        {(selectedNode.type === 'visual' || selectedNode.group === 5) && selectedNode.caption && (
+          <div className="p-4 bg-white/5 rounded-2xl border border-fuchsia-400/20">
+            <p className="text-[9px] text-fuchsia-300/60 uppercase tracking-widest mb-1.5 font-black">
+              {selectedNode.caption.startsWith('Formula') ? 'Formula' : 'Figure'}
+            </p>
+            <p className="text-[11px] font-medium text-white/80 break-words leading-relaxed">{selectedNode.caption}</p>
+          </div>
+        )}
+
         <div className="p-4 bg-white/5 rounded-2xl border border-white/10">
           <p className="text-[9px] text-white/30 uppercase tracking-widest mb-1.5 font-black">Connected Nodes</p>
           <div className="max-h-32 overflow-y-auto custom-scrollbar pr-2 mt-2 space-y-2">

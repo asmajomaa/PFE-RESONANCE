@@ -174,9 +174,25 @@ def caption_image_bytes(image_bytes: bytes) -> str:
             Image.open(io.BytesIO(image_bytes)).convert("RGB").save(tf, format="PNG")
             tmp_path = tf.name
 
-        # a0) Formula recognition first — a rendered equation image becomes its
-        # LaTeX. Guarded so non-formula images (whose output is garbage) fall
-        # through. No-op until the formula model is present.
+        # a) OCR first. A diagram/chart with labels reads as substantial text —
+        # use it directly. This MUST come before formula recognition, which
+        # otherwise mis-fires on text-bearing diagrams and returns garbage LaTeX.
+        ocr_text = ""
+        try:
+            from resoencoder.server import paddle_ocr
+
+            if paddle_ocr.is_available():
+                ocr_text = (paddle_ocr.ocr_image_bytes(image_bytes) or "").strip()
+        except Exception as e:
+            logger.warning(f"OCR caption step failed: {e}")
+
+        # "Substantial" = clearly a labelled figure (not a bare equation), so
+        # prefer the human-readable text over formula recognition.
+        if len(ocr_text) >= 20 and len(ocr_text.split()) >= 3:
+            return f"Figure containing the following text: {ocr_text}"
+
+        # b) Formula recognition — only when OCR yields little text (likely a bare
+        # rendered equation). Guarded against garbage output. No-op until present.
         try:
             from resoencoder.server import doc_structure
             if doc_structure.FORMULA_EXTRACT_ENABLED and doc_structure.formula_available():
@@ -186,9 +202,7 @@ def caption_image_bytes(image_bytes: bytes) -> str:
         except Exception as e:
             logger.debug(f"Formula recognition skipped: {e}")
 
-        # a) VLM caption. Note: QwenVLReasoner.caption() returns a heuristic
-        # placeholder (starting with "[Figure" / "[Visual block") when generation
-        # fails — treat that as NOT a genuine caption so we still try OCR.
+        # c) VLM caption (heuristic placeholder starts with "[Figure"/"[Visual block").
         vlm = _get_vlm()
         if vlm is not None:
             try:
@@ -197,18 +211,11 @@ def caption_image_bytes(image_bytes: bytes) -> str:
                 if cap and len(cap) > 12 and not is_placeholder:
                     return cap
             except Exception as e:
-                logger.warning(f"VLM caption failed, falling back to OCR: {e}")
+                logger.warning(f"VLM caption failed: {e}")
 
-        # b) OCR text fallback (great for charts/diagrams with labels)
-        try:
-            from resoencoder.server import paddle_ocr
-
-            if paddle_ocr.is_available():
-                txt = paddle_ocr.ocr_image_bytes(image_bytes)
-                if txt and len(txt.strip()) > 12:
-                    return f"Figure containing the following text: {txt.strip()}"
-        except Exception as e:
-            logger.warning(f"OCR caption fallback failed: {e}")
+        # d) Any short OCR text is better than nothing.
+        if ocr_text and len(ocr_text) > 8:
+            return f"Figure containing the following text: {ocr_text}"
     except Exception as e:
         logger.error(f"caption_image_bytes failed: {e}")
     finally:

@@ -782,18 +782,43 @@ class ResonanceGraph:
     
     @classmethod
     def load(cls, directory: Union[str, Path]) -> "ResonanceGraph":
-        """Load graph state from disk."""
-        active_dir = Path(directory) / "active"
-        if not active_dir.exists():
-            raise FileNotFoundError(f"No active graph state found at {active_dir}")
-            
-        # Load config
+        """Load graph state from disk, recovering from `backup` if `active` is
+        missing or corrupt.
+
+        The save rotates active -> backup -> (new) active; a process kill in the
+        narrow swap window can leave `active` absent while `backup` still holds the
+        last good state. Falling back to backup here turns that crash window from
+        permanent data loss into a one-save-behind recovery.
+        """
+        base = Path(directory)
+        last_err: Optional[Exception] = None
+        for sub in ("active", "backup"):
+            state_dir = base / sub
+            if not (state_dir / "graph_state.json").exists():
+                continue
+            try:
+                graph = cls._load_from_dir(state_dir)
+                if sub == "backup":
+                    logger.warning(
+                        "Graph 'active' state was missing/corrupt — recovered from 'backup'."
+                    )
+                return graph
+            except Exception as e:
+                last_err = e
+                logger.error(f"Failed to load graph from '{sub}': {e}")
+        if last_err is not None:
+            raise last_err
+        raise FileNotFoundError(f"No loadable graph state (active/backup) found under {base}")
+
+    @classmethod
+    def _load_from_dir(cls, active_dir: Path) -> "ResonanceGraph":
+        """Build a graph from a single state directory (active or backup)."""
         with open(active_dir / "graph_state.json", "r") as f:
             state = json.load(f)
-            
+
         config = ResonanceGraphConfig(**state["config"])
         graph = cls(config)
-        
+
         # Load arrays
         graph.embeddings = [row for row in np.load(active_dir / "embeddings.npy")]
         graph.frequency_profiles = [row for row in np.load(active_dir / "frequency_profiles.npy")]
@@ -814,12 +839,12 @@ class ResonanceGraph:
         # Restore classification lists (were missing pre-fix — fallback for old saves)
         graph.primary_concepts = state.get("primary_concepts", ["unknown"] * state["node_count"])
         graph.confidences = state.get("confidences", [0.5] * state["node_count"])
-        
+
         # Load FAISS index
         graph.index = faiss.read_index(str(active_dir / "faiss.index"))
         if config.index_type == "ivf":
             graph._faiss_trained = True
-            
+
         logger.info(f"Graph loaded: {state['node_count']} nodes, {sum(len(v) for v in graph.edges.values())} edges")
         graph._rebuild_nx_cache()
         return graph
