@@ -860,28 +860,39 @@ async def upload_content(
                     f"Room tagging failed for '{filename}': {tag_err}"
                 )
 
-        # ── Visual content ingestion (Stage 4) ────────────────────────────────
-        # For PDFs, extract embedded figures, caption them locally (Qwen-VL →
-        # PaddleOCR → placeholder), create 'visual' nodes in the resonance space
-        # and link them to concepts via ILLUSTRATES. Never breaks the upload.
-        visual_node_ids: List[int] = []
+        # ── Figure attachment (concept-centric) ───────────────────────────────
+        # A node is a CONCEPT; figures/formulas are ATTRIBUTES of the concept they
+        # belong to — never separate nodes. For PDFs we attach each image to its
+        # most relevant section/concept node, in a background task so the build
+        # response returns immediately (OCR captions first, VLM refine after).
         if filename.lower().endswith(".pdf"):
             try:
                 from resoencoder.server import visual_ingest
                 if visual_ingest.is_enabled():
-                    visual_node_ids = await asyncio.to_thread(
-                        visual_ingest.ingest_pdf_visuals,
-                        engine,
-                        content_bytes,
-                        {"filename": filename, "content_type": content_type},
-                        scope,    # explicit scope at creation (matches sections)
-                        room_id,  # room_id for post-hoc rooms-list tagging
-                    )
-                    if visual_node_ids:
-                        node_ids.extend(visual_node_ids)
-                        logger.info(
-                            f"{len(visual_node_ids)} visual node(s) ingested from '{filename}'."
+                    _bg_content = content_bytes
+                    _bg_meta = {"filename": filename, "content_type": content_type}
+                    _bg_section_ids = list(node_ids)  # the concept nodes to attach to
+
+                    def _bg_attach_figures():
+                        """Background: attach figures to concept nodes + VLM upgrade."""
+                        pending: list = []
+                        n = visual_ingest.attach_pdf_figures_to_concepts(
+                            engine, _bg_content, _bg_meta, _bg_section_ids,
+                            defer_vlm=True, pending_out=pending,
                         )
+                        if n:
+                            logger.info(
+                                f"{n} figure(s) attached to concept nodes from "
+                                f"'{_bg_meta['filename']}' (background)."
+                            )
+                        if pending:
+                            visual_ingest.upgrade_figure_captions_background(engine, pending)
+                        try:
+                            engine.save(engine.graph.config.save_dir)
+                        except Exception as e:
+                            logger.warning(f"Graph save after figure attach failed: {e}")
+
+                    background_tasks.add_task(_bg_attach_figures)
             except Exception as vis_err:
                 logger.warning(f"Visual ingestion failed for '{filename}': {vis_err}")
 
@@ -907,8 +918,8 @@ async def upload_content(
                 "type": content_type,
                 "filename": filename,
                 "chars_extracted": len(text_content),
-                "sections_ingested": len(node_ids) - len(visual_node_ids),
-                "visuals_ingested": len(visual_node_ids),
+                "sections_ingested": len(node_ids),
+                "figures_attaching": filename.lower().endswith(".pdf"),  # attached to concepts in background
                 "node_ids": node_ids,
                 "room_id": room_id,
             },
@@ -955,6 +966,13 @@ async def stage_upload(
 
         from resoencoder.utils.document_parser import parse_sections_from_text
         sections = parse_sections_from_text(text_content)
+
+        # De-dup: re-staging the same file into the same room replaces the prior
+        # staged entry instead of piling up identical rows in the selection list.
+        for _sid, _meta in list(_staged_files.items()):
+            if _meta.get("filename") == filename and _meta.get("room_id") == room_id:
+                _staged_files.pop(_sid, None)
+                _delete_staged_blob(_sid)
 
         stage_id = str(uuid.uuid4())[:12]
         # Persist the raw bytes so /stage/commit can run visual ingestion on the
@@ -1040,6 +1058,7 @@ async def commit_staged(
     def _ingest_staged() -> Dict[str, Any]:
         all_node_ids: List[int] = []
         per_file: List[Dict[str, Any]] = []
+        pending_vlm: List[Any] = []  # (node_id, image_bytes, fast_caption) for background upgrade
         for sid in valid:
             staged = _staged_files[sid]
             # Isolation scope is fixed at ingest time: a resoclass upload is scoped
@@ -1079,32 +1098,33 @@ async def commit_staged(
                 except Exception as tag_err:
                     logger.warning(f"Room tagging failed for '{staged['filename']}': {tag_err}")
 
-            # ── Visual content ingestion (Stage 4) ─────────────────────────────
-            # Run on the original PDF bytes (stored at stage time). Visual nodes
-            # carry the same scope/room so they link within this resoclass.
-            if staged["filename"].lower().endswith(".pdf"):
+            # ── Figure attachment (concept-centric) ────────────────────────────
+            # Attach this file's images/formulas to ITS OWN concept (section)
+            # nodes — never separate nodes. Fast OCR pass inline; VLM refine in
+            # the background. Uses the original PDF bytes stored at stage time.
+            if staged["filename"].lower().endswith(".pdf") and file_node_ids:
                 raw_bytes = _read_staged_blob(sid)
                 if raw_bytes:
                     try:
                         from resoencoder.server import visual_ingest
                         if visual_ingest.is_enabled():
-                            v_ids = visual_ingest.ingest_pdf_visuals(
+                            n = visual_ingest.attach_pdf_figures_to_concepts(
                                 engine,
                                 raw_bytes,
                                 {"filename": staged["filename"], "content_type": staged["content_type"]},
-                                scope,
-                                target_room,
+                                file_node_ids,   # attach to THIS file's concept nodes
+                                defer_vlm=True,  # fast build; VLM refine in background
+                                pending_out=pending_vlm,
                             )
-                            if v_ids:
-                                all_node_ids.extend(v_ids)
-                                per_file[-1].setdefault("visual_node_ids", []).extend(v_ids)
+                            if n:
+                                per_file[-1]["figures_attached"] = n
                                 logger.info(
-                                    f"{len(v_ids)} visual node(s) ingested from staged '{staged['filename']}'."
+                                    f"{n} figure(s) attached to concepts from staged '{staged['filename']}'."
                                 )
                     except Exception as vis_err:
-                        logger.warning(f"Visual ingestion failed for '{staged['filename']}': {vis_err}")
+                        logger.warning(f"Figure attach failed for '{staged['filename']}': {vis_err}")
 
-        return {"all_node_ids": all_node_ids, "per_file": per_file}
+        return {"all_node_ids": all_node_ids, "per_file": per_file, "pending_vlm": pending_vlm}
 
     result = await asyncio.to_thread(_ingest_staged)
 
@@ -1120,6 +1140,16 @@ async def commit_staged(
         except Exception as save_err:
             logger.warning(f"Graph auto-save failed after commit: {save_err}")
     background_tasks.add_task(_save_graph)
+
+    # Upgrade label-free figure captions with the VLM AFTER responding, so the
+    # heavy model never blocks the build (the graph is already saved above; the
+    # upgrade re-saves once it finishes).
+    pending_vlm = result.get("pending_vlm") or []
+    if pending_vlm:
+        from resoencoder.server import visual_ingest
+        background_tasks.add_task(
+            visual_ingest.upgrade_figure_captions_background, engine, pending_vlm
+        )
 
     return {
         "status": "committed",
@@ -1306,8 +1336,10 @@ async def get_graph(room_id: Optional[str] = None, node_ids: Optional[str] = Non
             # These two fields are consumed directly by ResonanceField.tsx
             "primary_concept": primary_concept,
             "confidence": confidence,
-            # Figure caption / formula LaTeX for visual nodes (shown in NodeInfoPanel).
-            "caption": metadata.get('caption') if metadata.get('source_type') == 'visual' else None,
+            # Concept-centric: a node IS a concept; its images/formulas are
+            # ATTRIBUTES (metadata['figures']), surfaced for NodeInfoPanel.
+            "figures": metadata.get('figures') or [],
+            "has_figures": bool(metadata.get('figures')),
         })
         included_nodes.add(node_id)
         

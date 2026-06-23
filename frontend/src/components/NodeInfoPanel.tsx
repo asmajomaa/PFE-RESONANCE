@@ -45,13 +45,22 @@ export default function NodeInfoPanel({ selectedNode, filteredGraphData, onClose
           </div>
         )}
 
-        {/* Figure caption / formula LaTeX for visual nodes */}
-        {(selectedNode.type === 'visual' || selectedNode.group === 5) && selectedNode.caption && (
+        {/* Concept-centric: figures/formulas are ATTRIBUTES of this concept node. */}
+        {Array.isArray(selectedNode.figures) && selectedNode.figures.length > 0 && (
           <div className="p-4 bg-white/5 rounded-2xl border border-fuchsia-400/20">
-            <p className="text-[9px] text-fuchsia-300/60 uppercase tracking-widest mb-1.5 font-black">
-              {selectedNode.caption.startsWith('Formula') ? 'Formula' : 'Figure'}
+            <p className="text-[9px] text-fuchsia-300/60 uppercase tracking-widest mb-2 font-black">
+              {selectedNode.figures.length} Figure{selectedNode.figures.length > 1 ? 's' : ''} / Formula in this concept
             </p>
-            <p className="text-[11px] font-medium text-white/80 break-words leading-relaxed">{selectedNode.caption}</p>
+            <div className="space-y-2 max-h-40 overflow-y-auto custom-scrollbar pr-2">
+              {selectedNode.figures.map((f: any, i: number) => (
+                <div key={i} className="pb-2 border-b border-white/5 last:border-0">
+                  <span className="text-[8px] text-fuchsia-300/50 uppercase tracking-widest font-black">
+                    {(f.kind || 'figure')} · p.{f.page}
+                  </span>
+                  <p className="text-[11px] font-medium text-white/80 break-words leading-relaxed">{f.caption}</p>
+                </div>
+              ))}
+            </div>
           </div>
         )}
 

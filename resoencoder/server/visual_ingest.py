@@ -29,6 +29,8 @@ import tempfile
 import threading
 from typing import Any, Dict, List, Optional
 
+import numpy as np
+
 logger = logging.getLogger("visual_ingest")
 
 # Load torch's DLLs before any paddle import happens elsewhere (Windows ordering).
@@ -166,12 +168,17 @@ def _looks_like_latex(s: str) -> bool:
     return len(s) <= 120 and any(op in s for op in ("=", "^", "_")) and any(c.isalnum() for c in s)
 
 
-def caption_image_bytes(image_bytes: bytes, allow_vlm: bool = True) -> str:
+def caption_image_bytes(image_bytes: bytes, allow_vlm: bool = True,
+                        allow_formula: bool = True) -> str:
     """Best-effort local caption for a single image. Returns "" if nothing
     meaningful could be produced (caller supplies a placeholder).
 
     ``allow_vlm`` lets the caller cap the heavy VLM per document (speed guard):
-    when False, captioning uses only OCR / formula recognition."""
+    when False, captioning uses only OCR / formula recognition.
+
+    ``allow_formula`` gates the PP-FormulaNet model (27s first-load + per-image
+    inference). Set False during the fast pass so the build returns quickly;
+    the background task can re-run with allow_formula=True."""
     tmp_path: Optional[str] = None
     try:
         from PIL import Image
@@ -198,15 +205,17 @@ def caption_image_bytes(image_bytes: bytes, allow_vlm: bool = True) -> str:
             return f"Figure containing the following text: {ocr_text}"
 
         # b) Formula recognition — only when OCR yields little text (likely a bare
-        # rendered equation). Guarded against garbage output. No-op until present.
-        try:
-            from resoencoder.server import doc_structure
-            if doc_structure.FORMULA_EXTRACT_ENABLED and doc_structure.formula_available():
-                latex = doc_structure.recognize_formula_image(image_bytes)
-                if _looks_like_latex(latex):
-                    return f"Formula (LaTeX): {latex}"
-        except Exception as e:
-            logger.debug(f"Formula recognition skipped: {e}")
+        # rendered equation). Guarded against garbage output. Skipped in the fast
+        # pass (allow_formula=False) so the 27s model load doesn't block the build.
+        if allow_formula:
+            try:
+                from resoencoder.server import doc_structure
+                if doc_structure.FORMULA_EXTRACT_ENABLED and doc_structure.formula_available():
+                    latex = doc_structure.recognize_formula_image(image_bytes)
+                    if _looks_like_latex(latex):
+                        return f"Formula (LaTeX): {latex}"
+            except Exception as e:
+                logger.debug(f"Formula recognition skipped: {e}")
 
         # c) VLM caption (heuristic placeholder starts with "[Figure"/"[Visual block").
         # Skipped when the per-doc VLM budget is exhausted (speed guard).
@@ -275,11 +284,18 @@ def ingest_pdf_visuals(
     base_metadata: Dict[str, Any],
     scope: Optional[str] = None,
     room_id: Optional[str] = None,
+    defer_vlm: bool = False,
+    pending_out: Optional[list] = None,
 ) -> List[int]:
     """Extract, caption, and ingest every embedded image in a PDF as a visual
     node, linking each to its most relevant concepts. Returns the new node IDs.
 
-    Safe to call on any file: if it's not a PDF or has no images, returns []."""
+    Safe to call on any file: if it's not a PDF or has no images, returns [].
+
+    ``defer_vlm``: do a FAST pass (OCR/formula/placeholder, no heavy VLM) so the
+    graph build returns quickly, and append (node_id, image_bytes) for label-free
+    images to ``pending_out`` so the caller can upgrade those captions with the
+    VLM in a background task (see ``upgrade_visual_captions_vlm``)."""
     if not VISUAL_INGEST_ENABLED:
         return []
 
@@ -297,13 +313,28 @@ def ingest_pdf_visuals(
     visual_ids: List[int] = []
 
     for i, img in enumerate(images):
-        # Speed guard: only the first VLM_MAX_PER_DOC images may use the heavy VLM.
-        caption = caption_image_bytes(img["bytes"], allow_vlm=(i < VLM_MAX_PER_DOC))
+        # Fast pass: when deferring, skip BOTH the formula model (27s load) and
+        # the VLM — OCR-only so the build returns in seconds. The background
+        # task runs the full rich chain (formula → VLM) afterwards.
+        allow_vlm_inline = (not defer_vlm) and (i < VLM_MAX_PER_DOC)
+        allow_formula_inline = not defer_vlm
+        caption = caption_image_bytes(
+            img["bytes"],
+            allow_vlm=allow_vlm_inline,
+            allow_formula=allow_formula_inline,
+        )
+        needs_upgrade = False
         if not caption:
             caption = (
                 f"Figure {i + 1} on page {img['page'] + 1} of {filename} "
                 f"(no extractable caption text)."
             )
+            # Label-free image: queue for background upgrade (formula → VLM).
+            needs_upgrade = defer_vlm
+        elif defer_vlm:
+            # Even images that got an OCR caption may benefit from formula
+            # recognition or a richer VLM caption. Queue them too.
+            needs_upgrade = True
 
         meta = dict(base_metadata)
         meta.update(
@@ -331,6 +362,10 @@ def ingest_pdf_visuals(
                 f"Visual node {vid} created (page {img['page'] + 1}) "
                 f"-> {n_links} ILLUSTRATES edge(s)."
             )
+            # Queue for background caption upgrade (formula → VLM, capped).
+            if (needs_upgrade and pending_out is not None
+                    and len(pending_out) < VLM_MAX_PER_DOC):
+                pending_out.append((vid, img["bytes"], caption))
         except Exception as e:
             logger.error(f"Visual node ingest failed for image {i}: {e}")
 
@@ -343,3 +378,190 @@ def ingest_pdf_visuals(
             logger.warning(f"Room tagging failed for visual nodes: {e}")
 
     return visual_ids
+
+
+def upgrade_visual_captions_background(
+    engine, pending: list, save_dir: Optional[str] = None,
+) -> int:
+    """Background pass: upgrade fast-pass OCR-only captions with the full rich
+    chain (formula recognition → VLM). Runs AFTER the build response has been
+    sent so neither the 27s formula model nor the 6 GB VLM blocks graph
+    construction. Updates node metadata in place and saves once at the end.
+
+    ``pending`` is a list of ``(node_id, image_bytes, fast_caption)`` produced by
+    ``ingest_pdf_visuals(defer_vlm=True, pending_out=...)``."""
+    if not pending:
+        return 0
+
+    updated = 0
+    for entry in pending:
+        nid, image_bytes = entry[0], entry[1]
+        fast_caption = entry[2] if len(entry) > 2 else ""
+        try:
+            # Run the FULL caption chain: OCR → formula → VLM (allow both).
+            rich = caption_image_bytes(image_bytes, allow_vlm=True, allow_formula=True)
+            if not rich or rich == fast_caption:
+                continue  # no improvement over the fast-pass caption
+            if 0 <= nid < len(engine.graph.metadata):
+                engine.graph.metadata[nid]["caption"] = rich
+                # Keep the nx cache (what /graph serves) consistent.
+                if nid in engine.graph._nx_graph.nodes:
+                    engine.graph._nx_graph.nodes[nid]["metadata"] = engine.graph.metadata[nid]
+                updated += 1
+        except Exception as e:
+            logger.warning(f"Background caption upgrade failed for node {nid}: {e}")
+
+    if updated:
+        try:
+            engine.save(save_dir or engine.graph.config.save_dir)
+        except Exception as e:
+            logger.warning(f"Graph save after caption upgrade failed: {e}")
+    logger.info(f"Background caption upgrade: refined {updated}/{len(pending)} visual node(s).")
+    return updated
+
+
+# Backwards-compat alias for any callers still using the old name.
+upgrade_visual_captions_vlm = upgrade_visual_captions_background
+
+
+# =============================================================================
+# Concept-centric model: a node is a CONCEPT; images/formulas are ATTRIBUTES of
+# the concept they belong to — NOT separate nodes. These functions attach a
+# document's figures to the most relevant concept (section) node instead of
+# creating visual nodes + ILLUSTRATES edges.
+# =============================================================================
+def _best_concept_node(engine, caption: str, candidate_ids: List[int]) -> Optional[int]:
+    """Pick the concept node (from this document's sections) whose embedding is
+    most similar to the figure caption — i.e. the concept the figure belongs to."""
+    if not candidate_ids:
+        return None
+    try:
+        q = np.asarray(engine.encoder.text_model.encode(caption), dtype=np.float32).ravel()
+        q = q / (np.linalg.norm(q) + 1e-9)
+    except Exception:
+        return candidate_ids[0]
+    best, best_s = candidate_ids[0], -9.0
+    for nid in candidate_ids:
+        if nid < 0 or nid >= len(engine.graph.embeddings):
+            continue
+        v = np.asarray(engine.graph.embeddings[nid], dtype=np.float32).ravel()
+        m = min(len(q), len(v))
+        s = float(np.dot(q[:m], v[:m]) / (np.linalg.norm(v[:m]) + 1e-9))
+        if s > best_s:
+            best_s, best = s, nid
+    return best
+
+
+def _attach_figure(engine, nid: int, fig: Dict[str, Any]) -> int:
+    """Attach a figure to a concept node: append to metadata['figures'] and fold
+    its caption into the concept's text so retrieval/embedding context include it.
+    Returns the figure's index within metadata['figures']."""
+    meta = engine.graph.metadata[nid]
+    figs = meta.setdefault("figures", [])
+    figs.append(fig)
+    cap = (fig.get("caption") or "").strip()
+    if cap:
+        meta["_raw_text"] = ((meta.get("_raw_text") or "") + f"\n\n[Figure: {cap}]").strip()
+    if nid in engine.graph._nx_graph.nodes:
+        engine.graph._nx_graph.nodes[nid]["metadata"] = meta
+    return len(figs) - 1
+
+
+def attach_pdf_figures_to_concepts(
+    engine,
+    content_bytes: bytes,
+    base_metadata: Dict[str, Any],
+    candidate_node_ids: List[int],
+    defer_vlm: bool = False,
+    pending_out: Optional[list] = None,
+) -> int:
+    """Extract a PDF's images, caption them, and ATTACH each to the most relevant
+    concept node (from this document's own section nodes). NO visual nodes, NO
+    ILLUSTRATES edges. Returns the number of figures attached.
+
+    ``defer_vlm``: fast OCR-only pass; queue (node_id, image_bytes, fig_index,
+    fast_caption) to ``pending_out`` for a background VLM/formula upgrade."""
+    if not VISUAL_INGEST_ENABLED or not candidate_node_ids:
+        return 0
+    filename = base_metadata.get("filename", "document")
+    try:
+        images = extract_pdf_images(content_bytes)
+    except Exception as e:
+        logger.error(f"Figure extraction aborted for '{filename}': {e}")
+        return 0
+    if not images:
+        return 0
+
+    logger.info(
+        f"Figure attach: {len(images)} image(s) in '{filename}' "
+        f"-> {len(candidate_node_ids)} concept node(s)."
+    )
+    attached = 0
+    for i, img in enumerate(images):
+        allow_vlm_inline = (not defer_vlm) and (i < VLM_MAX_PER_DOC)
+        allow_formula_inline = not defer_vlm
+        caption = caption_image_bytes(
+            img["bytes"], allow_vlm=allow_vlm_inline, allow_formula=allow_formula_inline
+        )
+        if not caption:
+            caption = f"Figure on page {img['page'] + 1} (no extractable text)."
+
+        nid = _best_concept_node(engine, caption, candidate_node_ids)
+        if nid is None:
+            continue
+        fig = {
+            "caption": caption,
+            "page": img["page"] + 1,
+            "index": i,
+            "width": img["width"],
+            "height": img["height"],
+            "kind": "formula" if caption.startswith("Formula") else "figure",
+        }
+        try:
+            fidx = _attach_figure(engine, nid, fig)
+            attached += 1
+            if defer_vlm and pending_out is not None and len(pending_out) < VLM_MAX_PER_DOC:
+                pending_out.append((nid, img["bytes"], fidx, caption))
+        except Exception as e:
+            logger.error(f"Figure attach failed for image {i}: {e}")
+    return attached
+
+
+def upgrade_figure_captions_background(engine, pending: list, save_dir: Optional[str] = None) -> int:
+    """Background: upgrade fast OCR figure captions with the rich chain (formula →
+    VLM) and update the OWNING concept node's metadata['figures'] in place.
+
+    ``pending``: list of ``(node_id, image_bytes, fig_index, fast_caption)``."""
+    if not pending:
+        return 0
+    updated = 0
+    for entry in pending:
+        try:
+            nid, image_bytes, fidx, fast_caption = entry[0], entry[1], entry[2], entry[3]
+            rich = caption_image_bytes(image_bytes, allow_vlm=True, allow_formula=True)
+            if not rich or rich == fast_caption:
+                continue
+            if not (0 <= nid < len(engine.graph.metadata)):
+                continue
+            meta = engine.graph.metadata[nid]
+            figs = meta.get("figures") or []
+            if not (0 <= fidx < len(figs)):
+                continue
+            figs[fidx]["caption"] = rich
+            figs[fidx]["kind"] = "formula" if rich.startswith("Formula") else "figure"
+            if fast_caption and meta.get("_raw_text"):
+                meta["_raw_text"] = meta["_raw_text"].replace(
+                    f"[Figure: {fast_caption}]", f"[Figure: {rich}]"
+                )
+            if nid in engine.graph._nx_graph.nodes:
+                engine.graph._nx_graph.nodes[nid]["metadata"] = meta
+            updated += 1
+        except Exception as e:
+            logger.warning(f"Figure caption upgrade failed: {e}")
+    if updated:
+        try:
+            engine.save(save_dir or engine.graph.config.save_dir)
+        except Exception as e:
+            logger.warning(f"Save after figure upgrade failed: {e}")
+    logger.info(f"Background figure upgrade: refined {updated}/{len(pending)} figure(s).")
+    return updated

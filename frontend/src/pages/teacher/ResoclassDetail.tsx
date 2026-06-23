@@ -153,23 +153,10 @@ export default function ResoclassDetailPage() {
       } catch (e) {
         console.error('Failed to fetch assets from backend:', e);
       }
-      // Fallback: load from localStorage if backend returned nothing
-      const savedAssets = localStorage.getItem(`reso_assets_${id}`);
-      if (savedAssets) {
-        try {
-          const parsed = JSON.parse(savedAssets);
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            setFiles(parsed);
-          } else {
-            setFiles([]);
-          }
-        } catch (e) {
-          console.error('Failed to load assets from localStorage');
-          setFiles([]);
-        }
-      } else {
-        setFiles([]);
-      }
+      // NO localStorage fallback: the asset list must reflect the BACKEND truth.
+      // The old cache outlived server data (e.g. after a graph reset), so it
+      // showed phantom files that don't exist server-side. Empty backend = empty list.
+      setFiles([]);
     };
     fetchAssets();
     loadStagedFiles();

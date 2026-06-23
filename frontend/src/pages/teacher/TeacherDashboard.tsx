@@ -309,7 +309,10 @@ export default function TeacherDashboard() {
                   <nav className="hidden md:flex items-center gap-6">
                     <div className="flex flex-col items-end">
                       <span className="text-[8px] text-white/30 font-black uppercase tracking-widest">Active Nodes</span>
-                      <span className="text-xs font-bold text-primary">{engineStats.nodes}</span>
+                      {/* Count the nodes actually shown in this view (command-center /
+                          unfiled material), not the global total — resoclass nodes are
+                          scoped to their own class and viewed there. */}
+                      <span className="text-xs font-bold text-primary">{graphData.nodes.length}</span>
                     </div>
                   </nav>
                   <UserDropdown />
