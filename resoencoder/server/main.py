@@ -27,7 +27,7 @@ if sys.platform == 'win32':
     sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
     sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding='utf-8')
 
-from fastapi import FastAPI, UploadFile, File, Form, HTTPException, Header, Depends, BackgroundTasks, Response
+from fastapi import FastAPI, UploadFile, File, Form, HTTPException, Header, Depends, BackgroundTasks, Response, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from typing import List, Optional, Dict, Any
@@ -278,6 +278,12 @@ class ContentRefineRequest(BaseModel):
     mode: str                       # "quiz" | "exercises"
     instruction: str                # teacher's edit, e.g. "remove question 3"
     content: Dict[str, Any]         # current generated quiz/exercise JSON
+    guidance: Optional[str] = None  # verbatim advice (e.g. the agent's recommendation)
+                                    # to follow precisely when regenerating
+
+class AssetDeleteRequest(BaseModel):
+    room_id: str
+    node_ids: List[int]
 
 # =============================================================================
 # In-Memory Stores (dev mode — production should use Supabase)
@@ -754,9 +760,8 @@ async def _extract_text_from_file(filename: str, content_bytes: bytes) -> str:
 
 @app.post("/upload", response_model=ContentResponse)
 async def upload_content(
+    request: Request,
     file: UploadFile = File(...),
-    content_type: str = "theory",
-    room_id: Optional[str] = None,
     background_tasks: BackgroundTasks = BackgroundTasks(),
 ):
     """Upload a file (PDF, DOCX, PPTX, TXT) and ingest it into the graph.
@@ -775,6 +780,20 @@ async def upload_content(
         raise HTTPException(status_code=503, detail="Engine not initialized")
 
     try:
+        # Extract room_id and content_type from form or query parameters
+        form_data = await request.form()
+        room_id = form_data.get("room_id") or request.query_params.get("room_id")
+        if isinstance(room_id, str):
+            room_id = room_id.strip()
+        if room_id == "null" or room_id == "undefined" or not room_id:
+            room_id = None
+
+        content_type = form_data.get("content_type") or request.query_params.get("content_type") or "theory"
+        if isinstance(content_type, str):
+            content_type = content_type.strip()
+        if not content_type:
+            content_type = "theory"
+
         content_bytes = await file.read()
         filename = file.filename or "unknown_file"
         text_content = await _extract_text_from_file(filename, content_bytes)
@@ -938,9 +957,8 @@ async def upload_content(
 
 @app.post("/upload/stage")
 async def stage_upload(
+    request: Request,
     file: UploadFile = File(...),
-    content_type: str = Form("theory"),
-    room_id: Optional[str] = Form(None),
 ):
     """Stage a file: extract & preview its sections WITHOUT building the graph.
 
@@ -948,6 +966,20 @@ async def stage_upload(
     /stage/commit to actually ingest the selected files into the graph.
     """
     try:
+        # Extract room_id and content_type from form or query parameters
+        form_data = await request.form()
+        room_id = form_data.get("room_id") or request.query_params.get("room_id")
+        if isinstance(room_id, str):
+            room_id = room_id.strip()
+        if room_id == "null" or room_id == "undefined" or not room_id:
+            room_id = None
+
+        content_type = form_data.get("content_type") or request.query_params.get("content_type") or "theory"
+        if isinstance(content_type, str):
+            content_type = content_type.strip()
+        if not content_type:
+            content_type = "theory"
+
         content_bytes = await file.read()
         filename = file.filename or "unknown_file"
         text_content = await _extract_text_from_file(filename, content_bytes)
@@ -1058,7 +1090,7 @@ async def commit_staged(
     def _ingest_staged() -> Dict[str, Any]:
         all_node_ids: List[int] = []
         per_file: List[Dict[str, Any]] = []
-        pending_vlm: List[Any] = []  # (node_id, image_bytes, fast_caption) for background upgrade
+        figure_jobs: List[Dict[str, Any]] = []  # deferred figure attach (kept off the request)
         for sid in valid:
             staged = _staged_files[sid]
             # Isolation scope is fixed at ingest time: a resoclass upload is scoped
@@ -1099,32 +1131,22 @@ async def commit_staged(
                     logger.warning(f"Room tagging failed for '{staged['filename']}': {tag_err}")
 
             # ── Figure attachment (concept-centric) ────────────────────────────
-            # Attach this file's images/formulas to ITS OWN concept (section)
-            # nodes — never separate nodes. Fast OCR pass inline; VLM refine in
-            # the background. Uses the original PDF bytes stored at stage time.
+            # Read the original PDF bytes NOW (the staged blob is deleted right
+            # after commit) but DEFER the whole attach to a background task. The
+            # OCR pass is the ~30s bottleneck, so keeping it inline made the build
+            # feel broken; the concept graph is complete without it. Figures
+            # attach to THIS file's concept nodes a few seconds after the response.
             if staged["filename"].lower().endswith(".pdf") and file_node_ids:
                 raw_bytes = _read_staged_blob(sid)
                 if raw_bytes:
-                    try:
-                        from resoencoder.server import visual_ingest
-                        if visual_ingest.is_enabled():
-                            n = visual_ingest.attach_pdf_figures_to_concepts(
-                                engine,
-                                raw_bytes,
-                                {"filename": staged["filename"], "content_type": staged["content_type"]},
-                                file_node_ids,   # attach to THIS file's concept nodes
-                                defer_vlm=True,  # fast build; VLM refine in background
-                                pending_out=pending_vlm,
-                            )
-                            if n:
-                                per_file[-1]["figures_attached"] = n
-                                logger.info(
-                                    f"{n} figure(s) attached to concepts from staged '{staged['filename']}'."
-                                )
-                    except Exception as vis_err:
-                        logger.warning(f"Figure attach failed for '{staged['filename']}': {vis_err}")
+                    figure_jobs.append({
+                        "filename": staged["filename"],
+                        "content_type": staged["content_type"],
+                        "file_node_ids": list(file_node_ids),
+                        "raw_bytes": raw_bytes,
+                    })
 
-        return {"all_node_ids": all_node_ids, "per_file": per_file, "pending_vlm": pending_vlm}
+        return {"all_node_ids": all_node_ids, "per_file": per_file, "figure_jobs": figure_jobs}
 
     result = await asyncio.to_thread(_ingest_staged)
 
@@ -1134,6 +1156,17 @@ async def commit_staged(
         _delete_staged_blob(sid)
     _save_staged()
 
+    # Bridge chapters within the resoclass: a wider, gentler same-room re-link so
+    # concepts across documents connect (the learning path spans all chapters,
+    # not isolated per-file islands). Same-scope only — never crosses class isolation.
+    if request.room_id and result.get("all_node_ids"):
+        try:
+            added = await asyncio.to_thread(engine.graph.reconnect_room, request.room_id)
+            if added:
+                logger.info(f"Room reconnect added {added} cross-chapter edge(s) in {request.room_id}.")
+        except Exception as e:
+            logger.warning(f"Room reconnect failed for {request.room_id}: {e}")
+
     def _save_graph() -> None:
         try:
             engine.save(engine.graph.config.save_dir)
@@ -1141,15 +1174,45 @@ async def commit_staged(
             logger.warning(f"Graph auto-save failed after commit: {save_err}")
     background_tasks.add_task(_save_graph)
 
-    # Upgrade label-free figure captions with the VLM AFTER responding, so the
-    # heavy model never blocks the build (the graph is already saved above; the
-    # upgrade re-saves once it finishes).
-    pending_vlm = result.get("pending_vlm") or []
-    if pending_vlm:
+    # Attach figures + refine captions AFTER responding so the commit is fast
+    # (the concept graph is already built and saved above). The OCR fast-pass and
+    # the VLM caption upgrade both run here, off the request — figures populate on
+    # the concept nodes a few seconds later; the room is immediately usable.
+    def _bg_commit_figures(jobs: List[Dict[str, Any]]) -> None:
         from resoencoder.server import visual_ingest
-        background_tasks.add_task(
-            visual_ingest.upgrade_figure_captions_background, engine, pending_vlm
-        )
+        if not visual_ingest.is_enabled():
+            return
+        pending: List[Any] = []
+        total = 0
+        for job in jobs:
+            try:
+                n = visual_ingest.attach_pdf_figures_to_concepts(
+                    engine,
+                    job["raw_bytes"],
+                    {"filename": job["filename"], "content_type": job["content_type"]},
+                    job["file_node_ids"],
+                    defer_vlm=True,        # fast OCR pass; VLM refine after
+                    pending_out=pending,
+                )
+                total += n or 0
+                if n:
+                    logger.info(f"{n} figure(s) attached (background) from '{job['filename']}'.")
+            except Exception as e:
+                logger.warning(f"Background figure attach failed for '{job['filename']}': {e}")
+        if total:
+            try:
+                engine.save(engine.graph.config.save_dir)
+            except Exception as e:
+                logger.warning(f"Graph save after figure attach failed: {e}")
+        if pending:
+            try:
+                visual_ingest.upgrade_figure_captions_background(engine, pending)
+            except Exception as e:
+                logger.warning(f"VLM caption upgrade failed: {e}")
+
+    figure_jobs = result.get("figure_jobs") or []
+    if figure_jobs:
+        background_tasks.add_task(_bg_commit_figures, figure_jobs)
 
     return {
         "status": "committed",
@@ -1385,6 +1448,21 @@ async def publish_to_room(request: GraphPublishRequest):
         logger.error(f"Publish failed: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
+@app.post("/admin/reconnect/{room_id}", dependencies=[Depends(verify_jules_token)])
+async def admin_reconnect_room(room_id: str):
+    """Re-bridge concepts within an existing resoclass room (wider, gentler same-room
+    pass) so chapters connect. One-off fix for rooms ingested before this existed."""
+    if not engine:
+        raise HTTPException(status_code=503, detail="Engine not initialized")
+    try:
+        added = await asyncio.to_thread(engine.graph.reconnect_room, room_id)
+        if added:
+            engine.save(engine.graph.config.save_dir)
+        return {"room_id": room_id, "edges_added": added}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
 @app.post("/admin/reset", dependencies=[Depends(verify_jules_token)])
 async def admin_reset(wipe_rooms: bool = False):
     """Wipe the graph (in-memory + persisted + vector DB) for a clean re-ingest.
@@ -1442,7 +1520,14 @@ async def get_assets(room_id: Optional[str] = None):
         return {"assets": []}
 
     G = engine.graph.graph
-    assets = []
+
+    # Concept-centric: one uploaded file is parsed into MANY concept nodes, all
+    # sharing the same 'filename'. The asset list represents FILES, not nodes, so
+    # we group every concept node under its source file and return one row per
+    # file — carrying all of that file's concept-node ids so the teacher can
+    # select the whole document for generation.
+    from collections import OrderedDict
+    grouped: "OrderedDict[str, dict]" = OrderedDict()
 
     for node_id in G.nodes():
         node_attr = G.nodes[node_id]
@@ -1458,14 +1543,61 @@ async def get_assets(room_id: Optional[str] = None):
             if not any(r in shared_rooms for r in allowed_rooms):
                 continue
 
-        assets.append({
-            "id": int(node_id),
-            "filename": filename,
-            "type": node_attr.get('type', 'theory'),
-            "band": metadata.get('resonance_band', 'unknown'),
-        })
+        entry = grouped.get(filename)
+        if entry is None:
+            entry = {
+                "id": int(node_id),          # representative node (first seen)
+                "filename": filename,
+                "type": node_attr.get('type', 'theory'),
+                "band": metadata.get('resonance_band', 'unknown'),
+                "node_ids": [],              # every concept node from this file
+                "section_count": 0,
+            }
+            grouped[filename] = entry
+        entry["node_ids"].append(int(node_id))
+        entry["section_count"] = len(entry["node_ids"])
 
+    assets = list(grouped.values())
     return {"assets": assets, "room_id": room_id, "count": len(assets)}
+
+
+@app.post("/assets/delete")
+async def delete_assets(
+    request: AssetDeleteRequest,
+    background_tasks: BackgroundTasks = BackgroundTasks(),
+):
+    """
+    Untag nodes from a room. This removes the room_id from the node's 'rooms' list metadata.
+    If the node ends up with no room tags and is not part of "__command_center__", it remains in
+    the graph but is filtered out of this room.
+    """
+    if not engine:
+        raise HTTPException(status_code=503, detail="Engine not initialized")
+
+    G = engine.graph.graph
+    untagged_count = 0
+
+    for nid in request.node_ids:
+        # Check if node exists in metadata list
+        if 0 <= nid < len(engine.graph.metadata):
+            meta = engine.graph.metadata[nid]
+            if "rooms" in meta and request.room_id in meta["rooms"]:
+                meta["rooms"].remove(request.room_id)
+                # Sync networkx cache if node is loaded
+                if nid in G.nodes:
+                    G.nodes[nid]["metadata"] = meta
+                untagged_count += 1
+
+    # Persist the updated graph state
+    def _save_graph() -> None:
+        try:
+            engine.save(engine.graph.config.save_dir)
+        except Exception as save_err:
+            logger.warning(f"Graph auto-save failed after asset deletion: {save_err}")
+
+    background_tasks.add_task(_save_graph)
+
+    return {"success": True, "untagged_count": untagged_count}
 
 
 
@@ -1605,16 +1737,7 @@ async def get_quiz(node_id: str, num_questions: int = 5, node_ids: Optional[str]
     if not engine:
         raise HTTPException(status_code=503, detail="Engine not initialized")
     try:
-        # Edge-based (relationship) generation takes precedence
-        if edge_ids:
-            edges = _parse_edge_ids(edge_ids)
-            if not edges:
-                return {"questions": [], "material_title": "No valid edges", "error": "No valid edge pairs provided"}
-            edge_quiz = await engine.generate_quiz_from_edges(edges, num_questions=num_questions)
-            # Attribute attempts to every concept node involved in the relationships.
-            edge_quiz["node_ids"] = sorted({n for pair in edges for n in pair})
-            return edge_quiz
-
+        edges = _parse_edge_ids(edge_ids) if edge_ids else []
         target_ids: list[int] = []
         if node_ids:
             for nid in node_ids.split(','):
@@ -1622,15 +1745,28 @@ async def get_quiz(node_id: str, num_questions: int = 5, node_ids: Optional[str]
                     target_ids.append(int(nid.strip()))
                 except ValueError:
                     pass  # skip non-integer IDs — graph nodes are always ints
-        else:
+        elif not edges:
             try:
                 target_ids = [int(node_id)]
             except ValueError:
                 raise HTTPException(status_code=400, detail=f"Invalid node_id '{node_id}': must be an integer")
 
+        # Combined: the teacher picked BOTH concepts and relationships → one quiz over both.
+        if target_ids and edges:
+            quiz_data = await engine.generate_quiz_from_nodes_and_edges(target_ids, edges, num_questions=num_questions)
+            if isinstance(quiz_data, dict):
+                quiz_data["node_ids"] = sorted(set(target_ids) | {n for pair in edges for n in pair})
+            return quiz_data
+
+        # Relationship-only
+        if edges:
+            edge_quiz = await engine.generate_quiz_from_edges(edges, num_questions=num_questions)
+            edge_quiz["node_ids"] = sorted({n for pair in edges for n in pair})
+            return edge_quiz
+
+        # Concept-only
         if not target_ids:
             return {"questions": [], "material_title": "No valid nodes", "error": "No valid integer node IDs provided"}
-
         quiz_data = await engine.generate_quiz(target_ids if len(target_ids) > 1 else target_ids[0], num_questions=num_questions)
         # Echo the real graph node ids so the client attributes attempts correctly
         # (otherwise it falls back to node '0' and the dashboard never colours).
@@ -1662,19 +1798,7 @@ async def get_exercises(node_id: str, num_exercises: int = 3, node_ids: Optional
     if not engine:
         raise HTTPException(status_code=503, detail="Engine not initialized")
     try:
-        # Edge-based (relationship) generation takes precedence
-        if edge_ids:
-            edges = _parse_edge_ids(edge_ids)
-            if not edges:
-                return {"id": node_id, "exercises": [], "error": "No valid edge pairs provided"}
-            exercises = await engine.generate_exercises_from_edges(edges, num_exercises=num_exercises)
-            return {
-                "id": node_id,
-                "exercises": exercises,
-                "mode": "relationship",
-                "node_ids": sorted({n for pair in edges for n in pair}),
-            }
-
+        edges = _parse_edge_ids(edge_ids) if edge_ids else []
         target_ids: list[int] = []
         if node_ids:
             for nid in node_ids.split(','):
@@ -1682,15 +1806,27 @@ async def get_exercises(node_id: str, num_exercises: int = 3, node_ids: Optional
                     target_ids.append(int(nid.strip()))
                 except ValueError:
                     pass  # skip non-integer IDs — graph nodes are always ints
-        else:
+        elif not edges:
             try:
                 target_ids = [int(node_id)]
             except ValueError:
                 raise HTTPException(status_code=400, detail=f"Invalid node_id '{node_id}': must be an integer")
 
+        # Combined: both concepts and relationships selected
+        if target_ids and edges:
+            exercises = await engine.generate_exercises_from_nodes_and_edges(target_ids, edges, num_exercises=num_exercises)
+            return {"id": node_id, "exercises": exercises, "mode": "combined",
+                    "node_ids": sorted(set(target_ids) | {n for pair in edges for n in pair})}
+
+        # Relationship-only
+        if edges:
+            exercises = await engine.generate_exercises_from_edges(edges, num_exercises=num_exercises)
+            return {"id": node_id, "exercises": exercises, "mode": "relationship",
+                    "node_ids": sorted({n for pair in edges for n in pair})}
+
+        # Concept-only
         if not target_ids:
             return {"id": node_id, "exercises": [], "error": "No valid integer node IDs provided"}
-
         exercises = await engine.generate_exercises(target_ids if len(target_ids) > 1 else target_ids[0], num_exercises=num_exercises)
         return {"id": node_id, "exercises": exercises, "node_ids": target_ids}
     except Exception as e:
@@ -1967,23 +2103,30 @@ async def refine_content(request: ContentRefineRequest):
             is_quiz = mode == "quiz"
             current_count = len(content.get("questions" if is_quiz else "exercises", []) or [])
             intent = _content_refiner.parse_regen_intent(request.instruction, current_count or (5 if is_quiz else 3))
-            if intent:
+            guidance = (request.guidance or "").strip() or None
+            # Regenerate when there's a recognised intent ("make it harder") OR when
+            # explicit guidance was supplied (e.g. the teacher clicked "apply suggestion"
+            # and we must carry out the agent's exact recommendation).
+            if intent or guidance:
+                num = intent["num"] if intent else (current_count or (5 if is_quiz else 3))
+                band_override = intent["band_override"] if intent else None
+                summary = (intent["summary"] if intent else "Regenerated to follow the agent's recommendation.")
                 try:
                     target = node_ids if len(node_ids) > 1 else node_ids[0]
                     if is_quiz:
                         regen = await engine.generate_quiz(
-                            target, num_questions=intent["num"], band_override=intent["band_override"]
+                            target, num_questions=num, band_override=band_override, guidance=guidance
                         )
                         if isinstance(regen, dict) and regen.get("questions"):
                             regen["node_ids"] = node_ids
-                            return {"content": regen, "applied": True, "regenerated": True, "message": intent["summary"]}
+                            return {"content": regen, "applied": True, "regenerated": True, "message": summary}
                     else:
                         exercises = await engine.generate_exercises(
-                            target, num_exercises=intent["num"], band_override=intent["band_override"]
+                            target, num_exercises=num, band_override=band_override, guidance=guidance
                         )
                         if exercises:
                             new_content = {**content, "exercises": exercises, "node_ids": node_ids}
-                            return {"content": new_content, "applied": True, "regenerated": True, "message": intent["summary"]}
+                            return {"content": new_content, "applied": True, "regenerated": True, "message": summary}
                     # Regeneration produced nothing usable — fall through to the
                     # original (unapplied) result so the teacher still gets feedback.
                 except Exception as e:
@@ -2099,7 +2242,18 @@ async def analyze_understanding(request: Dict[str, Any]):
 
 @app.post("/room/create")
 async def create_room(request: RoomCreateRequest):
-    """Create a new Reso Room with an auto-generated invite code."""
+    """Create a new Reso Room with an auto-generated invite code.
+
+    Idempotent per (teacher, name): if this teacher already has a room with the
+    same name, return it instead of creating a duplicate. This stops the "5 empty
+    hadoop rooms" problem where each create click (or a double-submit) spawned a
+    fresh empty room and scattered the teacher's uploads."""
+    norm = (request.name or "").strip().lower()
+    for room in _rooms.values():
+        if room.get("teacher_id") == request.teacher_id and (room.get("name") or "").strip().lower() == norm:
+            logger.info(f"Room reuse: '{request.name}' already exists for teacher → returning existing ({room['id']}).")
+            return {"success": True, "room": room, "reused": True}
+
     room_id = str(uuid.uuid4())[:8]
     invite_code = uuid.uuid4().hex[:6].upper()
     

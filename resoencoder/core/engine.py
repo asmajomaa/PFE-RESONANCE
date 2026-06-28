@@ -148,7 +148,7 @@ class ResonanceEngine:
         )
         
         # 5. Initialize Content Generator (LLM)
-        primary_provider = os.getenv("PRIMARY_PROVIDER", "anthropic")
+        primary_provider = os.getenv("PRIMARY_PROVIDER", "openrouter")
         logger.info(f"5. Initializing Content Generator (LLM) using {primary_provider}...")
         
         # Resolve the active provider's key/model from its own env var.
@@ -165,10 +165,10 @@ class ResonanceEngine:
             "gemini": "gemini-2.0-flash",
             "cerebras": "llama-3.1-70b",
             "xai": "grok-beta",
-            "openrouter": "anthropic/claude-3.5-sonnet",
+            "openrouter": "mistralai/mistral-large",
             "groq": "llama-3.1-70b-versatile",
         }
-        provider_key = os.getenv(provider_key_env.get(primary_provider, "ANTHROPIC_API_KEY"), "")
+        provider_key = os.getenv(provider_key_env.get(primary_provider, "OPENROUTER_API_KEY"), "")
         # Gemini: fall back to the AI-Studio key if the dedicated GEMINI_API_KEY is unset
         # (GeminiProvider also rotates through GOOGLE_API_KEY_2..N as a safety net).
         if primary_provider == "gemini" and not provider_key:
@@ -177,7 +177,7 @@ class ResonanceEngine:
         # Ordered provider fallback chain: try the primary, then each of these in turn
         # until one succeeds (each loads its own key from env). Configurable via
         # LLM_FALLBACK_PROVIDERS (comma-separated); the primary is auto-excluded.
-        default_chain = ["gemini", "anthropic", "xai", "cerebras", "openrouter", "groq"]
+        default_chain = ["openrouter", "gemini", "xai", "cerebras", "groq"]
         chain_env = os.getenv("LLM_FALLBACK_PROVIDERS", ",".join(default_chain))
         fallback_providers = [
             p.strip() for p in chain_env.split(",")
@@ -193,7 +193,7 @@ class ResonanceEngine:
         self.generator = ContentGenerator(
             api_key=provider_key,
             provider_type=primary_provider,
-            model_name=os.getenv("LLM_MODEL_NAME", provider_default_model.get(primary_provider, "claude-sonnet-4-6")),
+            model_name=os.getenv("LLM_MODEL_NAME", provider_default_model.get(primary_provider, "mistralai/mistral-large")),
             config=gen_config,
         )
         
@@ -947,10 +947,32 @@ class ResonanceEngine:
                 summary = ""
                 try:
                     res = await self.generator.generate_summary(content, band="fundamental")
-                    if hasattr(res, 'content') and hasattr(res.content, 'summary'):
-                        summary = res.content.summary
-                    else:
-                        summary = str(res.content)
+                    c = getattr(res, 'content', None)
+                    # The generator returns a SummaryContent (fields: key_takeaway,
+                    # deep_dive, check_question, …) OR, when validation falls back, a
+                    # raw dict (sometimes nested as {'summary': {...}}). Extract clean
+                    # PROSE from any of these — never str(dict), which leaked the
+                    # Python repr into the UI.
+                    if isinstance(c, dict) and isinstance(c.get('summary'), dict):
+                        c = c['summary']
+
+                    def _field(obj, name):
+                        if obj is None:
+                            return ""
+                        if isinstance(obj, dict):
+                            return obj.get(name) or ""
+                        return getattr(obj, name, "") or ""
+
+                    takeaway = str(_field(c, 'key_takeaway')).strip()
+                    deep = str(_field(c, 'deep_dive')).strip()
+                    check = str(_field(c, 'check_question')).strip()
+                    parts = [p for p in (takeaway, deep) if p]
+                    summary = "\n\n".join(parts)
+                    if check:
+                        summary += f"\n\n💡 Check yourself: {check}"
+                    # Plain-string content (rare): use it directly.
+                    if not summary.strip() and isinstance(c, str):
+                        summary = c.strip()
                 except Exception as e:
                     logger.error(f"Summary generation failed: {e}")
                     summary = ""
@@ -1051,6 +1073,7 @@ class ResonanceEngine:
         node_id: Union[int, List[int]],
         num_questions: int = 3,
         band_override: Optional[str] = None,
+        guidance: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         Generate a validated quiz for a node using ContentGenerator.
@@ -1086,7 +1109,7 @@ class ResonanceEngine:
                 questions = self.tuner.generate_quiz(node_id[0] if isinstance(node_id, list) else node_id, num_questions=num_questions)
             else:
                 try:
-                    res = await self.generator.generate_quiz(content, band, num_questions=num_questions)
+                    res = await self.generator.generate_quiz(content, band, num_questions=num_questions, guidance=guidance)
                     
                     if hasattr(res, 'content') and hasattr(res.content, 'questions'):
                         questions = [q.model_dump() if hasattr(q, 'model_dump') else q for q in res.content.questions]
@@ -1117,11 +1140,47 @@ class ResonanceEngine:
             logger.error(f"Quiz generation failed for node {node_id}: {e}")
             return {'material_title': title, 'questions': [], 'num_questions': 0, 'success': False}
 
+    @staticmethod
+    def _coerce_exercise(res: Any) -> Optional[Dict[str, Any]]:
+        """Normalize a generator result into a flat exercise dict. The LLM
+        occasionally wraps the object (e.g. {"exercise": {title, problem, …}}); unwrap
+        that so the frontend always sees flat title/problem/solution fields."""
+        c = getattr(res, 'content', None)
+        if c is None:
+            return None
+        if hasattr(c, 'model_dump'):
+            c = c.model_dump()
+        elif not isinstance(c, dict):
+            c = getattr(c, '__dict__', {}) or {}
+        if isinstance(c, dict) and len(c) == 1:
+            inner = next(iter(c.values()))
+            if isinstance(inner, dict) and ('problem' in inner or 'title' in inner):
+                c = inner
+        return c if isinstance(c, dict) and c else None
+
+    @staticmethod
+    def _exercise_variation(i: int, n: int, base: Optional[str] = None) -> str:
+        """Per-exercise guidance so a batch of N exercises is DISTINCT and escalates
+        in difficulty (instead of N near-identical shallow items from N identical calls)."""
+        levels = [
+            "introductory: a single, direct application of one concept",
+            "intermediate: combine two or more concepts in a multi-step problem",
+            "advanced: a realistic scenario requiring trade-off analysis and justified choices",
+        ]
+        lvl = levels[min(i, len(levels) - 1)]
+        g = (f"This is exercise {i + 1} of {n}. Make it DISTINCT from the others — a different "
+             f"scenario/angle with no repeated wording — and target {lvl}. Require concrete, "
+             f"multi-step reasoning grounded in the source material.")
+        if base and base.strip():
+            g += f" Additional instruction: {base.strip()}"
+        return g
+
     async def generate_exercises(
         self,
         node_id: Union[int, List[int]],
         num_exercises: int = 3,
         band_override: Optional[str] = None,
+        guidance: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         """
         Generate practice exercises for a node using ContentGenerator.
@@ -1150,15 +1209,12 @@ class ResonanceEngine:
             
             exercises = []
             for i in range(num_exercises):
+                ex_guidance = self._exercise_variation(i, num_exercises, guidance)
                 try:
-                    res = await self.generator.generate_exercise(content, band=band)
-                    if hasattr(res, 'content'):
-                        if isinstance(res.content, dict):
-                            exercises.append(res.content)
-                        elif hasattr(res.content, 'model_dump'):
-                            exercises.append(res.content.model_dump())
-                        else:
-                            exercises.append(getattr(res.content, '__dict__', {}))
+                    res = await self.generator.generate_exercise(content, band=band, guidance=ex_guidance)
+                    ex = self._coerce_exercise(res)
+                    if ex:
+                        exercises.append(ex)
                 except Exception as e:
                     logger.error(f"Exercise {i+1}/{num_exercises} generation failed: {e}")
                     continue
@@ -1262,20 +1318,97 @@ class ResonanceEngine:
             exercises: List[Dict[str, Any]] = []
             for i in range(num_exercises):
                 try:
-                    res = await self.generator.generate_exercise(content, band=band)
-                    if hasattr(res, 'content'):
-                        if isinstance(res.content, dict):
-                            exercises.append(res.content)
-                        elif hasattr(res.content, 'model_dump'):
-                            exercises.append(res.content.model_dump())
-                        else:
-                            exercises.append(getattr(res.content, '__dict__', {}))
+                    res = await self.generator.generate_exercise(content, band=band, guidance=self._exercise_variation(i, num_exercises))
+                    ex = self._coerce_exercise(res)
+                    if ex:
+                        exercises.append(ex)
                 except Exception as e:
                     logger.error(f"Edge exercise {i+1}/{num_exercises} failed: {e}")
                     continue
             return exercises
         except Exception as e:
             logger.error(f"generate_exercises_from_edges failed: {e}")
+            return []
+
+    def _build_combined_context(self, node_ids: List[int], edges: List[tuple]) -> tuple[str, str, str]:
+        """Merge selected concepts (nodes) AND their relationships (edges) into one
+        generation context, so a single quiz/exercise covers both. Returns
+        (content, title, band)."""
+        node_blocks: List[str] = []
+        node_titles: List[str] = []
+        node_bands: List[str] = []
+        for nid in node_ids or []:
+            node = self.get_material(nid)
+            if node and node.get('content'):
+                meta = node.get('metadata', {}) or {}
+                t = meta.get('section_title') or meta.get('title') or f"Concept {nid}"
+                node_blocks.append(f"### Concept: {t}\n\n{node.get('content', '')}")
+                node_titles.append(t)
+                node_bands.append(meta.get('resonance_band', 'applied'))
+        edge_content, edge_title, edge_band = self._build_edge_context(edges) if edges else ("", "", "analytical")
+
+        sections: List[str] = []
+        if node_blocks:
+            sections.append("CONCEPTS TO ASSESS:\n\n" + "\n\n---\n\n".join(node_blocks))
+        if edge_content.strip():
+            sections.append("RELATIONSHIPS TO ASSESS:\n\n" + edge_content)
+        if not sections:
+            return "", (" | ".join(node_titles) or "Selection"), "applied"
+        content = "\n\n========\n\n".join(sections) + (
+            "\n\n---\nINSTRUCTION: Generate content that tests BOTH the individual concepts "
+            "AND how they relate to / depend on / build upon each other."
+        )
+        band = edge_band if edges else (node_bands[0] if node_bands else 'applied')
+        title = " | ".join([t for t in (node_titles + ([edge_title] if edge_title else [])) if t]) or "Concepts & Relationships"
+        return content, title, band
+
+    async def generate_quiz_from_nodes_and_edges(
+        self,
+        node_ids: List[int],
+        edges: List[tuple],
+        num_questions: int = 5,
+    ) -> Dict[str, Any]:
+        """Quiz from the teacher's combined graph selection (concepts + relationships)."""
+        title = "Concepts & Relationships"
+        try:
+            content, title, band = self._build_combined_context(node_ids, edges)
+            if not content.strip():
+                return {'material_title': title, 'questions': [], 'num_questions': 0, 'success': False,
+                        'error': 'No content found for the selected nodes/edges.'}
+            questions: List[Any] = []
+            res = await self.generator.generate_quiz(content, band, num_questions=num_questions)
+            if hasattr(res, 'content') and hasattr(res.content, 'questions'):
+                questions = [q.model_dump() if hasattr(q, 'model_dump') else q for q in res.content.questions]
+            return {'material_title': title, 'questions': questions, 'num_questions': len(questions),
+                    'success': True, 'mode': 'combined'}
+        except Exception as e:
+            logger.error(f"generate_quiz_from_nodes_and_edges failed: {e}")
+            return {'material_title': title, 'questions': [], 'num_questions': 0, 'success': False, 'error': str(e)}
+
+    async def generate_exercises_from_nodes_and_edges(
+        self,
+        node_ids: List[int],
+        edges: List[tuple],
+        num_exercises: int = 3,
+    ) -> List[Dict[str, Any]]:
+        """Exercises from the teacher's combined graph selection (concepts + relationships)."""
+        try:
+            content, _title, band = self._build_combined_context(node_ids, edges)
+            if not content.strip():
+                return []
+            exercises: List[Dict[str, Any]] = []
+            for i in range(num_exercises):
+                try:
+                    res = await self.generator.generate_exercise(content, band=band, guidance=self._exercise_variation(i, num_exercises))
+                    ex = self._coerce_exercise(res)
+                    if ex:
+                        exercises.append(ex)
+                except Exception as e:
+                    logger.error(f"Combined exercise {i+1}/{num_exercises} failed: {e}")
+                    continue
+            return exercises
+        except Exception as e:
+            logger.error(f"generate_exercises_from_nodes_and_edges failed: {e}")
             return []
 
     def generate_teacher_insights(

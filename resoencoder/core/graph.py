@@ -619,7 +619,95 @@ class ResonanceGraph:
                             sym_edge["prerequisite_node"] = prereq_id
                         self.edges.setdefault(int(neighbor_id), []).append(sym_edge)
                         self._nx_graph.add_edge(int(neighbor_id), node_id, **sym_edge)
-    
+
+    def reconnect_room(self, room_id: str, per_doc: int = 3, cross_doc: int = 2,
+                       semantic_floor: float = 0.45, resonance_floor: float = 0.40) -> int:
+        """REBUILD the edges within one resoclass room into a clean, readable graph
+        that still bridges chapters.
+
+        The default batch-connect produces a hairball here: every node links to its
+        top-`max_neighbors` and the slides are mutually similar, so a room of 24 nodes
+        ended up ~79% dense AND with zero cross-document edges (within-chapter
+        similarity always out-ranked the other chapter).
+
+        This clears the room's edges and, for each node, keeps only its strongest
+        `per_doc` SAME-document neighbours plus its strongest `cross_doc`
+        OTHER-document neighbours. Result: bounded density + guaranteed chapter
+        bridging. Same-scope only — never crosses the class isolation fence.
+        Returns the number of (directed) edges created."""
+        room = str(room_id)
+        room_ids = [nid for nid in range(len(self.embeddings))
+                    if self._scope_of(self.metadata[nid]) == room
+                    and self.metadata[nid].get("node_type") != "chunk"]
+        if len(room_ids) < 2:
+            return 0
+        room_set = set(room_ids)
+
+        # 1) Clear existing edges among the room's nodes (both stores).
+        for nid in room_ids:
+            if nid in self.edges:
+                self.edges[nid] = [e for e in self.edges[nid] if e.get("target") not in room_set]
+        nx_drop = [(u, v) for u in room_ids if self._nx_graph.has_node(u)
+                   for v in list(self._nx_graph.successors(u)) if v in room_set]
+        self._nx_graph.remove_edges_from(nx_drop)
+
+        def _doc(nid):
+            return (self.metadata[nid].get("filename") or "")
+
+        k = min(len(self.embeddings), self.config.max_neighbors * 5 + 1)
+        embs = np.vstack([self.embeddings[i] for i in room_ids]).astype(np.float32)
+        _scores, indices = self.index.search(embs, k)  # type: ignore
+
+        added = 0
+        for i, node_id in enumerate(room_ids):
+            same_doc: List[Tuple[float, int, str, Optional[int]]] = []
+            other_doc: List[Tuple[float, int, str, Optional[int]]] = []
+            for neighbor_id in indices[i]:
+                neighbor_id = int(neighbor_id)
+                if neighbor_id == node_id or neighbor_id not in room_set:
+                    continue
+                if self.metadata[neighbor_id].get("node_type") == "chunk":
+                    continue
+                raw_semantic = self.scorer._safe_cosine(self.embeddings[node_id], self.embeddings[neighbor_id])
+                p_a = self.projected_embeddings[node_id]
+                p_b = self.projected_embeddings[neighbor_id]
+                raw_proj = (self.scorer._safe_cosine(p_a, p_b)
+                            if (p_a is not None and p_b is not None) else raw_semantic)
+                if max(raw_semantic, raw_proj) < semantic_floor:
+                    continue
+                resonance = self.scorer.compute(
+                    self.embeddings[node_id], self.embeddings[neighbor_id],
+                    self.projected_embeddings[node_id], self.projected_embeddings[neighbor_id],
+                    self.primary_concepts[node_id], self.primary_concepts[neighbor_id],
+                    self.confidences[node_id], self.confidences[neighbor_id]
+                )
+                if resonance < resonance_floor:
+                    continue
+                relation, prereq_id = self._classify_relation(node_id, neighbor_id)
+                bucket = same_doc if _doc(neighbor_id) == _doc(node_id) else other_doc
+                bucket.append((resonance, neighbor_id, relation, prereq_id))
+
+            same_doc.sort(key=lambda x: -x[0])
+            other_doc.sort(key=lambda x: -x[0])
+            for resonance, neighbor_id, relation, prereq_id in (same_doc[:per_doc] + other_doc[:cross_doc]):
+                if any(e.get("target") == neighbor_id for e in self.edges.get(node_id, [])):
+                    continue
+                edge_data = {"target": neighbor_id, "strength": resonance, "weight": resonance, "relation": relation}
+                if prereq_id is not None:
+                    edge_data["prerequisite_node"] = prereq_id
+                self.edges.setdefault(node_id, []).append(edge_data)
+                self._nx_graph.add_edge(node_id, neighbor_id, **edge_data)
+                added += 1
+                if not any(e.get("target") == node_id for e in self.edges.get(neighbor_id, [])):
+                    sym_edge = {"target": node_id, "strength": resonance, "weight": resonance, "relation": relation}
+                    if prereq_id is not None:
+                        sym_edge["prerequisite_node"] = prereq_id
+                    self.edges.setdefault(neighbor_id, []).append(sym_edge)
+                    self._nx_graph.add_edge(neighbor_id, node_id, **sym_edge)
+                    added += 1
+        logger.info(f"reconnect_room({room}): rebuilt edges, {added} directed edge(s) over {len(room_ids)} nodes.")
+        return added
+
     # =========================================================
     # Query & Retrieval
     # =========================================================

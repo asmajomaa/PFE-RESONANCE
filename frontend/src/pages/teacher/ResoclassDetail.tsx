@@ -7,6 +7,30 @@ import { sanitizeAIResponse } from "@/utils/sanitizeResponse";
 import ForceGraph3D from "react-force-graph-3d";
 import NodeInfoPanel from "@/components/NodeInfoPanel";
 import TeacherSidebar from "@/components/TeacherSidebar";
+import ErrorBoundary from "@/components/ErrorBoundary";
+
+// Coerce any generated-content value into a renderable string. The LLM/validator
+// sometimes returns a field (or a whole nested exercise) as an object; rendering
+// that object directly throws "Objects are not valid as a React child". This never
+// throws: strings pass through, objects fall back to their first text-bearing key.
+const safeText = (v: any): string => {
+  if (v == null) return '';
+  if (typeof v === 'string') return v;
+  if (typeof v === 'number' || typeof v === 'boolean') return String(v);
+  if (Array.isArray(v)) return v.map(safeText).filter(Boolean).join('\n');
+  if (typeof v === 'object') {
+    for (const k of ['title', 'name', 'statement', 'text', 'question', 'problem', 'description', 'answer', 'explanation', 'content', 'value']) {
+      if (typeof v[k] === 'string' && v[k].trim()) return v[k];
+    }
+    try { return JSON.stringify(v); } catch { return String(v); }
+  }
+  return String(v);
+};
+
+// An exercise occasionally arrives double-nested ({ title: { ...real exercise } }).
+// Unwrap so the real fields render.
+const normalizeExercise = (ex: any): any =>
+  (ex && typeof ex === 'object' && ex.title && typeof ex.title === 'object') ? ex.title : (ex || {});
 
 export default function ResoclassDetailPage() {
   const { id } = useParams();
@@ -36,7 +60,7 @@ export default function ResoclassDetailPage() {
   const [generatedSummary, setGeneratedSummary] = useState<any>(null);
   const [activeTab, setActiveTab] = useState<'quiz' | 'exercise' | 'summary'>('quiz');
   const [showChat, setShowChat] = useState(false);
-  const [chatMessages, setChatMessages] = useState<{role: string, content: string}[]>([]);
+  const [chatMessages, setChatMessages] = useState<{role: string, content: string, actions?: {label: string, instruction: string, guidance?: string}[]}[]>([]);
   const [chatInput, setChatInput] = useState('');
   const [isRefining, setIsRefining] = useState(false);
   const [isValidated, setIsValidated] = useState(false);
@@ -48,7 +72,14 @@ export default function ResoclassDetailPage() {
   const [selectedNode, setSelectedNode] = useState<any>(null);
   const graphRef = useRef<any>(null);
   const [engineStats, setEngineStats] = useState<{ nodes: number; edges: number; status: string }>({ nodes: 0, edges: 0, status: 'offline' });
-  const [modalDimensions, setModalDimensions] = useState({ width: 1100, height: 700 });
+  // Window-based fixed dimensions — IDENTICAL to the dashboard graph. Auto-size
+  // (no width/height) uses an internal ResizeObserver whose re-render churn races
+  // the force-layout init and leaves it undefined → the tick crash. Fixed window
+  // dimensions (like the dashboard) avoid that and let the engine run live.
+  const [dimensions, setDimensions] = useState({
+    width: window.innerWidth - 288,
+    height: window.innerHeight - 88,
+  });
   const modalRef = useRef<HTMLDivElement>(null);
 
   const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
@@ -69,66 +100,134 @@ export default function ResoclassDetailPage() {
     return () => clearInterval(interval);
   }, [API_URL]);
 
+  // Tune link distance once the graph instance is mounted AND the library's
+  // graphData digest has run (which initialises the force layout / state.layout).
+  // We DEFER to the next frames and DO NOT call d3ReheatSimulation on first paint:
+  // a fresh mount is already energised (alpha=1) by the digest, so reheating early
+  // would set engineRunning=true before state.layout exists → the tick loop crashes
+  // (the blank-graph bug). Setting distance on the already-running engine is enough.
   useEffect(() => {
-    if (showGraph && graphRef.current && graphData.links.length > 0) {
-      graphRef.current.d3Force('link').distance((link: any) => {
-        const baseDist = 150;
-        const strength = link.value || 0.5;
-        return Math.max(45, baseDist * (1.5 - strength));
-      });
-      graphRef.current.d3ReheatSimulation();
-    }
-  }, [showGraph, graphData]);
-  
-  // Track dynamic dimensions of the absolute container modal
-  useEffect(() => {
-    if (showGraph && modalRef.current) {
-      const updateSize = () => {
-        if (modalRef.current) {
-          const rect = modalRef.current.getBoundingClientRect();
-          setModalDimensions({
-            width: rect.width || 1100,
-            height: rect.height || 700
+    if (!showGraph || graphData.links.length === 0) return;
+    let raf = 0;
+    let tries = 0;
+    const tune = () => {
+      const g: any = graphRef.current;
+      if (!g || typeof g.d3Force !== 'function') {
+        if (tries++ < 120) raf = requestAnimationFrame(tune);
+        return;
+      }
+      try {
+        const linkForce = g.d3Force('link');
+        if (linkForce) {
+          linkForce.distance((link: any) => {
+            const baseDist = 150;
+            const strength = link.value || 0.5;
+            return Math.max(45, baseDist * (1.5 - strength));
           });
         }
-      };
-      
-      // Measure after the open animation finishes (~500ms) so the bounding box
-      // is the final, un-scaled size — measuring mid-animation gives a shrunken
-      // box that can leave the WebGL canvas effectively zero-area / off-screen.
-      const t1 = setTimeout(updateSize, 150);
-      const t2 = setTimeout(updateSize, 550);
+      } catch { /* layout not ready yet — engine runs with default spacing */ }
+    };
+    // Two frames so the kapsule graphData digest commits before we touch forces.
+    raf = requestAnimationFrame(() => { raf = requestAnimationFrame(tune); });
+    return () => cancelAnimationFrame(raf);
+  }, [showGraph, graphData]);
 
-      window.addEventListener('resize', updateSize);
-      return () => {
-        clearTimeout(t1);
-        clearTimeout(t2);
-        window.removeEventListener('resize', updateSize);
-      };
+  // Keep the graph canvas sized to the viewport like the dashboard graph.
+  // react-force-graph-3d defaults to window.innerWidth/Height when width/height
+  // are omitted (it does NOT fit its container), so explicit dimensions are required.
+  useEffect(() => {
+    const onResize = () => setDimensions({ width: window.innerWidth - 288, height: window.innerHeight - 88 });
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  // ── Learning path (prerequisite order) ─────────────────────────────────────
+  // The vital teaching guideline: which concept to start with and the order to
+  // follow. Topological sort of the PREREQUISITE edges (prereq → dependent), with
+  // cognitive band (fundamental → creative) as the tie-breaker, and any nodes left
+  // by cycles appended by band. order[0] is where to begin.
+  const learningPath = React.useMemo(() => {
+    const nodes = graphData.nodes;
+    if (!nodes || nodes.length === 0) return [] as any[];
+    const bandRank: Record<string, number> = { fundamental: 0, foundational: 1, applied: 2, analytical: 3, creative: 4 };
+    const rankOf = (n: any) => bandRank[(n?.band || n?.primary_concept || '').toLowerCase()] ?? 1.5;
+    const byId = new Map(nodes.map((n: any) => [String(n.id), n]));
+    const endId = (e: any) => String(e && typeof e === 'object' ? e.id : e);
+    const dependents = new Map<string, Set<string>>();
+    const indeg = new Map<string, number>(nodes.map((n: any) => [String(n.id), 0]));
+    graphData.links.forEach((l: any) => {
+      if (l?.relation !== 'PREREQUISITE') return;
+      const s = endId(l.source), t = endId(l.target);
+      const prereq = String(l.prerequisite_node ?? s);
+      const dep = prereq === s ? t : s;
+      if (!byId.has(prereq) || !byId.has(dep) || prereq === dep) return;
+      if (!dependents.has(prereq)) dependents.set(prereq, new Set());
+      if (!dependents.get(prereq)!.has(dep)) {
+        dependents.get(prereq)!.add(dep);
+        indeg.set(dep, (indeg.get(dep) || 0) + 1);
+      }
+    });
+    const order: any[] = [];
+    const done = new Set<string>();
+    while (order.length < nodes.length) {
+      const ready = nodes
+        .filter((n: any) => !done.has(String(n.id)) && (indeg.get(String(n.id)) || 0) === 0)
+        .sort((a: any, b: any) => rankOf(a) - rankOf(b));
+      if (ready.length === 0) break; // cycle remainder handled below
+      const n = ready[0];
+      const id = String(n.id);
+      done.add(id);
+      order.push(n);
+      (dependents.get(id) || []).forEach((d) => indeg.set(d, (indeg.get(d) || 0) - 1));
     }
-  }, [showGraph, isGraphLoading, graphData]);
+    nodes
+      .filter((n: any) => !done.has(String(n.id)))
+      .sort((a: any, b: any) => rankOf(a) - rankOf(b))
+      .forEach((n: any) => order.push(n));
+    return order;
+  }, [graphData]);
+
 
   useEffect(() => {
-    const savedClasses = localStorage.getItem('reso_classes');
-    if (savedClasses) {
-      try {
-        const classes = JSON.parse(savedClasses);
-        const found = classes.find((c: any) => String(c.id) === String(id));
-        setResoclass(found || { title: "Class", id });
-      } catch { setResoclass({ title: "Class", id }); }
-    } else {
-      setResoclass({ title: "Class", id });
-    }
-
-    // Real enrolled-student count from the backend (replaces the hardcoded "12").
     const API = import.meta.env.VITE_API_URL || 'http://localhost:8000';
-    fetch(`${API}/rooms`)
-      .then(r => r.ok ? r.json() : null)
-      .then(d => {
-        const room = (d?.rooms || []).find((rm: any) => String(rm.id) === String(id) || (rm.name && resoclass?.title && rm.name === resoclass.title));
-        if (room) setStudentCount((room.students || []).length);
-      })
-      .catch(() => {});
+
+    const fetchRoomDetails = async () => {
+      try {
+        const res = await fetch(`${API}/room/${id}`);
+        if (res.ok) {
+          const roomData = await res.json();
+          const normRoom = {
+            ...roomData,
+            title: roomData.name || roomData.title || "Class",
+          };
+          setResoclass(normRoom);
+          setStudentCount((roomData.students || []).length);
+          return;
+        }
+      } catch (err) {
+        console.error("Failed to fetch room details from server:", err);
+      }
+
+      // Fallback to localStorage if server is offline or fails
+      const savedClasses = localStorage.getItem('reso_classes');
+      if (savedClasses) {
+        try {
+          const classes = JSON.parse(savedClasses);
+          const found = classes.find((c: any) => String(c.id) === String(id));
+          if (found) {
+            const normRoom = {
+              ...found,
+              title: found.title || found.name || "Class",
+            };
+            setResoclass(normRoom);
+            return;
+          }
+        } catch {}
+      }
+      setResoclass({ title: "Class", id });
+    };
+
+    fetchRoomDetails();
 
     // Fetch real assets from backend for this room
     const fetchAssets = async () => {
@@ -140,10 +239,13 @@ export default function ResoclassDetailPage() {
             const backendFiles = data.assets.map((a: any) => ({
               id: a.id,
               name: a.filename,
-              size: '',
+              size: a.section_count ? `${a.section_count} concept${a.section_count > 1 ? 's' : ''}` : '',
               date: new Date().toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' }),
               type: a.filename?.split('.').pop()?.toLowerCase() || 'file',
-              band: a.band
+              band: a.band,
+              // Concept-centric: a file expands into many concept nodes. Carry them
+              // all so selecting the file selects the whole document for generation.
+              nodeIds: a.node_ids && a.node_ids.length ? a.node_ids : [a.id],
             }));
             setFiles(backendFiles);
             localStorage.setItem(`reso_assets_${id}`, JSON.stringify(backendFiles));
@@ -205,20 +307,30 @@ export default function ResoclassDetailPage() {
           alert(`Failed to connect to backend for ${file.name}.`);
         }
       }
-      await loadStagedFiles();
+      const staged = await loadStagedFiles();
+      // Auto-build: a teacher who uploads expects a graph, not a file parked in a
+      // staging limbo they have to discover and commit. Commit everything that's
+      // staged right after upload. (The manual "Build Graph" button stays as a
+      // fallback for any files left staged from a previous session.)
+      if (staged.length > 0) {
+        await handleCommitStaged(staged.map((s: any) => s.stage_id));
+      }
     } finally {
       setIsStaging(false);
     }
   };
 
-  const loadStagedFiles = async () => {
+  const loadStagedFiles = async (): Promise<any[]> => {
     try {
       const res = await fetch(`${API_URL}/stage?room_id=${id}`);
       if (res.ok) {
         const data = await res.json();
-        setStagedFiles(data.staged || []);
+        const staged = data.staged || [];
+        setStagedFiles(staged);
+        return staged;
       }
     } catch { /* backend offline — staging area stays empty */ }
+    return [];
   };
 
   const toggleStageSelection = (stageId: string) => {
@@ -242,10 +354,12 @@ export default function ResoclassDetailPage() {
     await loadStagedFiles();
   };
 
-  const handleCommitStaged = async () => {
-    const ids = selectedStageIds.size > 0
-      ? Array.from(selectedStageIds)
-      : stagedFiles.map(s => s.stage_id); // commit all if none explicitly selected
+  const handleCommitStaged = async (idsOverride?: string[]) => {
+    const ids = idsOverride && idsOverride.length > 0
+      ? idsOverride
+      : selectedStageIds.size > 0
+        ? Array.from(selectedStageIds)
+        : stagedFiles.map(s => s.stage_id); // commit all if none explicitly selected
     if (ids.length === 0) {
       alert("No staged files to build the graph from. Upload a file first.");
       return;
@@ -272,10 +386,11 @@ export default function ResoclassDetailPage() {
           const backendFiles = (assetsData.assets || []).map((a: any) => ({
             id: a.id,
             name: a.filename,
-            size: '—',
+            size: a.section_count ? `${a.section_count} concept${a.section_count > 1 ? 's' : ''}` : '—',
             date: new Date().toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' }),
             type: a.filename?.split('.').pop()?.toLowerCase() || 'file',
             band: a.band,
+            nodeIds: a.node_ids && a.node_ids.length ? a.node_ids : [a.id],
           }));
           setFiles(backendFiles);
           localStorage.setItem(`reso_assets_${id}`, JSON.stringify(backendFiles));
@@ -304,27 +419,66 @@ export default function ResoclassDetailPage() {
     }
   };
 
-  const handleDeleteFile = (fileId: number | string) => {
-    const updated = files.filter(f => String(f.id) !== String(fileId));
-    setFiles(updated);
-    localStorage.setItem(`reso_assets_${id}`, JSON.stringify(updated));
+  const handleDeleteFile = async (fileId: number | string) => {
+    const fileToDelete = files.find(f => String(f.id) === String(fileId));
+    if (!fileToDelete) return;
     
-    const newSelected = new Set(Array.from(selectedNodeIds).filter(sid => String(sid) !== String(fileId)));
-    setSelectedNodeIds(newSelected as Set<any>);
+    const confirmDelete = window.confirm(`Are you sure you want to delete "${fileToDelete.name}" from this classroom?`);
+    if (!confirmDelete) return;
+
+    try {
+      const res = await fetch(`${API_URL}/assets/delete`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          room_id: id,
+          node_ids: fileToDelete.nodeIds || [fileToDelete.id]
+        })
+      });
+      if (res.ok) {
+        const updated = files.filter(f => String(f.id) !== String(fileId));
+        setFiles(updated);
+        localStorage.setItem(`reso_assets_${id}`, JSON.stringify(updated));
+        
+        // Remove from selectedNodeIds if any of the file's nodes were selected
+        const nodeIdsToRemove = new Set((fileToDelete.nodeIds || [fileToDelete.id]).map(String));
+        const newSelected = new Set(Array.from(selectedNodeIds).filter(sid => !nodeIdsToRemove.has(String(sid))));
+        setSelectedNodeIds(newSelected as Set<any>);
+        
+        // Also refresh the graph if it was visible
+        if (showGraph) {
+          await fetchGraph();
+        }
+      } else {
+        alert("Failed to delete the asset from the server.");
+      }
+    } catch (err) {
+      console.error("Failed to delete file:", err);
+      alert("Error contacting the backend to delete the asset.");
+    }
   };
 
-  const toggleFileSelection = (fileId: number | string) => {
+  // A file expands into many concept nodes (concept-centric). Selecting a file
+  // toggles its WHOLE concept group in/out of the generation set.
+  const fileNodeIds = (file: any): (number | string)[] =>
+    (file?.nodeIds && file.nodeIds.length ? file.nodeIds : [file?.id]).filter((x: any) => x != null);
+
+  const isFileSelected = (file: any) => {
+    const ids = fileNodeIds(file);
+    return ids.length > 0 && ids.every(nid => isNodeSelected(nid));
+  };
+
+  const toggleFileSelection = (file: any) => {
+    const ids = fileNodeIds(file);
+    const allSelected = ids.every(nid => isNodeSelected(nid));
     const newSelected = new Set(selectedNodeIds);
-    let found = false;
-    for (let item of newSelected) {
-      if (String(item) === String(fileId)) {
-        newSelected.delete(item);
-        found = true;
-        break;
+    if (allSelected) {
+      // Remove every node of this file.
+      for (const item of Array.from(newSelected)) {
+        if (ids.some(nid => String(nid) === String(item))) newSelected.delete(item);
       }
-    }
-    if (!found) {
-      newSelected.add(fileId as any);
+    } else {
+      ids.forEach(nid => newSelected.add(nid as any));
     }
     setSelectedNodeIds(newSelected);
   };
@@ -336,8 +490,10 @@ export default function ResoclassDetailPage() {
   }, [selectedNodeIds, id]);
 
   const toggleEdgeSelection = (link: any) => {
-    const src = typeof link.source === 'object' ? link.source.id : link.source;
-    const tgt = typeof link.target === 'object' ? link.target.id : link.target;
+    // NB: typeof null === 'object', so the null check is required — react-force-graph
+    // can leave an endpoint null/unresolved, and null.id would crash the whole view.
+    const src = link.source && typeof link.source === 'object' ? link.source.id : link.source;
+    const tgt = link.target && typeof link.target === 'object' ? link.target.id : link.target;
     const key = `${src}-${tgt}`;
     setSelectedEdges(prev => {
       const next = new Set(prev);
@@ -367,6 +523,8 @@ export default function ResoclassDetailPage() {
   const handleGenerateFromNode = async (node: any, type: 'quiz' | 'exercise') => {
     if (!node) return;
     const query = `node_ids=${node.id}`;
+    // Surface the result + agent panel (only present in the synthesis view).
+    setShowGraph(false); setIsSynthesisMode(true);
     if (type === 'quiz') {
       setIsGeneratingQuiz(true); setActiveTab('quiz'); setMode('quiz');
       try {
@@ -400,20 +558,30 @@ export default function ResoclassDetailPage() {
     if (e.dataTransfer.files) handleFileUpload(e.dataTransfer.files);
   };
 
+  // Build the generation query from the teacher's selection: concepts (nodes)
+  // AND relationships (edges) together — the backend merges both into one quiz/exercise.
+  const buildGenQuery = (): string | null => {
+    const parts: string[] = [];
+    if (selectedNodeIds.size > 0) parts.push(`node_ids=${Array.from(selectedNodeIds).join(',')}`);
+    if (selectedEdges.size > 0) parts.push(`edge_ids=${Array.from(selectedEdges).join(',')}`);
+    return parts.length ? parts.join('&') : null;
+  };
+
+  // After a graph-initiated generation, surface the result + agent panel (which
+  // only live in the synthesis view) so the output is actually visible.
+  const revealResultView = () => { setShowGraph(false); setIsSynthesisMode(true); };
+
   const handleGenerateQuiz = async () => {
-    const useEdges = selectedEdges.size > 0;
-    if (!useEdges && selectedNodeIds.size === 0) {
-      alert("Select at least one file (concept) — or click edges in the graph to generate a relationship quiz.");
+    const query = buildGenQuery();
+    if (!query) {
+      alert("Select concepts and/or relationships in the graph (or a file) to generate a quiz.");
       return;
     }
     setIsGeneratingQuiz(true);
     setActiveTab('quiz');
     setMode('quiz');
+    revealResultView();
     try {
-      // Edge selection takes precedence → relationship-focused quiz
-      const query = useEdges
-        ? `edge_ids=${Array.from(selectedEdges).join(',')}`
-        : `node_ids=${Array.from(selectedNodeIds).join(',')}`;
       const res = await fetch(`${API_URL}/quiz/0?${query}`);
       const data = await res.json();
       if (!res.ok || data.error) throw new Error(data.error || 'Quiz generation failed');
@@ -431,18 +599,16 @@ export default function ResoclassDetailPage() {
   };
 
   const handleGenerateExercise = async () => {
-    const useEdges = selectedEdges.size > 0;
-    if (!useEdges && selectedNodeIds.size === 0) {
-      alert("Select at least one file (concept) — or click edges in the graph to generate relationship exercises.");
+    const query = buildGenQuery();
+    if (!query) {
+      alert("Select concepts and/or relationships in the graph (or a file) to generate exercises.");
       return;
     }
     setIsGeneratingExercise(true);
     setActiveTab('exercise');
     setMode('exercises');
+    revealResultView();
     try {
-      const query = useEdges
-        ? `edge_ids=${Array.from(selectedEdges).join(',')}`
-        : `node_ids=${Array.from(selectedNodeIds).join(',')}`;
       const res = await fetch(`${API_URL}/exercises/0?${query}`);
       const data = await res.json();
       if (!res.ok || data.error) throw new Error(data.error || 'Exercise generation failed');
@@ -484,6 +650,22 @@ export default function ResoclassDetailPage() {
     }
   };
 
+  // react-force-graph nulls a link endpoint when it references a node that isn't
+  // in the node set, and the render accessors then hit null.id and crash the whole
+  // view ("Cannot read properties of null"). Drop any node without an id and any
+  // link whose endpoints aren't both present, so the graph data is always coherent.
+  const sanitizeGraph = (g: any): { nodes: any[]; links: any[] } => {
+    const nodes = (Array.isArray(g?.nodes) ? g.nodes : []).filter((n: any) => n && n.id != null);
+    const ids = new Set(nodes.map((n: any) => String(n.id)));
+    const endId = (e: any) => (e && typeof e === 'object' ? e.id : e);
+    const links = (Array.isArray(g?.links) ? g.links : []).filter((l: any) => {
+      if (!l) return false;
+      const s = endId(l.source), t = endId(l.target);
+      return s != null && t != null && ids.has(String(s)) && ids.has(String(t));
+    });
+    return { nodes, links };
+  };
+
   const fetchGraph = async () => {
     setIsGraphLoading(true);
     setShowGraph(true);
@@ -503,7 +685,7 @@ export default function ResoclassDetailPage() {
           const nRes = await fetch(narrowUrl);
           const nData = nRes.ok ? await nRes.json() : { nodes: [] };
           if (nData.nodes && nData.nodes.length > 0) {
-            setGraphData(nData);
+            setGraphData(sanitizeGraph(nData));
             return;
           }
           // Selection no longer matches this room — drop it and show the full class.
@@ -512,7 +694,7 @@ export default function ResoclassDetailPage() {
         } catch { /* fall through to the full room graph */ }
       }
 
-      setGraphData(roomData);
+      setGraphData(sanitizeGraph(roomData));
     } catch (err) {
       console.error('Failed to fetch graph:', err);
       setGraphData({ nodes: [], links: [] });
@@ -544,46 +726,59 @@ export default function ResoclassDetailPage() {
     }
   };
 
-  const handleChatSubmit = async () => {
-    if (!chatInput.trim()) return;
-    const userFeedback = chatInput.trim();
-    const newMsg = { role: 'user', content: userFeedback };
-    setChatMessages(prev => [...prev, newMsg]);
-    setChatInput('');
+  // Core refine call, shared by the chat box and the agent's action buttons.
+  // Handles all three backend outcomes: surgical/regen edit (applied), the agent
+  // DEFENDING its work (argued — shown with its position, rationale, recommendation
+  // and one-click actions), or unrecognized input.
+  const runRefine = async (instruction: string, guidance?: string) => {
+    const trimmed = instruction.trim();
+    if (!trimmed) return;
+    const currentContent = mode === 'quiz' ? generatedQuiz : generatedExercise;
+    if (!currentContent) {
+      setChatMessages(prev => [...prev, { role: 'system', content: 'Generate content first, then I can refine it.' }]);
+      return;
+    }
     setIsRefining(true);
     setIsValidated(false);
-
     try {
-      // FREE surgical editing — no LLM call. The local regex refiner applies
-      // the exact edit (remove/reorder/fix answer/rewrite) to the current artifact.
-      const currentContent = mode === 'quiz' ? generatedQuiz : generatedExercise;
-      if (!currentContent) {
-        setChatMessages(prev => [...prev, { role: 'system', content: 'Generate content first, then I can refine it.' }]);
-        return;
-      }
-
       const res = await fetch(`${API_URL}/content/refine`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           mode: mode === 'quiz' ? 'quiz' : 'exercises',
-          instruction: userFeedback,
+          instruction: trimmed,
           content: currentContent,
+          guidance: guidance || undefined,
         }),
       });
-
-      if (res.ok) {
-        const result = await res.json();
-        if (result.applied) {
-          if (mode === 'quiz') setGeneratedQuiz(result.content);
-          else setGeneratedExercise(result.content);
-          setChatMessages(prev => [...prev, { role: 'system', content: `✅ ${result.message}` }]);
-        } else {
-          // Couldn't parse as a free edit — surface the supported-commands help
-          setChatMessages(prev => [...prev, { role: 'system', content: `⚠️ ${result.message}` }]);
-        }
-      } else {
+      if (!res.ok) {
         setChatMessages(prev => [...prev, { role: 'system', content: 'Refinement service unavailable. Please try again.' }]);
+        return;
+      }
+      const result = await res.json();
+      if (result.applied) {
+        if (mode === 'quiz') setGeneratedQuiz(result.content);
+        else setGeneratedExercise(result.content);
+        setChatMessages(prev => [...prev, { role: 'system', content: `✅ ${result.message || (result.regenerated ? 'Regenerated.' : 'Updated.')}` }]);
+      } else if (result.argued) {
+        // The agent is defending / reasoning about its work. Present its position,
+        // rationale and recommendation, plus a one-click way to act on it.
+        const agrees = result.position === 'agree';
+        const header = agrees ? '✅ I agree with you.' : '🤔 I’d push back here.';
+        const body = `${header}\n\n${result.rationale || ''}${result.recommendation ? `\n\n💡 Recommendation: ${result.recommendation}` : ''}`;
+        setChatMessages(prev => [...prev, {
+          role: 'agent',
+          content: body,
+          actions: [{
+            label: agrees ? 'Apply suggestion' : 'Apply my change anyway',
+            instruction: 'regenerate following the recommendation',
+            // Pass the agent's exact recommendation so regeneration carries it out
+            // verbatim (not just a generic difficulty bump).
+            guidance: result.recommendation || result.rationale || '',
+          }],
+        }]);
+      } else {
+        setChatMessages(prev => [...prev, { role: 'system', content: `⚠️ ${result.message}` }]);
       }
     } catch (err) {
       console.error("Content refinement failed:", err);
@@ -591,6 +786,20 @@ export default function ResoclassDetailPage() {
     } finally {
       setIsRefining(false);
     }
+  };
+
+  const handleChatSubmit = async () => {
+    const userFeedback = chatInput.trim();
+    if (!userFeedback) return;
+    setChatMessages(prev => [...prev, { role: 'user', content: userFeedback }]);
+    setChatInput('');
+    await runRefine(userFeedback);
+  };
+
+  // Teacher clicked an action button on the agent's argument (e.g. "Apply suggestion").
+  const handleQuickAction = async (instruction: string, guidance?: string) => {
+    setChatMessages(prev => [...prev, { role: 'user', content: '✓ ' + instruction }]);
+    await runRefine(instruction, guidance);
   };
 
   const handlePublish = async () => {
@@ -799,32 +1008,43 @@ export default function ResoclassDetailPage() {
                                    <div key={idx} className="bg-white/5 rounded-3xl border border-white/10 p-8 shadow-lg">
                                      <p className="text-xl text-white font-light leading-relaxed mb-6">
                                        <span className="text-blue-400 font-bold mr-4 text-sm tracking-widest opacity-80">Q{idx + 1}</span>
-                                       {q.question}
+                                       {safeText(q.question)}
                                      </p>
                                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                       {q.options?.map((opt: string, oIdx: number) => (
-                                         <div key={oIdx} className={`px-6 py-4 rounded-2xl border transition-all text-sm ${opt === q.correct_answer ? 'border-primary/40 bg-primary/10 text-primary font-bold' : 'border-white/5 bg-black/40 text-white/60'}`}>{opt}</div>
+                                       {q.options?.map((opt: any, oIdx: number) => (
+                                         <div key={oIdx} className={`px-6 py-4 rounded-2xl border transition-all text-sm ${opt === q.correct_answer ? 'border-primary/40 bg-primary/10 text-primary font-bold' : 'border-white/5 bg-black/40 text-white/60'}`}>{safeText(opt)}</div>
                                        ))}
                                      </div>
                                    </div>
                                 ))}
-                                {(activeTab === 'exercise' || (!generatedQuiz && !generatedSummary)) && generatedExercise?.exercises?.map((ex: any, idx: number) => (
+                                {(activeTab === 'exercise' || (!generatedQuiz && !generatedSummary)) && generatedExercise?.exercises?.map((rawEx: any, idx: number) => {
+                                   const ex = normalizeExercise(rawEx);
+                                   const body = safeText(ex.problem ?? ex.description ?? ex.instructions ?? ex.content);
+                                   const solution = safeText(ex.solution ?? ex.answer);
+                                   return (
                                    <div key={idx} className="bg-white/5 rounded-3xl border border-white/10 p-8 shadow-lg">
                                      <div className="flex items-center justify-between mb-4">
                                        <span className="text-primary font-bold text-sm tracking-widest opacity-80">EX{idx + 1}</span>
-                                       {ex.difficulty && <span className="text-[10px] font-black uppercase tracking-wider text-white/30 bg-white/5 px-3 py-1 rounded-full">{ex.difficulty}</span>}
+                                       {ex.difficulty && <span className="text-[10px] font-black uppercase tracking-wider text-white/30 bg-white/5 px-3 py-1 rounded-full">{safeText(ex.difficulty)}</span>}
                                      </div>
-                                     <h3 className="text-xl text-white font-semibold mb-4">{ex.title || ex.exercise || `Exercise ${idx + 1}`}</h3>
-                                     <p className="text-white/60 text-sm leading-relaxed">{ex.problem || ex.description || ex.instructions || ex.content}</p>
+                                     <h3 className="text-xl text-white font-semibold mb-4">{safeText(ex.title || ex.exercise) || `Exercise ${idx + 1}`}</h3>
+                                     {body && <p className="text-white/60 text-sm leading-relaxed whitespace-pre-line">{body}</p>}
+                                     {solution && (
+                                       <details className="mt-4 group">
+                                         <summary className="cursor-pointer text-[10px] font-black uppercase tracking-widest text-primary/70 hover:text-primary">Show solution</summary>
+                                         <p className="mt-2 text-white/70 text-sm leading-relaxed whitespace-pre-line border-l-2 border-primary/30 pl-4">{solution}</p>
+                                       </details>
+                                     )}
                                    </div>
-                                ))}
+                                   );
+                                })}
                                 {(activeTab === 'summary' || (!generatedQuiz && !generatedExercise)) && generatedSummary?.summaries?.map((s: any, idx: number) => (
                                    <div key={idx} className="bg-white/5 rounded-3xl border border-white/10 p-8 shadow-lg">
                                      <div className="flex items-center justify-between mb-4">
-                                       <h3 className="text-lg text-white font-semibold">{s.title || `Concept ${idx + 1}`}</h3>
+                                       <h3 className="text-lg text-white font-semibold">{safeText(s.title) || `Concept ${idx + 1}`}</h3>
                                        {s.fallback && <span className="text-[9px] font-black uppercase tracking-wider text-amber-300/70 bg-amber-500/10 px-3 py-1 rounded-full" title="Generated locally from the source text (LLM unavailable)">Extractive</span>}
                                      </div>
-                                     <p className="text-white/70 text-sm leading-relaxed whitespace-pre-line">{s.summary || 'No summary could be produced for this concept.'}</p>
+                                     <p className="text-white/70 text-sm leading-relaxed whitespace-pre-line">{safeText(s.summary) || 'No summary could be produced for this concept.'}</p>
                                    </div>
                                 ))}
                               </div>
@@ -855,7 +1075,7 @@ export default function ResoclassDetailPage() {
                             </div>
                         )}
                         
-                        <ChatOverlay 
+                        <ChatOverlay
                           isOpen={showChat}
                           onClose={() => setShowChat(false)}
                           messages={chatMessages}
@@ -863,6 +1083,7 @@ export default function ResoclassDetailPage() {
                           isRefining={isRefining}
                           input={chatInput}
                           onInputChange={(val) => setChatInput(val)}
+                          onQuickAction={handleQuickAction}
                         />
                      </div>
                   ) : (
@@ -894,7 +1115,7 @@ export default function ResoclassDetailPage() {
                             </div>
                             {stagedFiles.length > 0 && (
                               <button
-                                onClick={handleCommitStaged}
+                                onClick={() => handleCommitStaged()}
                                 disabled={isCommitting}
                                 className="px-5 py-2.5 rounded-xl bg-amber-500 text-black font-black text-[10px] uppercase tracking-widest hover:brightness-110 transition-all flex items-center gap-2 disabled:opacity-50"
                               >
@@ -951,15 +1172,15 @@ export default function ResoclassDetailPage() {
                           files.map((file, idx) => {
                             const style = getIcon(file.type);
                             return (
-                              <div 
-                                key={idx} 
+                              <div
+                                key={idx}
                                 className={`group bg-white/5 rounded-2xl border p-4 flex items-center justify-between cursor-pointer transition-all duration-300
-                                  ${Array.from(selectedNodeIds).some(sid => String(sid) === String(file.id)) ? 'border-primary/50 shadow-[0_0_15px_rgba(76,174,84,0.15)] bg-white/10' : 'border-white/10 hover:bg-white/10'}`}
-                                onClick={() => toggleFileSelection(file.id)}
+                                  ${isFileSelected(file) ? 'border-primary/50 shadow-[0_0_15px_rgba(76,174,84,0.15)] bg-white/10' : 'border-white/10 hover:bg-white/10'}`}
+                                onClick={() => toggleFileSelection(file)}
                               >
                                 <div className="flex items-center gap-4">
-                                  <div className={`w-6 h-6 rounded border flex items-center justify-center transition-colors ${Array.from(selectedNodeIds).some(sid => String(sid) === String(file.id)) ? 'bg-primary border-primary text-white' : 'border-white/20'}`}>
-                                    {Array.from(selectedNodeIds).some(sid => String(sid) === String(file.id)) && <span className="material-symbols-outlined text-sm">check</span>}
+                                  <div className={`w-6 h-6 rounded border flex items-center justify-center transition-colors ${isFileSelected(file) ? 'bg-primary border-primary text-white' : 'border-white/20'}`}>
+                                    {isFileSelected(file) && <span className="material-symbols-outlined text-sm">check</span>}
                                   </div>
                                   <div className={`w-10 h-10 rounded-xl flex items-center justify-center border ${style.color}`}>
                                     <span className="material-symbols-outlined text-xl">{style.icon}</span>
@@ -1067,7 +1288,7 @@ export default function ResoclassDetailPage() {
                   </div>
                   
                   {showGraph && (
-                    <div ref={modalRef} className="absolute inset-0 z-50 bg-black/80 backdrop-blur-xl animate-in zoom-in duration-500 rounded-[2.5rem] overflow-hidden">
+                    <div ref={modalRef} className="absolute inset-0 z-50 bg-black/80 backdrop-blur-xl animate-in fade-in duration-300 rounded-[2.5rem] overflow-hidden">
                       <div className="absolute top-8 right-8 z-[60] flex items-center gap-4">
                         {!isGraphLoading && graphData.nodes.length > 0 && (
                           <button 
@@ -1112,10 +1333,17 @@ export default function ResoclassDetailPage() {
                             <h2 className="text-3xl font-black text-white/90 tracking-tighter uppercase">{resoclass.title}</h2>
                           </div>
 
+                          <ErrorBoundary scope="connection map">
+                          {/* Auto-size to this container like the dashboard's ResonanceField
+                              (no measured width/height props — those re-renders are what
+                              destabilised the force layout). Engine runs normally for a
+                              fluid, spread-out, interactive graph. */}
+                          <div className="absolute inset-0">
                           <ForceGraph3D
                             ref={graphRef}
-                            key={`graph-${id}`}
                             graphData={graphData}
+                            width={dimensions.width}
+                            height={dimensions.height}
                             nodeLabel={(node: any) => `${node.label || node.id} — click to select for generation`}
                             nodeColor={(node: any) => {
                               if (selectedNode && node.id === selectedNode.id) return '#FFFFFF';
@@ -1130,12 +1358,26 @@ export default function ResoclassDetailPage() {
                             nodeVal={(node: any) => node.val || 10}
                             nodeOpacity={0.9}
                             linkColor={(link: any) => {
-                              const key = `${typeof link.source === 'object' ? link.source.id : link.source}-${typeof link.target === 'object' ? link.target.id : link.target}`;
-                              return selectedEdges.has(key) ? '#00E5FF' : '#39FF14';
+                              const key = `${link.source && typeof link.source === 'object' ? link.source.id : link.source}-${link.target && typeof link.target === 'object' ? link.target.id : link.target}`;
+                              if (selectedEdges.has(key)) return '#00E5FF';
+                              // Prerequisite edges (the learning order) stand out in amber;
+                              // related/same-level links are a quiet sky tone.
+                              if (link.relation === 'PREREQUISITE') return 'rgba(245, 158, 11, 0.7)';
+                              if (link.relation === 'RELATED') return 'rgba(56, 189, 248, 0.3)';
+                              return '#39FF14';
                             }}
-                            linkOpacity={0.25}
+                            linkOpacity={0.5}
+                            // Directional arrow on each PREREQUISITE edge, pointing from the
+                            // prerequisite concept to the one that depends on it — so the
+                            // "learn this first → then that" order reads straight off the graph.
+                            linkDirectionalArrowLength={(link: any) => {
+                              const srcId = link.source && typeof link.source === 'object' ? link.source.id : link.source;
+                              return (link.relation === 'PREREQUISITE' && String(srcId) === String(link.prerequisite_node)) ? 4.5 : 0;
+                            }}
+                            linkDirectionalArrowRelPos={1}
+                            linkDirectionalArrowColor={() => 'rgba(245, 158, 11, 0.95)'}
                             linkWidth={(link: any) => {
-                              const key = `${typeof link.source === 'object' ? link.source.id : link.source}-${typeof link.target === 'object' ? link.target.id : link.target}`;
+                              const key = `${link.source && typeof link.source === 'object' ? link.source.id : link.source}-${link.target && typeof link.target === 'object' ? link.target.id : link.target}`;
                               return selectedEdges.has(key) ? 4 : 1.5;
                             }}
                             linkLabel={(link: any) => {
@@ -1150,15 +1392,21 @@ export default function ResoclassDetailPage() {
                             onNodeClick={(node: any) => { setSelectedNode(node); toggleNodeSelection(node.id); }}
                             onLinkClick={(link: any) => toggleEdgeSelection(link)}
                             onEngineStop={() => { try { graphRef.current?.zoomToFit(600, 120); } catch { /* graph may have unmounted */ } }}
-                            width={modalDimensions.width}
-                            height={modalDimensions.height}
                           />
+                          </div>
+                          </ErrorBoundary>
 
                           <NodeInfoPanel
                             selectedNode={selectedNode}
                             filteredGraphData={graphData}
                             onClose={() => setSelectedNode(null)}
                           >
+                            {/* These children read selectedNode.id at RENDER time, but
+                                React evaluates them in THIS parent before NodeInfoPanel
+                                can bail on a null node — so guard here or null.id crashes
+                                the whole view the moment the graph opens with nothing
+                                selected. */}
+                            {selectedNode && (
                             <div className="space-y-2">
                               <div className="flex items-center gap-2">
                                 <button
@@ -1183,6 +1431,7 @@ export default function ResoclassDetailPage() {
                                 {isNodeSelected(selectedNode.id) ? '✓ In Selection — Remove' : 'Add to Selection'}
                               </button>
                             </div>
+                            )}
                           </NodeInfoPanel>
 
                           <div className="absolute bottom-10 left-10 z-[60] flex items-center gap-6">
@@ -1201,6 +1450,33 @@ export default function ResoclassDetailPage() {
                             </div>
                           </div>
 
+                          {/* Learning Path — the prerequisite order: where to start and
+                              what to teach next. order[0] is the starting concept. */}
+                          {learningPath.length > 0 && (
+                            <div className="absolute top-28 left-10 z-[60] w-72 bg-black/50 border border-amber-500/25 rounded-2xl backdrop-blur-md overflow-hidden shadow-2xl">
+                              <div className="px-4 py-3 border-b border-white/10 flex items-center gap-2">
+                                <span className="material-symbols-outlined text-amber-400 text-base">route</span>
+                                <span className="text-[10px] font-black text-white/70 uppercase tracking-widest">Learning Path</span>
+                                <span className="ml-auto text-[8px] text-amber-300/50 uppercase tracking-widest font-black">prereq order</span>
+                              </div>
+                              <div className="max-h-[42vh] overflow-y-auto custom-scrollbar">
+                                {learningPath.map((n: any, i: number) => (
+                                  <button
+                                    key={n.id}
+                                    onClick={() => setSelectedNode(n)}
+                                    className={`w-full flex items-center gap-3 px-4 py-2.5 text-left border-b border-white/5 last:border-0 transition-colors ${selectedNode && String(selectedNode.id) === String(n.id) ? 'bg-amber-500/10' : 'hover:bg-white/5'}`}
+                                  >
+                                    <span className={`shrink-0 w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-black ${i === 0 ? 'bg-amber-400 text-black' : 'bg-white/10 text-white/50'}`}>{i + 1}</span>
+                                    <span className="min-w-0">
+                                      <span className="block text-[11px] text-white/80 truncate">{n.label || `Node ${n.id}`}</span>
+                                      <span className="block text-[8px] uppercase tracking-widest font-black text-amber-300/50">{i === 0 ? '★ Start here' : (n.band || 'concept')}</span>
+                                    </span>
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+
                           {/* Struggling-concepts panel — global wrong-answer rate per concept */}
                           {(() => {
                             const struggling = graphData.nodes
@@ -1208,7 +1484,7 @@ export default function ResoclassDetailPage() {
                               .sort((a: any, b: any) => (b.wrong_rate || 0) - (a.wrong_rate || 0));
                             if (struggling.length === 0) return null;
                             return (
-                              <div className="absolute top-10 left-10 z-[60] w-72 bg-black/50 border border-white/10 rounded-2xl backdrop-blur-md overflow-hidden">
+                              <div className="absolute bottom-28 left-10 z-[60] w-72 bg-black/50 border border-white/10 rounded-2xl backdrop-blur-md overflow-hidden">
                                 <div className="px-4 py-3 border-b border-white/10 flex items-center gap-2">
                                   <span className="material-symbols-outlined text-[#FF3B30] text-base">warning</span>
                                   <span className="text-[10px] font-black text-white/70 uppercase tracking-widest">Concepts Needing Attention</span>
@@ -1234,59 +1510,33 @@ export default function ResoclassDetailPage() {
                             );
                           })()}
 
-                          {/* Node-selection toolbar — concept-based generation from graph picks */}
-                          {selectedNodeIds.size > 0 && (
+                          {/* Unified selection toolbar — generate from concepts AND
+                              relationships together (the backend merges both). */}
+                          {(selectedNodeIds.size > 0 || selectedEdges.size > 0) && (
                             <div className="absolute top-10 right-10 z-[60] flex items-center gap-3 bg-[#00E5FF]/10 border border-[#00E5FF]/40 px-5 py-3 rounded-2xl backdrop-blur-md">
                               <span className="material-symbols-outlined text-[#00E5FF] text-lg">hub</span>
                               <span className="text-[10px] font-black text-[#00E5FF] uppercase tracking-widest">
-                                {selectedNodeIds.size} node{selectedNodeIds.size > 1 ? 's' : ''} selected
+                                {selectedNodeIds.size > 0 && `${selectedNodeIds.size} concept${selectedNodeIds.size > 1 ? 's' : ''}`}
+                                {selectedNodeIds.size > 0 && selectedEdges.size > 0 && ' + '}
+                                {selectedEdges.size > 0 && `${selectedEdges.size} relationship${selectedEdges.size > 1 ? 's' : ''}`}
+                                {' selected'}
                               </span>
                               <button
                                 onClick={() => handleGenerateQuiz()}
                                 disabled={isGeneratingQuiz}
                                 className="ml-2 px-3 py-1.5 bg-[#00E5FF]/20 hover:bg-[#00E5FF]/30 text-[#00E5FF] rounded-lg text-[9px] font-black uppercase tracking-widest transition-all disabled:opacity-50"
                               >
-                                Quiz
+                                {isGeneratingQuiz ? '…' : 'Quiz'}
                               </button>
                               <button
                                 onClick={() => handleGenerateExercise()}
                                 disabled={isGeneratingExercise}
                                 className="px-3 py-1.5 bg-[#00E5FF]/20 hover:bg-[#00E5FF]/30 text-[#00E5FF] rounded-lg text-[9px] font-black uppercase tracking-widest transition-all disabled:opacity-50"
                               >
-                                Exercise
+                                {isGeneratingExercise ? '…' : 'Exercise'}
                               </button>
                               <button
-                                onClick={() => setSelectedNodeIds(new Set())}
-                                className="px-2 py-1.5 text-white/40 hover:text-white/80 text-[9px] font-bold uppercase tracking-widest transition-all"
-                              >
-                                Clear
-                              </button>
-                            </div>
-                          )}
-
-                          {/* Edge-selection toolbar — relationship-based generation */}
-                          {selectedEdges.size > 0 && (
-                            <div className={`absolute ${selectedNodeIds.size > 0 ? 'top-28' : 'top-10'} right-10 z-[60] flex items-center gap-3 bg-[#00E5FF]/10 border border-[#00E5FF]/40 px-5 py-3 rounded-2xl backdrop-blur-md`}>
-                              <span className="material-symbols-outlined text-[#00E5FF] text-lg">share</span>
-                              <span className="text-[10px] font-black text-[#00E5FF] uppercase tracking-widest">
-                                {selectedEdges.size} relationship{selectedEdges.size > 1 ? 's' : ''} selected
-                              </span>
-                              <button
-                                onClick={() => handleGenerateQuiz()}
-                                disabled={isGeneratingQuiz}
-                                className="ml-2 px-3 py-1.5 bg-[#00E5FF]/20 hover:bg-[#00E5FF]/30 text-[#00E5FF] rounded-lg text-[9px] font-black uppercase tracking-widest transition-all disabled:opacity-50"
-                              >
-                                Quiz
-                              </button>
-                              <button
-                                onClick={() => handleGenerateExercise()}
-                                disabled={isGeneratingExercise}
-                                className="px-3 py-1.5 bg-[#00E5FF]/20 hover:bg-[#00E5FF]/30 text-[#00E5FF] rounded-lg text-[9px] font-black uppercase tracking-widest transition-all disabled:opacity-50"
-                              >
-                                Exercise
-                              </button>
-                              <button
-                                onClick={() => setSelectedEdges(new Set())}
+                                onClick={() => { setSelectedNodeIds(new Set()); setSelectedEdges(new Set()); }}
                                 className="px-2 py-1.5 text-white/40 hover:text-white/80 text-[9px] font-bold uppercase tracking-widest transition-all"
                               >
                                 Clear
@@ -1312,8 +1562,11 @@ export default function ResoclassDetailPage() {
           </div>
           <div className="h-5 w-px bg-white/10"></div>
           <div className="flex items-center gap-6">
-            <span className="text-[10px] uppercase tracking-[0.15em] text-white/50 font-bold">Active Nodes: {engineStats.nodes}</span>
-            <span className="text-[10px] uppercase tracking-[0.15em] text-white/50 font-bold">Edges: {engineStats.edges}</span>
+            {/* THIS room's counts, not the global engine total (which made an empty
+                resoclass look populated). Use the loaded room graph when available,
+                else derive the concept count from this room's committed assets. */}
+            <span className="text-[10px] uppercase tracking-[0.15em] text-white/50 font-bold">Active Nodes: {graphData.nodes.length > 0 ? graphData.nodes.length : files.reduce((acc, f) => acc + (Array.isArray(f.nodeIds) ? f.nodeIds.length : 0), 0)}</span>
+            <span className="text-[10px] uppercase tracking-[0.15em] text-white/50 font-bold">Edges: {graphData.links.length}</span>
           </div>
         </div>
       </div>

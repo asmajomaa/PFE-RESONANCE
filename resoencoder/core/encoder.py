@@ -472,7 +472,7 @@ class ResonanceEncoder:
                 if key:
                     api_keys[provider] = key
 
-            primary_provider = os.getenv("PRIMARY_PROVIDER", "anthropic")
+            primary_provider = os.getenv("PRIMARY_PROVIDER", "openrouter")
             provider_configs = {}
             for provider, key in api_keys.items():
                 model_names = {
@@ -481,7 +481,7 @@ class ResonanceEncoder:
                     "openai": "gpt-4o-mini",
                     "xai": "grok-beta",
                     "anthropic": "claude-sonnet-4-6",
-                    "openrouter": "anthropic/claude-3.5-sonnet",
+                    "openrouter": "mistralai/mistral-large",
                     "cerebras": "llama-3.1-70b"
                 }
                 model_name = os.getenv(f"{provider.upper()}_MODEL_NAME", model_names.get(provider, "gemini-1.5-pro"))
@@ -492,7 +492,7 @@ class ResonanceEncoder:
                     # Ordered cross-provider fallback for Tier-3: primary first, then
                     # any other configured provider in this order. Configurable via
                     # LLM_FALLBACK_PROVIDERS (comma-separated); primary is auto-excluded.
-                    default_chain = ["gemini", "anthropic", "xai", "cerebras", "openrouter", "groq"]
+                    default_chain = ["openrouter", "gemini", "xai", "cerebras", "groq"]
                     chain_env = os.getenv("LLM_FALLBACK_PROVIDERS", ",".join(default_chain))
                     fallback_providers = [
                         p.strip() for p in chain_env.split(",")

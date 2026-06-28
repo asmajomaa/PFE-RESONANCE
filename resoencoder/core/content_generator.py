@@ -92,10 +92,11 @@ class SummaryContent(BaseModel):
     @field_validator('deep_dive')
     @classmethod
     def validate_structure(cls, v):
-        """Ensure deep dive has proper paragraph structure."""
-        paragraphs = [p.strip() for p in v.split('\n\n') if p.strip()]
-        if len(paragraphs) < 2:
-            raise ValueError("Deep dive must contain at least 2 paragraphs")
+        """Require substantive content (min_length already enforces ~100 chars).
+        A single well-formed paragraph is acceptable — the previous ≥2-paragraph
+        rule rejected valid concise summaries and forced a raw-dict fallback."""
+        if not v or not v.strip():
+            raise ValueError("Deep dive must not be empty")
         return v
 
 
@@ -245,7 +246,7 @@ class GenerationConfig(BaseModel):
     cost_budget_usd: Optional[float] = None
     
     # Provider strategy
-    primary_provider: str = "anthropic"
+    primary_provider: str = "openrouter"
     fallback_providers: List[str] = Field(default_factory=list)
     use_agentic_loop: bool = Field(default=False)
     provider_timeout_seconds: int = Field(ge=10, le=300, default=60)
@@ -404,8 +405,8 @@ class ContentGenerator:
     def __init__(
         self,
         api_key: str,
-        provider_type: str = "anthropic",
-        model_name: str = "claude-sonnet-4-6",
+        provider_type: str = "openrouter",
+        model_name: str = "mistralai/mistral-large",
         config: Optional[GenerationConfig] = None,
         **kwargs
     ):
@@ -463,7 +464,7 @@ class ContentGenerator:
                     "groq": "llama-3.1-70b-versatile",
                     "xai": "grok-beta",
                     "cerebras": "llama-3.1-70b",
-                    "openrouter": "anthropic/claude-3.5-sonnet",
+                    "openrouter": "mistralai/mistral-large",
                     "anthropic": "claude-sonnet-4-6",
                 }
                 fb_key = os.getenv(env_map.get(fallback, ""), "")
@@ -705,9 +706,19 @@ class ContentGenerator:
             f"• Ensure content is appropriate for {self.config.target_reading_level} reading level"
         )
         
+        # Teacher/agent guidance (e.g. the agent's own recommendation when the
+        # teacher clicks "apply suggestion") — injected as a high-priority directive
+        # so regeneration actually carries out the specific advice, not just a band bump.
+        guidance = kwargs.get('guidance')
+        if guidance and str(guidance).strip():
+            system_prompt += (
+                "\n\nPRIORITY DIRECTIVE FROM THE TEACHER — follow this precisely when "
+                f"creating the content:\n\"{str(guidance).strip()}\""
+            )
+
         # User prompt with content and structured instructions
         user_prompt = self._format_user_prompt(content_type, band, text, context, **kwargs)
-        
+
         return system_prompt, user_prompt
 
     def _format_user_prompt(
@@ -1094,29 +1105,30 @@ REQUIRED JSON STRUCTURE:
             raise
 
     async def generate_exercise(
-        self, 
-        text: str, 
-        band: str, 
+        self,
+        text: str,
+        band: str,
         difficulty: float = 5.0,
         estimated_time: int = 10,
-        include_hints: bool = True
+        include_hints: bool = True,
+        guidance: Optional[str] = None
     ) -> GenerationResult:
         """Generate a Bloom's-aligned exercise with full validation."""
         request_id = hashlib.md5(f"exercise:{text[:100]}:{band}:{difficulty}".encode()).hexdigest()[:12]
         self._generation_stats['total_requests'] += 1
-        
-        # Cache check
-        if self._cache:
+
+        # Cache check — bypassed when specific guidance is given (see generate_quiz).
+        if self._cache and not (guidance and guidance.strip()):
             cached = self._cache.get(text, band, "exercise")
             if cached:
                 self._generation_stats['cache_hits'] += 1
                 return cached
-        
+
         self.logger.info(f"Generating exercise: band={band}, difficulty={difficulty} (request={request_id})")
-        
+
         system_prompt, user_prompt = self._build_prompt(
             ContentType.EXERCISE, band, text, None,
-            difficulty=difficulty, estimated_time=estimated_time
+            difficulty=difficulty, estimated_time=estimated_time, guidance=guidance
         )
         
         messages = [
@@ -1298,28 +1310,30 @@ REQUIRED JSON STRUCTURE:
             raise GenerationError(f"Invalid JSON response for exam: {e}", request_id=request_id)
 
     async def generate_quiz(
-        self, 
-        text: str, 
-        band: str, 
+        self,
+        text: str,
+        band: str,
         num_questions: int = 3,
-        difficulty: float = 5.0
+        difficulty: float = 5.0,
+        guidance: Optional[str] = None
     ) -> GenerationResult:
         """Generate a validated MCQ quiz for a specific node/content."""
         request_id = hashlib.md5(f"quiz:{text[:100]}:{band}:{num_questions}".encode()).hexdigest()[:12]
         self._generation_stats['total_requests'] += 1
-        
-        # Cache check
-        if self._cache:
+
+        # Cache check — bypassed when specific guidance is given so the teacher's
+        # "apply suggestion" always produces fresh content following that advice.
+        if self._cache and not (guidance and guidance.strip()):
             cached = self._cache.get(text, band, "quiz")
             if cached:
                 self._generation_stats['cache_hits'] += 1
                 return cached
-        
+
         self.logger.info(f"Generating quiz: band={band}, questions={num_questions} (request={request_id})")
-        
+
         system_prompt, user_prompt = self._build_prompt(
             ContentType.QUIZ, band, text, None,
-            num_questions=num_questions, difficulty=difficulty
+            num_questions=num_questions, difficulty=difficulty, guidance=guidance
         )
         
         messages = [

@@ -38,13 +38,21 @@ export default function ResonanceField({ data, onNodeSelect }: ResonanceFieldPro
     const nodeBand = (node: any) => (node?.band || node?.primary_concept || '').toLowerCase();
 
     useEffect(() => {
-        if (graphRef.current && data.links.length > 0) {
-            graphRef.current.d3Force('link').distance((link: any) => {
-                const baseDist = 150;
-                const strength = link.weight || (link.resonance ? link.resonance / 100 : 0.5);
-                return Math.max(45, baseDist * (1.5 - strength));
-            });
-            graphRef.current.d3ReheatSimulation();
+        if (!graphRef.current || data.links.length === 0) return;
+        // Guard: the 'link' force may not be initialised the instant this effect
+        // runs; an uncaught throw here would unmount the whole app (blank screen).
+        try {
+            const linkForce = graphRef.current.d3Force?.('link');
+            if (linkForce) {
+                linkForce.distance((link: any) => {
+                    const baseDist = 150;
+                    const strength = link.weight || (link.resonance ? link.resonance / 100 : 0.5);
+                    return Math.max(45, baseDist * (1.5 - strength));
+                });
+                graphRef.current.d3ReheatSimulation?.();
+            }
+        } catch (e) {
+            console.warn('Graph link-force tuning skipped:', e);
         }
     }, [data]);
 
@@ -97,7 +105,7 @@ export default function ResonanceField({ data, onNodeSelect }: ResonanceFieldPro
                 // Directional arrow only on the prerequisite->dependent edge so a
                 // single arrow per pair points from the prerequisite to what needs it.
                 linkDirectionalArrowLength={(link: any) => {
-                    const srcId = typeof link.source === 'object' ? link.source.id : link.source;
+                    const srcId = link.source && typeof link.source === 'object' ? link.source.id : link.source;
                     return (link.relation === 'PREREQUISITE' && srcId === link.prerequisite_node) ? 4 : 0;
                 }}
                 linkDirectionalArrowRelPos={1}

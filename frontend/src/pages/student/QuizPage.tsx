@@ -161,15 +161,23 @@ export default function QuizPage() {
       setShowResult(true);
 
       // === MASTERY LOOPBACK: Persist cumulative BKT mastery on success. ===
-      try {
-        const resonanceScore = Math.min(1.0, (newScore / questions.length) * 1.2);
-        await api.post('/mastery/update', {
-          student_id: user?.email || 'anonymous',
-          node_id: nodeId,
-          score: resonanceScore
-        }, { token: token ?? undefined });
-      } catch (err) {
-        console.warn('Mastery sync failed (offline mode):', err);
+      // Attribute mastery to the REAL graph concept(s) — the same ids used for
+      // /attempt — not the URL `node` param, which is '0' for graph-launched
+      // multi-node quizzes (that would record mastery against a phantom node 0
+      // and leave /gaps + /recommended_path blind to what was actually practiced).
+      if (attemptNodeIds.length > 0) {
+        try {
+          const resonanceScore = Math.min(1.0, (newScore / questions.length) * 1.2);
+          await Promise.all(attemptNodeIds.map((nid) =>
+            api.post('/mastery/update', {
+              student_id: user?.email || 'anonymous',
+              node_id: String(nid),
+              score: resonanceScore
+            }, { token: token ?? undefined })
+          ));
+        } catch (err) {
+          console.warn('Mastery sync failed (offline mode):', err);
+        }
       }
 
       setTimeout(() => {

@@ -1,8 +1,15 @@
 import React, { useEffect, useRef } from "react";
 
+interface MessageAction {
+  label: string;
+  instruction: string;
+  guidance?: string;
+}
+
 interface Message {
-  role: string;
+  role: string; // 'user' | 'agent' | 'system'
   content: string;
+  actions?: MessageAction[];
 }
 
 interface ChatOverlayProps {
@@ -13,6 +20,7 @@ interface ChatOverlayProps {
   isRefining: boolean;
   input: string;
   onInputChange: (value: string) => void;
+  onQuickAction?: (instruction: string, guidance?: string) => void;
 }
 
 export default function ChatOverlay({
@@ -22,7 +30,8 @@ export default function ChatOverlay({
   onSendMessage,
   isRefining,
   input,
-  onInputChange
+  onInputChange,
+  onQuickAction
 }: ChatOverlayProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
 
@@ -95,12 +104,34 @@ export default function ChatOverlay({
 
           {messages.map((msg, idx) => (
             <div key={idx} className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'} animate-in fade-in slide-in-from-bottom-2 duration-300`}>
-              <div className={`max-w-[85%] p-6 rounded-3xl text-sm leading-relaxed shadow-2xl ${
-                msg.role === 'user' 
-                ? 'bg-blue-600 text-white rounded-tr-none border border-blue-400/30' 
+              <div className={`max-w-[85%] p-6 rounded-3xl text-sm leading-relaxed shadow-2xl whitespace-pre-wrap ${
+                msg.role === 'user'
+                ? 'bg-blue-600 text-white rounded-tr-none border border-blue-400/30'
+                : msg.role === 'agent'
+                ? 'bg-amber-500/10 border border-amber-500/30 text-white/90 rounded-tl-none backdrop-blur-sm'
                 : 'bg-blue-500/10 border border-blue-500/20 text-white/90 rounded-tl-none backdrop-blur-sm'
               }`}>
+                {msg.role === 'agent' && (
+                  <div className="flex items-center gap-2 mb-2 text-amber-300">
+                    <span className="material-symbols-outlined text-base">gavel</span>
+                    <span className="text-[9px] font-black uppercase tracking-widest">Agent's reasoning</span>
+                  </div>
+                )}
                 {msg.content}
+                {msg.actions && msg.actions.length > 0 && (
+                  <div className="flex flex-wrap gap-2 mt-4">
+                    {msg.actions.map((a, i) => (
+                      <button
+                        key={i}
+                        onClick={() => onQuickAction?.(a.instruction, a.guidance)}
+                        disabled={isRefining}
+                        className="px-4 py-2 rounded-xl bg-amber-500 text-black text-[10px] font-black uppercase tracking-widest hover:brightness-110 transition-all disabled:opacity-50"
+                      >
+                        {a.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
           ))}
