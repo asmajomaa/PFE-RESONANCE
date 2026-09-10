@@ -51,29 +51,22 @@ export default function StudentDashboard() {
           });
         }
 
-        // 2. Fetch Rooms from Backend, merge with any locally-joined rooms
-        const mergedMap = new Map<string, Resoroom>();
+        // 2. Fetch only resorooms for this student from backend (single source of truth)
         try {
-          const roomsRes = await fetch(`${API_URL}/rooms`);
+          const params = new URLSearchParams({ room_type: 'resoroom' });
+          if (user?.id) params.set('student_id', user.id);
+          const roomsRes = await fetch(`${API_URL}/rooms?${params}`);
           if (roomsRes.ok) {
             const roomsData = await roomsRes.json();
-            (roomsData.rooms || []).forEach((r: any) => {
-              mergedMap.set(String(r.id), { id: r.id, title: r.name || r.title || 'Unnamed Room', img: PLACEHOLDER_IMG, mastery: 0 });
-            });
+            const rooms: Resoroom[] = (roomsData.rooms || []).map((r: any) => ({
+              id: r.id,
+              title: r.name || r.title || 'Unnamed Room',
+              img: PLACEHOLDER_IMG,
+              mastery: 0,
+            }));
+            setResorooms(rooms);
           }
-        } catch { /* backend offline — show only locally-joined rooms */ }
-
-        // Merge locally-joined rooms (student joined via invite code)
-        const savedRoomsRaw = localStorage.getItem('reso_rooms');
-        if (savedRoomsRaw) {
-          JSON.parse(savedRoomsRaw).forEach((r: Resoroom) => {
-            if (!mergedMap.has(String(r.id))) mergedMap.set(String(r.id), r);
-          });
-        }
-
-        const finalRooms = Array.from(mergedMap.values());
-        setResorooms(finalRooms);
-        localStorage.setItem('reso_rooms', JSON.stringify(finalRooms));
+        } catch { /* backend offline — show empty state */ }
 
         // 4. Load Saved Multiresoclass Connections
         const maps: any[] = [];
@@ -118,10 +111,12 @@ export default function StudentDashboard() {
     setActiveMenu(activeMenu === id ? null : id);
   };
 
-  const handleDelete = (id: string | number) => {
+  const handleDelete = async (id: string | number) => {
     const updated = resorooms.filter(r => r.id !== id);
     setResorooms(updated);
-    localStorage.setItem('reso_rooms', JSON.stringify(updated));
+    try {
+      await fetch(`${API_URL}/room/${id}`, { method: 'DELETE' });
+    } catch { /* best-effort */ }
   };
 
   const handleDoubleTap = (e: React.MouseEvent, room: Resoroom) => {
@@ -136,7 +131,6 @@ export default function StudentDashboard() {
     e.stopPropagation();
     const updated = resorooms.map(r => r.id === id ? { ...r, title: editTitle } : r);
     setResorooms(updated);
-    localStorage.setItem('reso_rooms', JSON.stringify(updated));
     setEditingRoomId(null);
   };
 

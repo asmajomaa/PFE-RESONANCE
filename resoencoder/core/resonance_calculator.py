@@ -13,14 +13,11 @@ Enterprise-ready resonance calculation engine with:
 
 from __future__ import annotations
 
-import json
 import logging
 import math
-import time
 from dataclasses import dataclass, field, asdict
 from datetime import datetime, timezone
-from pathlib import Path
-from typing import Dict, List, Optional, Tuple, Any, Union, Sequence
+from typing import Dict, List, Optional, Any
 
 import numpy as np
 from pydantic import BaseModel, Field, ConfigDict, field_validator
@@ -51,12 +48,12 @@ class ResonanceConfig(BaseModel):
     
     # Component weights (must sum to ~1.0)
     weights: Dict[str, float] = Field(default_factory=lambda: {
-        "conceptual_similarity": 0.35,
-        "harmonic_match": 0.30,
+        "conceptual_similarity": 0.50,
+        "harmonic_match": 0.0,
         "temporal_proximity": 0.10,
-        "pedagogical_alignment": 0.10,
+        "pedagogical_alignment": 0.15,
         "content_compatibility": 0.05,
-        "band_proximity": 0.10
+        "band_proximity": 0.20
     })
     min_weight: float = Field(default=0.01, ge=0.0, le=0.2)
     learning_rate: float = Field(default=0.05, ge=1e-4, le=0.5)
@@ -390,77 +387,6 @@ class ResonanceCalculatorV2:
         return [self._build_result(float(strengths[i]), comp_matrix[i], meta1_list[i], meta2_list[i])
                 for i in range(n)]
         
-    def adjust_weights(self, signature1: Dict, signature2: Dict, user_feedback: float):
-        """Projected gradient descent weight update with simplex constraints."""
-        res = self.calculate_resonance(signature1, signature2)
-        current = res["strength"]
-        comp = np.array([res["components"][k] for k in self.weight_keys], dtype=np.float32)
-        
-        error = user_feedback - current
-        grad = self.current_lr * error * comp
-        self.weights = project_onto_simplex(self.weights + grad, min_val=self.cfg.min_weight)
-        self.current_lr *= self.cfg.lr_decay
-        self._weight_history.append(self.weights.copy())
-        
-        logger.info("Weights updated | LR: %.4f | New: %s", self.current_lr, dict(zip(self.weight_keys, self.weights)))
-        
-    def find_optimal_learning_path(self,
-                                   current_items: List[Dict],
-                                   target_item: Dict,
-                                   max_path_length: int = 5) -> List[Tuple[int, float, str]]:
-        """Pedagogical sequence optimizer (difficulty-progressive beam search)."""
-        if not current_items: return []
-        
-        # Score all candidates
-        batch_res = self.calculate_resonance_batch(current_items, [target_item]*len(current_items))
-        candidates = []
-        for i, res in enumerate(batch_res):
-            meta = current_items[i].get("metadata", {})
-            diff = meta.get("difficulty", 5.0)
-            target_diff = target_item.get("metadata", {}).get("difficulty", 5.0)
-            # Prefer items that bridge difficulty gap
-            diff_penalty = max(0.0, 1.0 - abs(diff - target_diff) / 5.0)
-            score = res["strength"] * (0.7 + 0.3 * diff_penalty)
-            rec = self._generate_path_recommendation(score, meta.get("content_type", "unknown"),
-                                                     target_item.get("metadata", {}).get("content_type", "unknown"))
-            candidates.append((i, float(score), rec))
-            
-        candidates.sort(key=lambda x: x[1], reverse=True)
-        return candidates[:max_path_length]
-        
-    def calculate_group_resonance(self, items: List[Dict]) -> float:
-        """O(N) centroid-based group resonance approximation."""
-        if len(items) < 2: return 1.0
-        sigs = np.vstack([self._to_array(s.get("signature", s.get("embedding"))) for s in items])
-        centroid = sigs.mean(axis=0)
-        norms = np.linalg.norm(sigs, axis=1)
-        cent_norm = np.linalg.norm(centroid)
-        cos_sims = (sigs @ centroid) / (norms * cent_norm + 1e-8)
-        return float(np.clip(cos_sims.mean(), 0.0, 1.0))
-        
-    def save_weights(self, path: Union[str, Path]):
-        path = Path(path)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        state = {
-            "weights": dict(zip(self.weight_keys, self.weights.tolist())),
-            "learning_rate": self.current_lr,
-            "history": [w.tolist() for w in self._weight_history],
-            "saved_at": datetime.now(timezone.utc).isoformat()
-        }
-        with open(path, "w") as f:
-            json.dump(state, f, indent=2)
-        logger.info("Weights saved to %s", path)
-        
-    @classmethod
-    def load_weights(cls, path: Union[str, Path], config: Optional[ResonanceConfig] = None) -> "ResonanceCalculatorV2":
-        with open(path) as f:
-            state = json.load(f)
-        calc = cls(config)
-        calc.weights = np.array([state["weights"][k] for k in calc.weight_keys])
-        calc.current_lr = state.get("learning_rate", calc.cfg.learning_rate)
-        logger.info("Weights loaded from %s", path)
-        return calc
-        
     def _build_result(self, strength: float, comp: np.ndarray, meta1: Dict, meta2: Dict) -> Dict:
         components = dict(zip(self.weight_keys, comp.tolist()))
         sem = components["conceptual_similarity"]
@@ -487,12 +413,6 @@ class ResonanceCalculatorV2:
             "components": components
         }
         
-    def _generate_path_recommendation(self, strength: float, src_type: str, tgt_type: str) -> str:
-        if strength > 0.8: return f"Strong connection: Ready to proceed from {src_type} to {tgt_type}"
-        if strength > 0.6: return f"Good foundation: Review {src_type} before tackling {tgt_type}"
-        if strength > 0.4: return f"Moderate link: Practice with {src_type} to build towards {tgt_type}"
-        return f"Weak connection: Consider foundational work before {tgt_type}"
-        
     def _empty_result(self) -> Dict:
         return {"strength": 0.0, "semantic_score": 0.0, "frequency_score": 0.0,
                 "temporal_score": 0.0, "type": "unknown", "components": {k: 0.0 for k in self.weight_keys}}
@@ -502,38 +422,3 @@ def create_resonance_calculator(config: Optional[Dict] = None) -> ResonanceCalcu
     cfg = ResonanceConfig(**config) if config else ResonanceConfig()
     return ResonanceCalculatorV2(cfg)
 
-# =========================================================
-# VALIDATION & TEST BLOCK
-# =========================================================
-if __name__ == "__main__":
-    import time
-    
-    print("🔹 Initializing ResonanceCalculatorV2...")
-    calc = create_resonance_calculator()
-    
-    # Dummy signatures
-    sig1 = {"embedding": np.random.randn(384), "frequency_profile": np.random.rand(64),
-            "metadata": {"content_type": "theory", "timestamp": datetime.now().isoformat(), "difficulty": 4.0}}
-    sig2 = {"embedding": np.random.randn(384), "frequency_profile": np.random.rand(64),
-            "metadata": {"content_type": "exercise", "timestamp": datetime.now().isoformat(), "difficulty": 5.0}}
-            
-    t0 = time.time()
-    res = calc.calculate_resonance(sig1, sig2)
-    print(f"✅ Single pair: {res['strength']:.4f} | Type: {res['type']} | Time: {(time.time()-t0)*1000:.2f}ms")
-    
-    # Batch test
-    batch1 = [sig1.copy() for _ in range(100)]
-    batch2 = [sig2.copy() for _ in range(100)]
-    t0 = time.time()
-    batch_res = calc.calculate_resonance_batch(batch1, batch2)
-    print(f"✅ Batch (100): Avg strength {np.mean([r['strength'] for r in batch_res]):.4f} | Time: {(time.time()-t0)*1000:.2f}ms")
-    
-    # Weight adjustment
-    calc.adjust_weights(sig1, sig2, user_feedback=0.85)
-    print(f"✅ Weights updated: {dict(zip(calc.weight_keys, calc.weights))}")
-    
-    # Group resonance
-    group = [sig1.copy() for _ in range(50)]
-    print(f"✅ Group resonance (50 items): {calc.calculate_group_resonance(group):.4f}")
-    
-    print("\n🟢 All validations passed. Ready for engine.py integration.")

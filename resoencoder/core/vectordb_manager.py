@@ -761,33 +761,3 @@ class VectorDBManager:
     async def __aexit__(self, *args): 
         await self.close()
 
-# =========================================================
-# VALIDATION & TEST BLOCK
-# =========================================================
-if __name__ == "__main__":
-    import asyncio
-    
-    async def test():
-        print("🔹 Initializing VectorDBManager...")
-        async with VectorDBManager(backend="auto", embedding_dim=384) as mgr:
-            # Ingest
-            docs = [{"id": f"doc_{i}", "vector": np.random.randn(384).tolist(), "text": f"Sample {i}"} for i in range(10)]
-            n = await mgr.ingest(docs)
-            print(f"✅ Queued {n} records")
-            
-            await asyncio.sleep(3)  # Allow flush
-            stats = await mgr.stats()
-            print(f"📊 Stats: {stats}")
-            
-            # Search
-            q = np.random.randn(384)
-            res = await mgr._search_async(q, top_k=3)
-            print(f"🔍 Top-3 results: {len(res)}")
-            
-            # Health
-            health = await mgr.health_check()
-            print(f"🩺 Health: {health}")
-            
-        print("\n🟢 All validations passed. Ready for engine.py integration.")
-        
-    asyncio.run(test())

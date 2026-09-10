@@ -87,7 +87,8 @@ export default function NewResoroomPage() {
         body: JSON.stringify({
           name: resoroomName,
           description: `Student Resoroom: ${resoroomName}`,
-          teacher_id: user?.email || 'student-lead'
+          teacher_id: user?.email || 'student-lead',
+          room_type: "resoroom"
         })
       });
       
@@ -96,10 +97,9 @@ export default function NewResoroomPage() {
       const responseData = await roomRes.json();
       const roomData = responseData.room;
       
-      // 2. Upload files and capture Node IDs
+      // 2. Upload files to the room
       let successCount = 0;
-      const fileMetadata = [];
-      
+
       for (const file of files) {
         setUploadStatus(prev => ({
           ...prev,
@@ -118,18 +118,10 @@ export default function NewResoroomPage() {
           });
 
           if (uploadRes.ok) {
-            const uploadData = await uploadRes.json();
             setUploadStatus(prev => ({
               ...prev,
               [file.name]: { status: 'success', progress: 100 }
             }));
-            
-            fileMetadata.push({
-              id: uploadData.node_id || uploadData.id,
-              name: file.name,
-              size: (file.size / 1024 / 1024).toFixed(1) + ' MB',
-              type: file.name.split('.').pop()?.toUpperCase() || 'PDF'
-            });
             successCount++;
           } else {
             throw new Error('Upload failed');
@@ -142,22 +134,7 @@ export default function NewResoroomPage() {
         }
       }
 
-      // 3. Sync with LocalStorage for Dashboard visibility
-      const savedRoomsRaw = localStorage.getItem('reso_rooms');
-      const savedRooms = savedRoomsRaw ? JSON.parse(savedRoomsRaw) : [];
-      const newRoom = {
-        id: roomData.id,
-        title: roomData.name,
-        img: "/room-placeholder.svg",
-        mastery: 0
-      };
-      localStorage.setItem('reso_rooms', JSON.stringify([...savedRooms, newRoom]));
-
-      // 4. Save file metadata to LocalStorage for Room-specific persistence
-      if (user?.id) {
-        const assetsKey = `reso_assets_u${user.id}_r${roomData.id}`;
-        localStorage.setItem(assetsKey, JSON.stringify(fileMetadata));
-      }
+      // Room and assets are now persisted in the backend — no localStorage needed.
 
       setOverallMessage(`Cluster established. ${successCount} nodes active. Redirecting...`);
       setTimeout(() => navigate('/student'), 2000);

@@ -1,0 +1,11 @@
+{
+  "level": "8eme",
+  "subject": "math",
+  "trimester": 1,
+  "chapters": [
+    {"concept_id": "8eme-math-ch1", "title": "Nombres relatifs", "order_index": 0, "source_text": ""},
+    {"concept_id": "8eme-math-ch2", "title": "Operations sur les nombres rationnels", "order_index": 1, "source_text": ""},
+    {"concept_id": "8eme-math-ch3", "title": "Symetrie centrale", "order_index": 2, "source_text": ""},
+    {"concept_id": "8eme-math-ch4", "title": "Triangles et leurs proprietes", "order_index": 3, "source_text": ""}
+  ]
+}

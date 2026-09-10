@@ -6,7 +6,7 @@ import StudentSidebar from "@/components/StudentSidebar";
 export default function ResoclassDetail() {
   const { id } = useParams();
   const navigate = useNavigate();
-  
+
   const [resoclass, setResoclass] = useState<any>(null);
   const [files, setFiles] = useState<any[]>([]);
   const [mastery, setMastery] = useState<number>(0);
@@ -15,30 +15,44 @@ export default function ResoclassDetail() {
   const [publishedExercise, setPublishedExercise] = useState<any>(null);
   const [activeView, setActiveView] = useState<'assets' | 'assessments'>('assets');
 
-  useEffect(() => {
-    const savedClasses = localStorage.getItem('reso_classes');
-    if (savedClasses) {
-      try {
-        const classes = JSON.parse(savedClasses);
-        const found = classes.find((c: any) => String(c.id) === String(id));
-        setResoclass(found || { title: "Class", id });
-      } catch { setResoclass({ title: "Class", id }); }
-    } else {
-      setResoclass({ title: "Class", id });
-    }
+  const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
 
-    const savedAssets = localStorage.getItem(`reso_assets_${id}`);
-    if (savedAssets) {
+  useEffect(() => {
+    // Fetch room details from backend (single source of truth)
+    const fetchRoom = async () => {
       try {
-        setFiles(JSON.parse(savedAssets));
-      } catch (e) {  }
-    } else if (id === '1') {
-      setFiles([
-        { name: "Neuro_Connect_Vol4.pdf", size: "14.2 MB", date: "Oct 24, 2023", type: "pdf" },
-        { name: "Synaptic_Response_Data.csv", size: "2.8 MB", date: "Nov 02, 2023", type: "csv" },
-        { name: "Abstract_Draft_Final.docx", size: "450 KB", date: "Yesterday", type: "docx" }
-      ]);
-    }
+        const res = await fetch(`${API_URL}/room/${id}`);
+        if (res.ok) {
+          const room = await res.json();
+          setResoclass({ id: room.id, title: room.name || room.title || 'Class' });
+        } else {
+          setResoclass({ title: "Class", id });
+        }
+      } catch {
+        setResoclass({ title: "Class", id });
+      }
+    };
+    fetchRoom();
+
+    // Fetch assets from backend instead of localStorage
+    const fetchAssets = async () => {
+      try {
+        const res = await fetch(`${API_URL}/assets?room_id=${id}`);
+        if (res.ok) {
+          const data = await res.json();
+          const assets = (data.assets || []).map((a: any) => ({
+            name: a.filename,
+            size: `${a.section_count} sections`,
+            type: a.filename.split('.').pop()?.toLowerCase() || 'pdf',
+            date: '',
+          }));
+          setFiles(assets);
+        }
+      } catch (err) {
+        console.error("Failed to fetch assets:", err);
+      }
+    };
+    fetchAssets();
 
     try {
       const quizHistory = localStorage.getItem(`quiz_results_class_${id}`);
@@ -51,14 +65,8 @@ export default function ResoclassDetail() {
       }
     } catch (e) { /* no quiz data yet */ }
 
-    const hasGraph = !!localStorage.getItem(`graph_student_class_${id}`);
-    const fileCount = files.length || 0;
-    const engagementScore = Math.min(100, (fileCount > 0 ? 30 : 0) + (hasGraph ? 40 : 0) + (fileCount * 5));
-    setEngagement(engagementScore);
-
     const loadPublished = async () => {
       try {
-        const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
         const res = await fetch(`${API_URL}/published_content/${id}`);
         if (res.ok) {
           const data = await res.json();
@@ -78,14 +86,14 @@ export default function ResoclassDetail() {
       if (bg) bg.style.transform = `translate(${moveX}px, ${moveY}px)`;
     };
     document.addEventListener('mousemove', handleMouseMove);
-    
+
     const interval = setInterval(loadPublished, 10000);
 
     return () => {
       document.removeEventListener('mousemove', handleMouseMove);
       clearInterval(interval);
     };
-  }, [id, files.length]);
+  }, [id]);
 
   if (!resoclass) return null;
 
@@ -185,7 +193,7 @@ export default function ResoclassDetail() {
                                 </div>
                                 <div className="flex-1">
                                   <div className="text-xs font-bold text-white mb-0.5 truncate max-w-[300px]">{file.name}</div>
-                                  <div className="text-[9px] text-white/40 uppercase tracking-widest font-bold">{file.size} • {file.date}</div>
+                                  <div className="text-[9px] text-white/40 uppercase tracking-widest font-bold">{file.size}{file.date ? ` • ${file.date}` : ''}</div>
                                 </div>
                                 <span className="material-symbols-outlined text-white/20 group-hover:text-primary transition-colors">download</span>
                               </div>

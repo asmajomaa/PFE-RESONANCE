@@ -249,6 +249,7 @@ class RoomCreateRequest(BaseModel):
     name: str
     description: str = ""
     teacher_id: str = "default-teacher"
+    room_type: str = "resoclass"  # "resoclass" (teacher-led) | "resoroom" (student-private)
 
 class RoomJoinRequest(BaseModel):
     invite_code: str
@@ -830,32 +831,38 @@ async def upload_content(
         scope = room_id or "__command_center__"
 
         def _ingest_sections() -> List[int]:
-            ids: List[int] = []
+            # Collect all valid sections, then batch-ingest in one GPU pass
+            texts: List[str] = []
+            metas: List[dict] = []
             for sec in sections:
                 sec_text = f"{sec['title']}\n\n{sec['body']}"
-                # Skip near-empty / pure-noise sections (low floor keeps real ones).
                 if not sanitizer.is_valid(sec_text, min_length=15):
                     continue
-                sec_meta = {
+                texts.append(sec_text)
+                metas.append({
                     "filename": filename,
                     "content_type": content_type,
                     "node_type": "section",
                     "section_title": sec["title"],
                     "source_type": sec.get("source_type", "text"),
                     "scope": scope,
-                }
-                result = engine.process_educational_content(
-                    content=sec_text,
-                    content_type=content_type,
-                    metadata=sec_meta,
-                )
-                if result.get("success"):
-                    ids.append(result["node_id"])
-                else:
-                    logger.warning(
-                        f"Section '{sec['title']}' ingestion failed: {result.get('error')}"
-                    )
-            return ids
+                })
+            if not texts:
+                return []
+            try:
+                return engine.ingest_text_batch(texts, metas)
+            except Exception as e:
+                logger.error(f"Batch ingestion failed, falling back to sequential: {e}")
+                # Sequential fallback
+                ids: List[int] = []
+                for i, text in enumerate(texts):
+                    metas[i]["content_type"] = content_type
+                    try:
+                        node_id = engine.ingest_text(text, metas[i])
+                        ids.append(node_id)
+                    except Exception as sec_err:
+                        logger.warning(f"Section ingestion failed: {sec_err}")
+                return ids
 
         node_ids: List[int] = await asyncio.to_thread(_ingest_sections)
 
@@ -2262,6 +2269,7 @@ async def create_room(request: RoomCreateRequest):
         "name": request.name,
         "description": request.description,
         "teacher_id": request.teacher_id,
+        "room_type": request.room_type,
         "invite_code": invite_code,
         "students": [],
         "created_at": _time_module.time(),
@@ -2308,11 +2316,19 @@ async def get_room_students(room_id: str):
     return {"room_id": room_id, "students": room["students"], "count": len(room["students"])}
 
 @app.get("/rooms")
-async def list_rooms(teacher_id: Optional[str] = None):
-    """List all rooms, optionally filtered by teacher."""
+async def list_rooms(
+    teacher_id: Optional[str] = None,
+    student_id: Optional[str] = None,
+    room_type: Optional[str] = None,
+):
+    """List rooms, optionally filtered by teacher, enrolled student, or type."""
     rooms = list(_rooms.values())
     if teacher_id:
-        rooms = [r for r in rooms if r["teacher_id"] == teacher_id]
+        rooms = [r for r in rooms if r.get("teacher_id") == teacher_id]
+    if student_id:
+        rooms = [r for r in rooms if student_id in r.get("students", [])]
+    if room_type:
+        rooms = [r for r in rooms if r.get("room_type") == room_type]
     return {"rooms": rooms, "count": len(rooms)}
 
 # =============================================================================
@@ -2660,6 +2676,153 @@ async def student_recommended_path(student_id: str, user: AuthUser = Depends(get
         return {"success": True, "student_id": student_id, "recommended_path": recommended}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+
+# =========================================================
+# TabM Scorer Management
+# =========================================================
+
+@app.post("/tabm/train")
+async def train_tabm_scorer(epochs: int = 100, lr: float = 1e-3):
+    """Train the TabM learned scorer from existing graph edges."""
+    result = engine.graph.train_tabm(epochs=epochs, lr=lr)
+    return {"success": True, **result}
+
+
+@app.get("/tabm/uncertain-edges")
+async def get_uncertain_edges(top_k: int = 10, room_id: Optional[str] = None):
+    """Return edges with highest TabM uncertainty (candidates for teacher review)."""
+    if engine.graph.tabm_scorer is None:
+        raise HTTPException(status_code=400, detail="TabM scorer not active. Set USE_TABM_SCORER=1 and train first.")
+
+    uncertain = []
+    with engine.graph._lock:
+        for src, edge_list in engine.graph.edges.items():
+            if room_id and engine.graph._scope_of(engine.graph.metadata[src]) != room_id:
+                continue
+            for edge in edge_list:
+                unc = edge.get("uncertainty", 0.0)
+                if unc > 0:
+                    uncertain.append({
+                        "source": src,
+                        "target": edge["target"],
+                        "strength": round(edge["strength"], 4),
+                        "uncertainty": round(unc, 4),
+                        "relation": edge.get("relation", ""),
+                        "source_title": engine.graph.metadata[src].get("title", ""),
+                        "target_title": engine.graph.metadata[edge["target"]].get("title", ""),
+                    })
+
+    uncertain.sort(key=lambda x: -x["uncertainty"])
+    return {"edges": uncertain[:top_k]}
+
+
+# =========================================================
+# SetFit Calibration Management
+# =========================================================
+
+@app.post("/calibration/recalibrate")
+async def recalibrate_setfit(method: str = "classwise_isotonic"):
+    """
+    Re-fit SetFit calibration using the loaded model and stored validation data.
+    Requires: SetFit model loaded, calibration parquet splits at data/calibration/.
+    Falls back to collecting predictions from existing graph nodes if no parquet exists.
+    """
+    from resoencoder.core.calibration import CalibrationPipelineV2, CalibrationConfig, MetricsEngine
+    from pathlib import Path
+    import numpy as np
+
+    enc = engine.encoder
+    if not hasattr(enc, "_setfit_model") or enc._setfit_model is None:
+        raise HTTPException(status_code=400, detail="SetFit model not loaded.")
+
+    labels = ["fundamental", "foundational", "applied", "analytical", "creative"]
+    lab_idx = {l: i for i, l in enumerate(labels)}
+
+    # Try loading parquet splits
+    cal_path = Path("data/calibration/setfit_cal_split.parquet")
+    test_path = Path("data/calibration/setfit_test_split.parquet")
+
+    if cal_path.exists():
+        import pandas as pd
+        cal_df = pd.read_parquet(cal_path)
+        texts = cal_df["text"].tolist()
+        y = np.array([lab_idx[l] for l in cal_df["label"]], dtype=np.int64)
+    else:
+        # Fallback: collect band-labeled texts from the graph
+        texts, y_list = [], []
+        with engine.graph._lock:
+            for nid, meta in engine.graph.metadata.items():
+                band = meta.get("band", "")
+                text = meta.get("text", meta.get("title", ""))
+                if band in lab_idx and text:
+                    texts.append(text[:512])  # truncate for speed
+                    y_list.append(lab_idx[band])
+        if len(texts) < 50:
+            raise HTTPException(status_code=400,
+                detail=f"Need at least 50 labeled samples, found {len(texts)}. "
+                       f"Ingest content or provide data/calibration/setfit_cal_split.parquet.")
+        y = np.array(y_list, dtype=np.int64)
+
+    # Get SetFit predictions
+    raw_probs = np.array(enc._setfit_model.predict_proba(texts), dtype=np.float32)
+    logits = np.log(np.clip(raw_probs, 1e-10, None)).astype(np.float32)
+
+    # Fit calibrator
+    cfg = CalibrationConfig(method=method, ece_bins=10)
+    pipeline = CalibrationPipelineV2(cfg, num_classes=len(labels), device="cpu")
+    stats = pipeline.fit(logits=logits, labels=y)
+
+    # Evaluate on test split if available
+    test_stats = None
+    if test_path.exists():
+        import pandas as pd
+        test_df = pd.read_parquet(test_path)
+        test_probs = np.array(enc._setfit_model.predict_proba(test_df["text"].tolist()), dtype=np.float32)
+        test_logits = np.log(np.clip(test_probs, 1e-10, None)).astype(np.float32)
+        test_y = np.array([lab_idx[l] for l in test_df["label"]], dtype=np.int64)
+        cal_probs, _ = pipeline.calibrate(test_logits)
+        metrics_eng = MetricsEngine(num_bins=10, binning="equal_mass")
+        test_stats = metrics_eng.compute(cal_probs, test_y).to_dict()
+
+    # Save atomically
+    out_dir = Path("models/setfit_calibration_v1")
+    pipeline.save(str(out_dir))
+    import json
+    with open(out_dir / "labels.json", "w") as f:
+        json.dump(labels, f)
+    # Remove stale temperature.npy
+    stray = out_dir / "temperature.npy"
+    if stray.exists():
+        stray.unlink()
+
+    # Hot-reload into encoder
+    enc._setfit_calibration = pipeline
+
+    return {
+        "success": True,
+        "method": method,
+        "samples": len(texts),
+        "train_ece": round(stats.ece, 4),
+        "train_nll": round(stats.nll, 4),
+        "classwise_ece": {str(k): round(v, 4) for k, v in stats.classwise_ece.items()},
+        "test_stats": test_stats,
+    }
+
+
+@app.get("/calibration/status")
+async def calibration_status():
+    """Return current calibration state."""
+    enc = engine.encoder
+    cal = getattr(enc, "_setfit_calibration", None)
+    if cal is None or not cal._fitted:
+        return {"fitted": False}
+    return {
+        "fitted": True,
+        "method": cal.cfg.method,
+        "ece": round(cal.stats.ece, 4) if cal.stats else None,
+        "classwise_ece": {str(k): round(v, 4) for k, v in cal.stats.classwise_ece.items()} if cal.stats else None,
+    }
 
 
 if __name__ == "__main__":

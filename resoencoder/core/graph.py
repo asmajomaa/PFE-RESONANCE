@@ -16,7 +16,6 @@ import json
 import logging
 import os
 from pathlib import Path
-import heapq
 import threading
 import numpy as np
 import faiss
@@ -29,6 +28,7 @@ from .storage import storage # Hardened Binary Storage
 import torch
 import networkx as nx
 from .turboquant import TurboQuantizer
+from .tabm_scorer import TabMResonanceScorer, load_or_create_tabm
 from pydantic import BaseModel, Field, ConfigDict, field_validator
 
 # Configure structured logging
@@ -155,18 +155,24 @@ class ResonanceScorer:
         """Compute the resonance score ω between two nodes."""
         cos_sem = self._safe_cosine(emb1, emb2)
 
-        # cos_proj uses the trained projector vectors when both are present;
-        # otherwise it gracefully falls back to the semantic cosine.
+        # cos_proj uses the trained projector vectors when both are present.
+        # When either projection is missing, drop cos_proj entirely and
+        # renormalize so that only semantic + band signals contribute.
+        band_prox = self._band_prox(band1, band2)
+
         if proj1 is not None and proj2 is not None and np.size(proj1) > 0 and np.size(proj2) > 0:
             cos_proj = self._safe_cosine(
                 np.asarray(proj1, dtype=np.float32), np.asarray(proj2, dtype=np.float32)
             )
+            omega = self.w_sem * cos_sem + self.w_proj * cos_proj + self.w_band * band_prox
         else:
-            cos_proj = cos_sem
+            # Renormalize: distribute weight among available signals only
+            denom = self.w_sem + self.w_band
+            if denom > 1e-8:
+                omega = (self.w_sem * cos_sem + self.w_band * band_prox) / denom
+            else:
+                omega = cos_sem
 
-        band_prox = self._band_prox(band1, band2)
-
-        omega = self.w_sem * cos_sem + self.w_proj * cos_proj + self.w_band * band_prox
         return float(np.clip(omega, 0.0, 1.0))
 
 # ------------------------------------------------------------------
@@ -193,6 +199,22 @@ class ResonanceGraph:
             w_band=self.config.w_band,
             threshold=self.config.resonance_threshold
         )
+
+        # TabM learned scorer (replaces static linear formula when enabled)
+        self.use_tabm = os.environ.get("USE_TABM_SCORER", "0") == "1"
+        self.tabm_scorer: Optional[TabMResonanceScorer] = None
+        if self.use_tabm:
+            device = "cuda" if torch.cuda.is_available() else "cpu"
+            self.tabm_scorer = load_or_create_tabm(
+                device=device,
+                w_sem=self.config.w_sem,
+                w_proj=self.config.w_proj,
+                w_band=self.config.w_band,
+            )
+            logger.info(
+                "TabM scorer enabled (%d params, device=%s, fitted=%s)",
+                self.tabm_scorer.parameter_count, device, self.tabm_scorer._fitted,
+            )
 
         # Thread safety
         self._lock = threading.RLock()
@@ -248,6 +270,43 @@ class ResonanceGraph:
     def graph(self) -> "nx.DiGraph":
         """Expose internal NetworkX graph (backward-compatible alias)."""
         return self._nx_graph
+
+    def _score_pair(
+        self,
+        node_a: int,
+        node_b: int,
+        cos_sem: Optional[float] = None,
+        cos_proj: Optional[float] = None,
+    ) -> Tuple[float, float]:
+        """Score a node pair using TabM (if enabled) or the linear scorer.
+
+        Returns (resonance, uncertainty). Uncertainty is 0.0 for the linear scorer.
+        """
+        emb_a, emb_b = self.embeddings[node_a], self.embeddings[node_b]
+        proj_a, proj_b = self.projected_embeddings[node_a], self.projected_embeddings[node_b]
+        band_a, band_b = self.primary_concepts[node_a], self.primary_concepts[node_b]
+        conf_a, conf_b = self.confidences[node_a], self.confidences[node_b]
+
+        if cos_sem is None:
+            cos_sem = self.scorer._safe_cosine(emb_a, emb_b)
+        if cos_proj is None:
+            cos_proj = (
+                self.scorer._safe_cosine(proj_a, proj_b)
+                if (proj_a is not None and proj_b is not None)
+                else 0.0
+            )
+
+        if self.tabm_scorer is not None:
+            ct_a = self.metadata[node_a].get("content_type", "")
+            ct_b = self.metadata[node_b].get("content_type", "")
+            return self.tabm_scorer.score(
+                cos_sem, cos_proj, band_a, band_b, conf_a, conf_b, ct_a, ct_b,
+            )
+
+        resonance = self.scorer.compute(
+            emb_a, emb_b, proj_a, proj_b, band_a, band_b, conf_a, conf_b,
+        )
+        return resonance, 0.0
 
     def get_resonant_nodes(
         self,
@@ -450,41 +509,6 @@ class ResonanceGraph:
             if node_id >= len(self.edges): return []
             return self.edges.get(node_id, [])
 
-    def add_relation_edge(
-        self,
-        source_id: int,
-        target_id: int,
-        relation: str,
-        strength: float,
-    ) -> bool:
-        """Add a single *typed* directed edge (e.g. ILLUSTRATES) between two
-        existing nodes.
-
-        Unlike the auto-connect resonance edges (which are untyped and symmetric),
-        this is used to express explicit pedagogical relations — currently a
-        visual node ``-[:ILLUSTRATES]->`` a concept node, mirroring the Neo4j
-        adapter's edge semantics. Idempotent for the same (source, target,
-        relation) triple. Returns True if a new edge was added.
-        """
-        with self._lock:
-            src, tgt = int(source_id), int(target_id)
-            if src == tgt:
-                return False
-            if src >= len(self.embeddings) or tgt >= len(self.embeddings):
-                return False
-            existing = self.edges.setdefault(src, [])
-            if any(e.get("target") == tgt and e.get("relation") == relation for e in existing):
-                return False
-            edge_data = {
-                "target": tgt,
-                "strength": float(strength),
-                "weight": float(strength),
-                "relation": relation,
-            }
-            existing.append(edge_data)
-            self._nx_graph.add_edge(src, tgt, **edge_data)
-            return True
-
     def get_node(self, node_id: int) -> Dict[str, Any]:
         """Aligned node retrieval."""
         with self._lock:
@@ -591,30 +615,26 @@ class ResonanceGraph:
                 if max(raw_semantic, raw_proj) < self.config.semantic_floor:
                     continue
 
-                resonance = self.scorer.compute(
-                    self.embeddings[node_id], self.embeddings[neighbor_id],
-                    self.projected_embeddings[node_id], self.projected_embeddings[neighbor_id],
-                    self.primary_concepts[node_id], self.primary_concepts[neighbor_id],
-                    self.confidences[node_id], self.confidences[neighbor_id]
+                resonance, uncertainty = self._score_pair(
+                    node_id, int(neighbor_id),
+                    cos_sem=raw_semantic, cos_proj=(raw_proj if raw_proj != raw_semantic else None),
                 )
-                
+
                 if resonance >= self.config.resonance_threshold:
-                    # Type the pedagogical relation. PREREQUISITE is directional
-                    # (lower band → higher band); RELATED is symmetric. Both
-                    # directed edges carry the relation + the prerequisite node
-                    # id so direction is recoverable from either end.
                     relation, prereq_id = self._classify_relation(node_id, int(neighbor_id))
 
-                    # Add outgoing edge
                     edge_data = {"target": int(neighbor_id), "strength": resonance, "weight": resonance, "relation": relation}
+                    if uncertainty > 0:
+                        edge_data["uncertainty"] = round(uncertainty, 4)
                     if prereq_id is not None:
                         edge_data["prerequisite_node"] = prereq_id
                     self.edges[node_id].append(edge_data)
                     self._nx_graph.add_edge(node_id, int(neighbor_id), **edge_data)
 
-                    # Add symmetric incoming edge if not already present
                     if node_id not in [e["target"] for e in self.edges.get(int(neighbor_id), [])]:
                         sym_edge = {"target": node_id, "strength": resonance, "weight": resonance, "relation": relation}
+                        if uncertainty > 0:
+                            sym_edge["uncertainty"] = round(uncertainty, 4)
                         if prereq_id is not None:
                             sym_edge["prerequisite_node"] = prereq_id
                         self.edges.setdefault(int(neighbor_id), []).append(sym_edge)
@@ -675,11 +695,9 @@ class ResonanceGraph:
                             if (p_a is not None and p_b is not None) else raw_semantic)
                 if max(raw_semantic, raw_proj) < semantic_floor:
                     continue
-                resonance = self.scorer.compute(
-                    self.embeddings[node_id], self.embeddings[neighbor_id],
-                    self.projected_embeddings[node_id], self.projected_embeddings[neighbor_id],
-                    self.primary_concepts[node_id], self.primary_concepts[neighbor_id],
-                    self.confidences[node_id], self.confidences[neighbor_id]
+                resonance, _unc = self._score_pair(
+                    node_id, neighbor_id,
+                    cos_sem=raw_semantic, cos_proj=(raw_proj if raw_proj != raw_semantic else None),
                 )
                 if resonance < resonance_floor:
                     continue
@@ -728,7 +746,8 @@ class ResonanceGraph:
                 if idx < 0:
                     continue
                 # Recompute full resonance for accurate ranking.
-                # Query has no projected vector → proj1=None falls back to cos_sem.
+                # Query has no graph node — use linear scorer (TabM needs
+                # both nodes' bands/confidence which a raw query lacks).
                 resonance = self.scorer.compute(
                     emb_norm.flatten(), self.embeddings[idx],
                     None, self.projected_embeddings[idx],
@@ -745,49 +764,40 @@ class ResonanceGraph:
             return self.edges.get(node_id, [])
 
     # =========================================================
-    # Phase 3: Scaling & Pathfinding (Hardened)
+    # TabM Training
     # =========================================================
-    
-    def get_band_centroids(self) -> Dict[str, np.ndarray]:
-        """Compute the centroid embedding for each pedagogical band."""
-        centroids = {}
-        bands = set(self.primary_concepts)
-        for band in bands:
-            if not band: continue
-            indices = [i for i, b in enumerate(self.primary_concepts) if b == band]
-            if indices:
-                embs = np.vstack([self.embeddings[i] for i in indices])
-                centroids[band] = np.mean(embs, axis=0)
-        return centroids
 
-    def find_path(self, start_id: int, end_id: int) -> List[int]:
-        """Weighted Dijkstra to find the most resonant pedagogical path."""
+    def train_tabm(self, epochs: int = 100, lr: float = 1e-3) -> Dict[str, Any]:
+        """Train (or retrain) the TabM scorer from existing graph edges.
+
+        Creates the scorer if it doesn't exist yet, trains it on positive edges
+        + sampled negatives, saves the checkpoint, and enables it.
+        """
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+        if self.tabm_scorer is None:
+            self.tabm_scorer = load_or_create_tabm(
+                device=device,
+                w_sem=self.config.w_sem,
+                w_proj=self.config.w_proj,
+                w_band=self.config.w_band,
+            )
+
         with self._lock:
-            if start_id >= len(self.embeddings) or end_id >= len(self.embeddings):
-                return []
-                
-            # cost, node, path
-            pq = [(0.0, start_id, [start_id])]
-            visited = {start_id: 0.0}
-            
-            while pq:
-                (cost, u, path) = heapq.heappop(pq)
-                
-                if u == end_id:
-                    return path
-                    
-                for edge in self.edges.get(u, []):
-                    v = edge["target"]
-                    # Edge weight is resonance (0-1). Distance is 1.0 - resonance.
-                    weight = 1.0 - edge["strength"]
-                    new_cost = cost + weight
-                    
-                    if v not in visited or new_cost < visited[v]:
-                        visited[v] = new_cost
-                        heapq.heappush(pq, (new_cost, v, path + [v]))
-            
-            return []
-    
+            result = self.tabm_scorer.fit_from_graph_edges(
+                self.embeddings,
+                self.projected_embeddings,
+                self.primary_concepts,
+                self.confidences,
+                dict(self.edges),
+                self.metadata,
+                epochs=epochs,
+                lr=lr,
+            )
+
+        self.tabm_scorer.save_checkpoint(TabMResonanceScorer.DEFAULT_CHECKPOINT)
+        self.use_tabm = True
+        return result
+
     # =========================================================
     # Persistence (Atomic Save/Load)
     # =========================================================
@@ -982,10 +992,6 @@ class ResonanceGraph:
         """Standard count for engine.py and test suite."""
         return len(self.embeddings)
 
-    def get_edge_count(self) -> int:
-        """Standard edge count for engine.py and test suite."""
-        return sum(len(v) for v in self.edges.values())
-
     def get_statistics(self) -> Dict[str, Any]:
         """Alias for stats() to satisfy engine.py and test suite."""
         return self.stats()
@@ -1064,53 +1070,3 @@ class ResonanceGraph:
 # Alias for alignment
 ResonanceGraph = ResonanceGraph
 
-# =========================================================
-# TEST & VALIDATION
-# =========================================================
-if __name__ == "__main__":
-    import time
-    
-    config = ResonanceGraphConfig(
-        embedding_dim=128,
-        max_neighbors=8,
-        resonance_threshold=0.35,
-        index_type="flat"
-    )
-    graph = ResonanceGraph(config)
-    
-    # Generate synthetic batch
-    batch_size = 100
-    signatures = []
-    for i in range(batch_size):
-        signatures.append(NodeSignature(
-            embedding=np.random.randn(128).tolist(),
-            frequency_profile=np.random.rand(64).tolist(),
-            concept_distribution={
-                "fundamental": float(np.random.rand()),
-                "procedural": float(np.random.rand()),
-                "analytical": float(np.random.rand()),
-                "applicative": float(np.random.rand()),
-                "creative": float(np.random.rand()),
-            },
-            metadata={"source": "synthetic", "id": i}
-        ))
-    
-    t0 = time.time()
-    ids = graph.add_nodes_batch(signatures)
-    print(f"✅ Batch ingestion: {len(ids)} nodes in {time.time()-t0:.3f}s")
-    
-    print("📊 Stats:", graph.stats())
-    
-    # Query test
-    query_emb = np.random.randn(128).tolist()
-    results = graph.query(query_emb, top_k=5)
-    print("🔍 Top-5 Query Results:", results)
-    
-    # Persistence test
-    graph.save()
-    loaded_graph = ResonanceGraph.load(config.save_dir)
-    print("💾 Load verification:", loaded_graph.stats())
-    
-    # Torch export
-    tensors = graph.to_torch()
-    print("🔥 Torch export shapes:", {k: v.shape for k, v in tensors.items()})

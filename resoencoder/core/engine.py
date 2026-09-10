@@ -63,7 +63,7 @@ def create_resonance_engine(
     Returns:
         ResonanceEngine: Configured engine instance
     """
-    effective_model = model or text_model or 'nomic-ai/nomic-embed-text-v1.5'
+    effective_model = model or text_model or os.getenv('RESONANCE_TEXT_MODEL', 'nomic-ai/nomic-embed-text-v1.5')
     return ResonanceEngine(
         text_model=effective_model,
         resonance_dim=resonance_dim,
@@ -351,20 +351,28 @@ class ResonanceEngine:
         if metadata is None:
             metadata = {}
             
-        # 0. Zero-shot classify cognitive band
-        band_info = self.classify_band(text)
+        # 0. Compute embedding once — shared by band classification and signature encoding
+        if self.encoder.text_model is not None:
+            precomputed_emb = self.encoder.text_model.encode(text)
+        else:
+            precomputed_emb = self.encoder._hash_embed(text)
+        precomputed_emb = np.array(precomputed_emb).flatten()
+
+        # 0a. Zero-shot classify cognitive band (reuses precomputed embedding)
+        band_info = self.classify_band(text, precomputed_embedding=precomputed_emb)
         metadata["resonance_band"] = band_info["band"]
         metadata["band_confidence"] = band_info["confidence"]
         metadata["band_source"] = band_info["source"]
-        
+
         # Store raw text in metadata for direct retrieval (avoids async VectorDB bridge)
         metadata["_raw_text"] = text
-            
-        # 1. Generate resonance signature (includes cognitive band analysis)
+
+        # 1. Generate resonance signature (reuses precomputed embedding)
         signature = self.encoder.encode_with_sentences(
-            text, 
+            text,
             content_type=metadata.get('content_type', 'theory'),
-            metadata=metadata
+            metadata=metadata,
+            precomputed_embedding=precomputed_emb
         )
         
         # 2. Add to ResonanceGraph (calculates pedagogical connections)
@@ -412,16 +420,128 @@ class ResonanceEngine:
             self.vector_db.ingest_batch([vector_record])
         except Exception as e:
             logger.warning(f"Vector DB sync failed for node {node_id}: {e}")
-            
+
         return node_id
-        
-    def classify_band(self, text: str) -> Dict[str, Any]:
-        """Classify cognitive band using anchor cosine similarity."""
+
+    def ingest_text_batch(
+        self,
+        texts: List[str],
+        metadatas: Optional[List[Dict[str, Any]]] = None,
+    ) -> List[int]:
+        """Batch-ingest multiple texts in one pass (GPU-efficient).
+
+        Instead of calling ingest_text() N times (N encode calls + N FAISS
+        searches), this method:
+        1. Batch-encodes all texts in one text_model.encode() call
+        2. Batch-classifies bands via matrix multiply against anchor vectors
+        3. Calls graph.add_nodes_batch() (single FAISS update)
+        4. Batch-writes to VectorDB
+
+        Returns list of node IDs.
+        """
+        if not texts:
+            return []
+
+        if metadatas is None:
+            metadatas = [{} for _ in texts]
+
+        # 1. Batch embed (single GPU forward pass)
+        if self.encoder.text_model is not None:
+            all_embeddings = self.encoder.text_model.encode(texts, batch_size=32)
+        else:
+            all_embeddings = np.array([self.encoder._hash_embed(t) for t in texts])
+        all_embeddings = np.array(all_embeddings, dtype=np.float32)
+
+        # 2. Batch classify bands
+        for i, text in enumerate(texts):
+            band_info = self.classify_band(text, precomputed_embedding=all_embeddings[i])
+            metadatas[i]["resonance_band"] = band_info["band"]
+            metadatas[i]["band_confidence"] = band_info["confidence"]
+            metadatas[i]["band_source"] = band_info["source"]
+            metadatas[i]["_raw_text"] = text
+
+        # 3. Batch encode signatures (reuses precomputed embeddings)
+        from .encoder import DocumentInput
+        docs = [
+            DocumentInput(id=None, text=texts[i], metadata=metadatas[i])
+            for i in range(len(texts))
+        ]
+        signatures = self.encoder.encode_documents(
+            docs,
+            show_progress=False,
+            precomputed_embeddings=list(all_embeddings),
+        )
+
+        # 4. Batch add to graph
+        node_sigs = [sig.to_graph_signature() if hasattr(sig, 'to_graph_signature') else sig.to_dict() for sig in signatures]
+        from .graph import NodeSignature as GraphNodeSignature
+        graph_sigs = []
+        for i, sig in enumerate(signatures):
+            sd = sig.to_dict() if hasattr(sig, 'to_dict') else sig
+            gs = GraphNodeSignature(
+                embedding=sd.get('embedding', []),
+                frequency_profile=sd.get('frequency_profile', []),
+                concept_distribution=sd.get('concept_distribution', {}),
+                metadata={**metadatas[i], **(sd.get('metadata', {}))},
+                projected_embedding=sd.get('projected_embedding'),
+                primary_concept=sd.get('primary_concept', ''),
+                confidence=sd.get('confidence', 0.0),
+            )
+            graph_sigs.append(gs)
+        node_ids = self.graph.add_nodes_batch(graph_sigs)
+
+        # 5. Batch write to VectorDB
+        def _deep_serialize(obj):
+            if isinstance(obj, dict):
+                return {k: _deep_serialize(v) for k, v in obj.items()}
+            elif isinstance(obj, (list, tuple)):
+                return [_deep_serialize(v) for v in obj]
+            elif isinstance(obj, np.ndarray):
+                return obj.flatten().tolist()
+            elif isinstance(obj, (np.float32, np.float64, np.integer)):
+                return obj.item()
+            elif isinstance(obj, (datetime, pd.Timestamp)):
+                return obj.isoformat()
+            return obj
+
+        vector_records = []
+        for i, (node_id, sig) in enumerate(zip(node_ids, signatures)):
+            sd = sig.to_dict() if hasattr(sig, 'to_dict') else sig
+            embedding_1d = np.array(sd['embedding']).flatten().tolist()
+            serialized = _deep_serialize({k: v for k, v in sd.items() if k != 'embedding'})
+            record = {
+                "id": str(node_id),
+                "vector": embedding_1d,
+                "text": texts[i],
+                "resonance_signature": serialized,
+                "embedding_model_version": getattr(self.encoder, 'model_name', 'unknown'),
+            }
+            for k, v in metadatas[i].items():
+                record[f"meta_{k}"] = v
+            vector_records.append(record)
+
+        try:
+            self.vector_db.ingest_batch(vector_records)
+        except Exception as e:
+            logger.warning(f"Vector DB batch sync failed: {e}")
+
+        return node_ids
+
+    def classify_band(self, text: str, precomputed_embedding: Optional[np.ndarray] = None) -> Dict[str, Any]:
+        """Classify cognitive band using anchor cosine similarity.
+
+        Args:
+            text: Text to classify.
+            precomputed_embedding: If provided, skip the encode call (avoids
+                redundant GPU forward pass when the caller already has the embedding).
+        """
         if not hasattr(self, 'band_anchors') or not self.band_anchors:
             return {"band": "Unknown", "confidence": 0.0, "source": "none"}
-        
-        # 1. Generate text embedding
-        if self.encoder.text_model is not None:
+
+        # 1. Use precomputed embedding or generate one
+        if precomputed_embedding is not None:
+            embedding = np.array(precomputed_embedding).flatten()
+        elif self.encoder.text_model is not None:
             embedding = self.encoder.text_model.encode(text)
         else:
             embedding = self.encoder._hash_embed(text)
@@ -533,6 +653,10 @@ class ResonanceEngine:
         else:
             query_vector_raw = self.encoder._hash_embed(query_text)
         query_vector = np.array(query_vector_raw).flatten()
+        # L2-normalize so FAISS IndexFlatIP returns cosine similarity, not dot-product
+        qv_norm = np.linalg.norm(query_vector)
+        if qv_norm > 1e-8:
+            query_vector = query_vector / qv_norm
         query_sig = self.encoder.encode_text(query_text)
 
         if mode == "vector":

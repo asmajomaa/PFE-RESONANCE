@@ -62,7 +62,8 @@ export default function NewResoclassPage() {
         body: JSON.stringify({
           name: className,
           description: `Resoclass created with key ${className}`,
-          teacher_id: "default-teacher"
+          teacher_id: user?.email || "default-teacher",
+          room_type: "resoclass"
         })
       });
       
@@ -71,16 +72,7 @@ export default function NewResoclassPage() {
       const data = await res.json();
       const room = data.room;
       
-      const saved = localStorage.getItem('reso_classes');
-      const classes = saved ? JSON.parse(saved) : [];
-      classes.push({
-        id: room.id,
-        title: className,
-        invite_code: room.invite_code,
-        img: "/room-placeholder.svg"
-      });
-      localStorage.setItem('reso_classes', JSON.stringify(classes));
-      
+      // Room is persisted in the backend — no localStorage needed.
       setInviteCode(room.invite_code);
       setCreatedRoom(room);
     } catch (err) {

@@ -63,7 +63,7 @@ class CalibrationConfig(BaseModel):
     
     @classmethod
     def from_environment(cls) -> "CalibrationConfig":
-        return cls(
+        return cls(  # pyright: ignore[reportCallIssue]
             enabled=os.getenv("CALIBRATION_ENABLED", "true").lower() == "true",
             method=os.getenv("CALIBRATION_METHOD", "classwise_isotonic"),
             max_calibration_samples=int(os.getenv("MAX_CALIB_SAMPLES", "50000")),
@@ -407,7 +407,7 @@ class CalibrationPipelineV2:
                 
             split = int(len(logits) * (1 - self.cfg.validation_split))
             cal_l, eval_l = logits[:split], logits[split:]
-            cal_y, eval_y = labels[:split], labels[split:]
+            cal_y, eval_y = labels[:split], labels[split:]  # pyright: ignore[reportOptionalSubscript]
             
             self.calibrator = get_calibrator(self.cfg.method, device=self.device, lr=self.cfg.temperature_lr, max_iter=self.cfg.temperature_epochs)
             self.calibrator.fit(cal_l, cal_y)
@@ -490,35 +490,3 @@ class CalibrationPipelineV2:
             self.stats = CalibrationMetrics(**state["stats"])
         logger.info("Calibration loaded from %s", path)
 
-# =========================================================
-# VALIDATION & TEST BLOCK
-# =========================================================
-if __name__ == "__main__":
-    print("🔹 Initializing CalibrationPipelineV2...")
-    cfg = CalibrationConfig(method="classwise_isotonic", max_calibration_samples=5000)
-    pipeline = CalibrationPipelineV2(cfg, num_classes=5)
-    
-    # Simulate validation data
-    N = 2000
-    logits = np.random.randn(N, 5).astype(np.float32)
-    labels = np.random.randint(0, 5, N)
-    
-    for i in range(N):
-        pipeline.collect(logits[i], labels[i])
-        
-    stats = pipeline.fit()
-    print(f"✅ Fitted | ECE: {stats.ece:.4f} | NLL: {stats.nll:.4f} | Brier: {stats.brier:.4f}")
-    
-    # Calibrate new batch
-    new_logits = np.random.randn(10, 5)
-    cal_probs, meta = pipeline.calibrate(new_logits)
-    print(f"✅ Calibrated shape: {cal_probs.shape} | Meta: {meta}")
-    print(f"✅ Reject check: {pipeline.should_reject(cal_probs[0])}")
-    
-    # Save/Load
-    pipeline.save("test_calib_state")
-    pipeline2 = CalibrationPipelineV2(num_classes=5)
-    pipeline2.load("test_calib_state")
-    print(f"✅ Loaded | ECE matches: {abs(pipeline2.stats.ece - stats.ece) < 1e-6}")
-    
-    print("\n🟢 All validations passed. Ready for frequency-analyser-trainer integration.")

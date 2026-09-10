@@ -992,14 +992,25 @@ class ResonanceEncoder:
     def encode_documents(
         self,
         documents: List[DocumentInput],
-        show_progress: bool = True
+        show_progress: bool = True,
+        precomputed_embeddings: Optional[List[Any]] = None
     ) -> List[NodeSignature]:
-        """Encode documents and generate graph-ready signatures."""
+        """Encode documents and generate graph-ready signatures.
+
+        Args:
+            precomputed_embeddings: If provided, skip compute_embeddings() and use
+                these instead. Must be same length as documents.
+        """
         if not documents:
             return []
-            
+
         texts = [doc.text for doc in documents]
-        embeddings = self.compute_embeddings(texts, show_progress=show_progress)
+        if precomputed_embeddings is not None and len(precomputed_embeddings) == len(documents):
+            embeddings = np.array(precomputed_embeddings, dtype=np.float32)
+            if embeddings.ndim == 1:
+                embeddings = embeddings.reshape(1, -1)
+        else:
+            embeddings = self.compute_embeddings(texts, show_progress=show_progress)
         
         # Batch project embeddings to 256d prerequisite space using ResonanceProjectorV3
         projected_embeddings = None
@@ -1066,26 +1077,30 @@ class ResonanceEncoder:
             
         return signatures
     
-    def encode_single(self, text: str, doc_id: Optional[str] = None, metadata: Optional[Dict] = None) -> NodeSignature:
+    def encode_single(self, text: str, doc_id: Optional[str] = None, metadata: Optional[Dict] = None, precomputed_embedding: Optional[Any] = None) -> NodeSignature:
         """Convenience method for single document encoding."""
         doc = DocumentInput(id=doc_id, text=text, metadata=metadata)
-        return self.encode_documents([doc], show_progress=False)[0]
+        return self.encode_documents([doc], show_progress=False, precomputed_embeddings=[precomputed_embedding] if precomputed_embedding is not None else None)[0]
 
     # =========================================================================
     # ENGINE.PY ALIGNMENT METHODS
     # =========================================================================
 
-    def encode_with_sentences(self, text: str, content_type: str = "theory", metadata: Optional[Dict] = None) -> Dict[str, Any]:
+    def encode_with_sentences(self, text: str, content_type: str = "theory", metadata: Optional[Dict] = None, precomputed_embedding: Optional[Any] = None) -> Dict[str, Any]:
         """
         Encode text and return a dict with both the full signature AND sentence-level breakdown.
         Used by engine.py ingest pipeline and generate_summary.
         Returns keys: embedding, frequency_profile, primary_concept, confidence,
                       sentences, sentence_embeddings, sentence_centrality, content_type, timestamp.
+
+        Args:
+            precomputed_embedding: If provided, skip the text_model.encode() call
+                for the document-level embedding (avoids redundant GPU forward pass).
         """
         import re as _re
 
         # 1. Full document signature
-        sig = self.encode_single(text, metadata=metadata)
+        sig = self.encode_single(text, metadata=metadata, precomputed_embedding=precomputed_embedding)
         res = sig.to_dict()
         res['content_type'] = content_type
         try:
@@ -1271,43 +1286,3 @@ class AsyncResonanceEncoder:
     def shutdown(self):
         self.executor.shutdown(wait=True)
 
-# =========================================================
-# VALIDATION & TEST BLOCK
-# =========================================================
-if __name__ == "__main__":
-    print("🔹 Initializing Production ResonanceEncoder...")
-    
-    # Dummy frequency analyzer for testing
-    class DummyAnalyzer(torch.nn.Module):
-        def __init__(self):
-            super().__init__()
-            self.cfg = type("Cfg", (), {"device": "cpu"})()
-            self.concept_names = ["fundamental", "procedural", "analytical", "applicative", "creative"]
-        def forward(self, x):
-            b = x.size(0)
-            return {
-                "band_distribution": torch.rand(b, 64),
-                "concept_distribution": torch.softmax(torch.rand(b, 5), dim=-1),
-                "difficulty": torch.rand(b) * 9 + 1,
-                "primary_concept": ["fundamental"] * b
-            }
-            
-    config = EncoderConfig(model_name="all-MiniLM-L6-v2", device="cpu", batch_size=16, enable_cache=True)
-    encoder = ResonanceEncoder(config, frequency_analyzer=DummyAnalyzer())
-    
-    # Test batch encoding
-    docs = [
-        DocumentInput(id="doc1", text="Calculus is the mathematics of change and motion.", metadata={"source": "test"}),
-        DocumentInput(id="doc2", text="Python uses indentation to define code blocks."),
-        DocumentInput(id="doc3", text="Newton's second law states F=ma.")
-    ]
-    
-    sigs = encoder.encode_documents(docs)
-    print(f"✅ Encoded {len(sigs)} documents")
-    print(f"   Embedding dim: {len(sigs[0].embedding)}")
-    print(f"   Concept dist: {sigs[0].concept_distribution}")
-    print(f"   Difficulty: {sigs[0].difficulty:.2f}")
-    print(f"   Primary: {sigs[0].primary_concept}")
-    
-    print("\n📊 Encoder Stats:", encoder.stats())
-    print("\n✅ All validations passed. Ready for engine.py & graph.py integration.")

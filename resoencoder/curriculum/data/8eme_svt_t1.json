@@ -1,0 +1,10 @@
+{
+  "level": "8eme",
+  "subject": "svt",
+  "trimester": 1,
+  "chapters": [
+    {"concept_id": "8eme-svt-ch1", "title": "La reproduction chez les etres vivants", "order_index": 0, "source_text": ""},
+    {"concept_id": "8eme-svt-ch2", "title": "La nutrition chez les vegetaux", "order_index": 1, "source_text": ""},
+    {"concept_id": "8eme-svt-ch3", "title": "Le sol et ses composantes", "order_index": 2, "source_text": ""}
+  ]
+}

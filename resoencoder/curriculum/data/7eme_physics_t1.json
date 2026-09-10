@@ -1,0 +1,11 @@
+{
+  "level": "7eme",
+  "subject": "physics",
+  "trimester": 1,
+  "chapters": [
+    {"concept_id": "7eme-physics-ch1", "title": "Etats de la matiere", "order_index": 0, "source_text": ""},
+    {"concept_id": "7eme-physics-ch2", "title": "Melanges et corps purs", "order_index": 1, "source_text": ""},
+    {"concept_id": "7eme-physics-ch3", "title": "Mesures de masse et de volume", "order_index": 2, "source_text": ""},
+    {"concept_id": "7eme-physics-ch4", "title": "Notions de circuit electrique", "order_index": 3, "source_text": ""}
+  ]
+}

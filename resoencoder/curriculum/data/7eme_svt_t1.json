@@ -1,0 +1,10 @@
+{
+  "level": "7eme",
+  "subject": "svt",
+  "trimester": 1,
+  "chapters": [
+    {"concept_id": "7eme-svt-ch1", "title": "La cellule, unite du vivant", "order_index": 0, "source_text": ""},
+    {"concept_id": "7eme-svt-ch2", "title": "Classification du vivant", "order_index": 1, "source_text": ""},
+    {"concept_id": "7eme-svt-ch3", "title": "L'environnement proche", "order_index": 2, "source_text": ""}
+  ]
+}

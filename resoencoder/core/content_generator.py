@@ -60,6 +60,45 @@ logger = logging.getLogger("content_generator")
 
 
 # =============================================================================
+# Circuit Breaker for Provider Health Tracking
+# =============================================================================
+
+class CircuitBreaker:
+    """Track consecutive failures per provider. After `threshold` consecutive
+    failures, the provider enters a cooldown period and is skipped.
+    """
+
+    def __init__(self, threshold: int = 3, cooldown_seconds: float = 60.0):
+        self._threshold = threshold
+        self._cooldown = cooldown_seconds
+        self._failures: Dict[str, int] = defaultdict(int)
+        self._open_until: Dict[str, float] = {}
+
+    def is_healthy(self, provider: str) -> bool:
+        deadline = self._open_until.get(provider, 0.0)
+        if time.time() < deadline:
+            return False
+        # Cooldown expired — reset
+        if deadline > 0:
+            self._failures[provider] = 0
+            self._open_until.pop(provider, None)
+        return True
+
+    def record_success(self, provider: str) -> None:
+        self._failures[provider] = 0
+        self._open_until.pop(provider, None)
+
+    def record_failure(self, provider: str) -> None:
+        self._failures[provider] += 1
+        if self._failures[provider] >= self._threshold:
+            self._open_until[provider] = time.time() + self._cooldown
+            logger.warning(
+                "Circuit breaker OPEN for %s (%d consecutive failures, cooldown %.0fs)",
+                provider, self._failures[provider], self._cooldown,
+            )
+
+
+# =============================================================================
 # Enhanced Data Models
 # =============================================================================
 
@@ -480,7 +519,11 @@ class ContentGenerator:
                         max_tokens=self.config.max_tokens,
                         timeout_seconds=self.config.provider_timeout_seconds
                     )
-                    self._init_provider(fallback, fb_config)
+                    try:
+                        self._init_provider(fallback, fb_config)
+                    except Exception as fb_err:
+                        logger.warning(f"Fallback provider '{fallback}' failed to initialize: {fb_err}")
+        self._circuit_breaker = CircuitBreaker(threshold=3, cooldown_seconds=60.0)
         self._generation_stats = {
             'total_requests': 0,
             'successful_generations': 0,
@@ -514,100 +557,141 @@ class ContentGenerator:
             raise ValueError(f"Unsupported provider: {provider_type}")
         self.logger.info(f"Initialized {provider_type} provider with model {config.model_name}")
 
-    async def _generate_with_fallback(
-        self, 
-        messages: List[Dict[str, Any]], 
-        request_id: str
+    async def _try_single_provider(
+        self,
+        provider_name: str,
+        messages: List[Dict[str, Any]],
+        request_id: str,
     ) -> Dict[str, Any]:
-        """Generate with automatic provider fallback and retry logic."""
-        last_error = None
-        
-        for attempt in range(self.config.max_retries + 1):
-            for provider_name in [self._primary_provider] + self.config.fallback_providers:
-                if provider_name not in self._providers:
-                    continue
-                    
-                try:
-                    provider = self._providers[provider_name]
-                    start_time = time.time()
-                    
-                    response = await provider.generate(
-                        messages,
-                        temperature=self.config.temperature,
-                        max_tokens=self.config.max_tokens
-                    )
-                    
-                    # Track usage
-                    elapsed = time.time() - start_time
-                    token_usage = response.get('usage', {})
-                    self._cost_tracker[provider_name] += self._estimate_cost(
-                        token_usage.get('prompt_tokens', 0),
-                        token_usage.get('completion_tokens', 0),
-                        provider_name
-                    )
-                    
-                    # Check budget
-                    if (self.config.cost_budget_usd and 
-                        sum(self._cost_tracker.values()) > self.config.cost_budget_usd):
-                        raise GenerationError("Cost budget exceeded")
-                    
-                    self.logger.debug(
-                        f"Generation successful via {provider_name} "
-                        f"(request={request_id}, tokens={token_usage}, time={elapsed:.2f}s)"
-                    )
-                    
-                    # Zero-Shot JSON validation
-                    try:
-                        # Only validate if we expect JSON (which is most cases in this engine)
-                        self._extract_json(response['content'])
-                    except (json.JSONDecodeError, ValueError) as json_err:
-                        # Immediate retry with same provider but more explicit JSON instruction
-                        self.logger.warning(
-                            f"Invalid JSON from {provider_name}. Retrying once with explicit JSON enforcement..."
-                        )
-                        json_retry_messages = messages + [
-                            {"role": "user", "content": "Your previous response was not valid JSON. Please return ONLY the JSON object, with no markdown fences or extra text. Ensure all strings are properly terminated."}
-                        ]
-                        response = await provider.generate(
-                            json_retry_messages,
-                            temperature=0.3, # Lower temperature for structural stability
-                            max_tokens=self.config.max_tokens,
-                            json_mode=True
-                        )
-                        # Second validation
-                        self._extract_json(response['content'])
+        """Attempt generation with one provider. Raises on failure."""
+        provider = self._providers[provider_name]
+        start_time = time.time()
 
-                    return {
-                        'content': response['content'],
-                        'provider': provider_name,
-                        'token_usage': token_usage,
-                        'latency_ms': elapsed * 1000
-                    }
-                    
+        response = await provider.generate(
+            messages,
+            temperature=self.config.temperature,
+            max_tokens=self.config.max_tokens,
+        )
+
+        elapsed = time.time() - start_time
+        token_usage = response.get("usage", {})
+        self._cost_tracker[provider_name] += self._estimate_cost(
+            token_usage.get("prompt_tokens", 0),
+            token_usage.get("completion_tokens", 0),
+            provider_name,
+        )
+
+        if self.config.cost_budget_usd and sum(self._cost_tracker.values()) > self.config.cost_budget_usd:
+            raise GenerationError("Cost budget exceeded")
+
+        # JSON validation with one retry
+        try:
+            self._extract_json(response["content"])
+        except (json.JSONDecodeError, ValueError):
+            self.logger.warning(f"Invalid JSON from {provider_name}. Retrying with enforcement...")
+            json_retry_messages = messages + [
+                {"role": "user", "content": "Your previous response was not valid JSON. Please return ONLY the JSON object, with no markdown fences or extra text. Ensure all strings are properly terminated."}
+            ]
+            response = await provider.generate(
+                json_retry_messages,
+                temperature=0.3,
+                max_tokens=self.config.max_tokens,
+                json_mode=True,
+            )
+            self._extract_json(response["content"])
+
+        self._circuit_breaker.record_success(provider_name)
+        self.logger.debug(
+            f"Generation successful via {provider_name} "
+            f"(request={request_id}, tokens={token_usage}, time={elapsed:.2f}s)"
+        )
+        return {
+            "content": response["content"],
+            "provider": provider_name,
+            "token_usage": token_usage,
+            "latency_ms": elapsed * 1000,
+        }
+
+    async def _generate_with_fallback(
+        self,
+        messages: List[Dict[str, Any]],
+        request_id: str,
+    ) -> Dict[str, Any]:
+        """Generate with circuit-breaker-aware provider racing.
+
+        Picks the top 2 healthy providers and races them with
+        asyncio.wait(FIRST_COMPLETED). The loser is cancelled.
+        Falls back to sequential retry if racing fails.
+        """
+        last_error = None
+        all_providers = [self._primary_provider] + self.config.fallback_providers
+
+        for attempt in range(self.config.max_retries + 1):
+            # Filter to healthy, initialized providers
+            healthy = [
+                p for p in all_providers
+                if p in self._providers and self._circuit_breaker.is_healthy(p)
+            ]
+            if not healthy:
+                # All tripped — reset and try everyone
+                healthy = [p for p in all_providers if p in self._providers]
+
+            # Race top 2 healthy providers
+            candidates = healthy[:2]
+            tasks = {
+                asyncio.create_task(
+                    self._try_single_provider(name, messages, request_id)
+                ): name
+                for name in candidates
+            }
+
+            try:
+                done, pending = await asyncio.wait(
+                    tasks.keys(), return_when=asyncio.FIRST_COMPLETED, timeout=self.config.provider_timeout_seconds,
+                )
+
+                # Cancel losers
+                for t in pending:
+                    t.cancel()
+
+                # Check winner
+                for t in done:
+                    if t.exception() is None:
+                        return t.result()
+                    else:
+                        provider_name = tasks[t]
+                        last_error = t.exception()
+                        self._circuit_breaker.record_failure(provider_name)
+                        self.logger.warning(f"{provider_name} failed: {last_error}")
+                        self._generation_stats["provider_fallbacks"] += 1
+
+            except Exception as e:
+                last_error = e
+                for name in candidates:
+                    self._circuit_breaker.record_failure(name)
+
+            # Sequential fallback for remaining providers
+            for provider_name in healthy[2:]:
+                try:
+                    return await self._try_single_provider(provider_name, messages, request_id)
                 except (json.JSONDecodeError, ValueError) as structural_err:
-                    self.logger.error(f"Structural failure with {provider_name}: {structural_err}. Falling back...")
-                    self._generation_stats['provider_fallbacks'] += 1
-                    continue
+                    self.logger.error(f"Structural failure with {provider_name}: {structural_err}")
+                    self._circuit_breaker.record_failure(provider_name)
+                    self._generation_stats["provider_fallbacks"] += 1
                 except Exception as e:
                     last_error = e
-                    self.logger.warning(
-                        f"{provider_name} failed (attempt {attempt+1}): {e}. "
-                        f"Trying next provider..."
-                    )
-                    self._generation_stats['provider_fallbacks'] += 1
-                    continue
-                    
+                    self._circuit_breaker.record_failure(provider_name)
+                    self.logger.warning(f"{provider_name} failed (attempt {attempt+1}): {e}")
+                    self._generation_stats["provider_fallbacks"] += 1
 
-                    
-            # All providers failed, wait before retry
             if attempt < self.config.max_retries:
-                wait_time = min(2 ** attempt, 30)  # Exponential backoff, cap at 30s
+                wait_time = min(2 ** attempt, 30)
                 self.logger.info(f"Retrying in {wait_time}s...")
                 await asyncio.sleep(wait_time)
-        
+
         raise GenerationError(
             f"All generation attempts failed. Last error: {last_error}",
-            request_id=request_id
+            request_id=request_id,
         )
 
     @staticmethod

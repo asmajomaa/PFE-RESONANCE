@@ -1,5 +1,7 @@
 # Environment variables
 .env
+*.env
+!.env.template
 
 # Python
 __pycache__/
@@ -23,6 +25,14 @@ build/
 public_dataset*.json
 partial_dataset_*.json
 data/
+!resoencoder/curriculum/data/
+!resoencoder/curriculum/data/**
+
+# Scraped source material (regenerable via scripts/scrape_curriculum_sources.py,
+# large/binary and not meant to live in git — curate excerpts into
+# resoencoder/curriculum/data/*.json source_text fields instead)
+resoencoder/curriculum/sourced/
+resoencoder/curriculum/sourced_raw/
 .resonance_vectors/
 .dataset_baselines/
 .pedagogical_baselines/

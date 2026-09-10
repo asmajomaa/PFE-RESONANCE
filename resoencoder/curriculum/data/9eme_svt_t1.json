@@ -1,0 +1,10 @@
+{
+  "level": "9eme",
+  "subject": "svt",
+  "trimester": 1,
+  "chapters": [
+    {"concept_id": "9eme-svt-ch1", "title": "Genetique, introduction a l'heredite", "order_index": 0, "source_text": ""},
+    {"concept_id": "9eme-svt-ch2", "title": "Le corps humain: systemes digestif et respiratoire", "order_index": 1, "source_text": ""},
+    {"concept_id": "9eme-svt-ch3", "title": "Ecologie: chaines alimentaires et ecosystemes", "order_index": 2, "source_text": ""}
+  ]
+}

@@ -59,14 +59,3 @@ class ConceptGenerator:
             logger.error(f"Concept generation error: {e}")
             return []
 
-if __name__ == "__main__":
-    # Quick test
-    import asyncio
-    async def test():
-        api_key = os.getenv("GOOGLE_API_KEY")
-        provider = GeminiProvider(api_key=api_key)
-        gen = ConceptGenerator(provider)
-        concepts = await gen.generate_concepts("Quantum Mechanics 101", count=5)
-        print(f"Generated Concepts: {concepts}")
-        
-    asyncio.run(test())

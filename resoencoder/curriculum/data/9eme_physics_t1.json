@@ -1,0 +1,10 @@
+{
+  "level": "9eme",
+  "subject": "physics",
+  "trimester": 1,
+  "chapters": [
+    {"concept_id": "9eme-physics-ch1", "title": "Mecanique: les forces", "order_index": 0, "source_text": ""},
+    {"concept_id": "9eme-physics-ch2", "title": "Le mouvement", "order_index": 1, "source_text": ""},
+    {"concept_id": "9eme-physics-ch3", "title": "Electricite: intensite et tension", "order_index": 2, "source_text": ""}
+  ]
+}

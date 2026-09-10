@@ -32,12 +32,12 @@ CALIB_DIR    = Path("models/setfit_calibration_v1")
 CAL_SPLIT    = Path("data/calibration/setfit_cal_split.parquet")
 CSV_PATH     = Path("data/raw/pedagogical/monash_edm2022_bloom_taxonomy.csv")  # fallback only
 
-LABELS       = ["fundamental", "procedural", "analytical", "applicative", "creative"]
+LABELS       = ["fundamental", "foundational", "applied", "analytical", "creative"]
 # Bloom's → Band mapping (data strategy §4.2): Analyze + Evaluate → analytical
 BAND_MAP     = {
     "Remember":   "fundamental",
-    "Understand": "fundamental",
-    "Apply":      "procedural",
+    "Understand": "foundational",
+    "Apply":      "applied",
     "Analyze":    "analytical",
     "Evaluate":   "analytical",
     "Create":     "creative",
@@ -104,10 +104,9 @@ def main():
     model = load_model()
     logits, labels = build_calibration_set(model)
 
-    logger.info("Fitting CalibrationPipelineV2 (method: temperature)...")
+    logger.info("Fitting CalibrationPipelineV2 (method: classwise_isotonic)...")
     config = CalibrationConfig(
-        method="temperature",
-        temperature_epochs=200,
+        method="classwise_isotonic",
         ece_bins=10,
     )
     pipeline = CalibrationPipelineV2(config=config, num_classes=len(LABELS))

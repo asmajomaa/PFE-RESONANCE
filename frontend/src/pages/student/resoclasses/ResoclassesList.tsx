@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import UserDropdown from "@/components/UserDropdown";
 import StudentSidebar from "@/components/StudentSidebar";
+import { useAuth } from "@/context/AuthContext";
 
 interface Resoclass {
   id: string | number;
@@ -11,45 +12,32 @@ interface Resoclass {
 
 export default function ResoclassesList() {
   const navigate = useNavigate();
+  const { user } = useAuth();
   const [activeMenu, setActiveMenu] = useState<string | number | null>(null);
   const [resoclasses, setResoclasses] = useState<Resoclass[]>([]);
   const [selectedIds, setSelectedIds] = useState<(string | number)[]>([]);
 
+  const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
+
   useEffect(() => {
-    const savedJoined = localStorage.getItem('student_joined_classes');
-    if (savedJoined) {
+    const fetchClasses = async () => {
+      if (!user?.id) return;
       try {
-        let joined = JSON.parse(savedJoined);
-
-        const deletedIds = JSON.parse(localStorage.getItem('reso_deleted_classes') || '[]');
-        const masterClasses = JSON.parse(localStorage.getItem('reso_classes') || '[]');
-        const masterIds = new Set(masterClasses.map((c: any) => String(c.id)));
-
-        const beforeCount = joined.length;
-        joined = joined.filter((c: any) => {
-          const cid = String(c.id);
-          if (deletedIds.includes(cid)) return false;
-          if (masterIds.size > 0 && !masterIds.has(cid)) return false;
-          return true;
-        });
-
-        if (joined.length !== beforeCount) {
-          localStorage.setItem('student_joined_classes', JSON.stringify(joined));
-          const removedIds = JSON.parse(savedJoined)
-            .filter((c: any) => !joined.find((j: any) => String(j.id) === String(c.id)))
-            .map((c: any) => String(c.id));
-          removedIds.forEach((rid: string) => {
-            localStorage.removeItem(`graph_teacher_published_${rid}`);
-          });
+        const res = await fetch(`${API_URL}/rooms?student_id=${encodeURIComponent(user.id)}&room_type=resoclass`);
+        if (res.ok) {
+          const data = await res.json();
+          const classes: Resoclass[] = (data.rooms || []).map((r: any) => ({
+            id: r.id,
+            title: r.name || r.title || 'Unnamed Class',
+            img: '/room-placeholder.svg',
+          }));
+          setResoclasses(classes);
         }
-
-        setResoclasses(joined);
-      } catch {
-        setResoclasses([]);
+      } catch (err) {
+        console.error("Failed to fetch resoclasses:", err);
       }
-    } else {
-      setResoclasses([]);
-    }
+    };
+    fetchClasses();
 
     const bg = document.querySelector('.bg-fixed-image') as HTMLElement;
     const handleMouseMove = (e: MouseEvent) => {
@@ -62,7 +50,7 @@ export default function ResoclassesList() {
     return () => {
       document.removeEventListener('mousemove', handleMouseMove);
     };
-  }, []);
+  }, [user?.id]);
 
   const toggleSelect = (e: React.MouseEvent, id: string | number) => {
     e.preventDefault();
@@ -78,13 +66,18 @@ export default function ResoclassesList() {
     setActiveMenu(activeMenu === id ? null : id);
   };
 
-  const handleUnjoin = (e: React.MouseEvent, id: string | number) => {
+  const handleUnjoin = async (e: React.MouseEvent, id: string | number) => {
     e.preventDefault();
     e.stopPropagation();
-    const updated = resoclasses.filter(c => c.id !== id);
-    setResoclasses(updated);
-    localStorage.setItem('student_joined_classes', JSON.stringify(updated));
+    setResoclasses(prev => prev.filter(c => c.id !== id));
     setActiveMenu(null);
+    try {
+      await fetch(`${API_URL}/room/leave`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ room_id: id, student_id: user?.id }),
+      });
+    } catch { /* best-effort */ }
   };
 
   return (

@@ -266,14 +266,3 @@ class EducationalFrequencyAnalyzer(nn.Module):
             'estimated_effort': sum(gaps.values()) * 10  # Arbitrary effort units
         }
 
-# Test the frequency analyzer
-if __name__ == "__main__":
-    analyzer = EducationalFrequencyAnalyzer()
-    
-    # Test with sample frequencies
-    test_frequencies = torch.rand(64)
-    profile = analyzer.analyze_educational_profile(test_frequencies)
-    
-    print("Educational Profile Analysis:")
-    for key, value in profile.items():
-        print(f"  {key}: {value}")

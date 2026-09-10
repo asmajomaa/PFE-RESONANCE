@@ -1,0 +1,11 @@
+{
+  "level": "7eme",
+  "subject": "math",
+  "trimester": 1,
+  "chapters": [
+    {"concept_id": "7eme-math-ch1", "title": "Nombres entiers naturels", "order_index": 0, "source_text": ""},
+    {"concept_id": "7eme-math-ch2", "title": "Nombres decimaux", "order_index": 1, "source_text": ""},
+    {"concept_id": "7eme-math-ch3", "title": "Droites et segments", "order_index": 2, "source_text": ""},
+    {"concept_id": "7eme-math-ch4", "title": "Angles", "order_index": 3, "source_text": ""}
+  ]
+}

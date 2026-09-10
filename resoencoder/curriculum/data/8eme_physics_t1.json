@@ -1,0 +1,10 @@
+{
+  "level": "8eme",
+  "subject": "physics",
+  "trimester": 1,
+  "chapters": [
+    {"concept_id": "8eme-physics-ch1", "title": "L'air et ses proprietes", "order_index": 0, "source_text": ""},
+    {"concept_id": "8eme-physics-ch2", "title": "Structure de la matiere: atomes et molecules", "order_index": 1, "source_text": ""},
+    {"concept_id": "8eme-physics-ch3", "title": "Le circuit electrique approfondi", "order_index": 2, "source_text": ""}
+  ]
+}

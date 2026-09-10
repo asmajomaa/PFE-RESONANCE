@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import UserDropdown from "@/components/UserDropdown";
+import { useAuth } from "@/context/AuthContext";
 
 export default function JoinResoclassPage() {
   const [code, setCode] = useState("");
@@ -8,6 +9,7 @@ export default function JoinResoclassPage() {
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
   const navigate = useNavigate();
+  const { user } = useAuth();
 
   const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
 
@@ -18,11 +20,14 @@ export default function JoinResoclassPage() {
     setSuccess("");
 
     try {
-      // Call real backend — POST /room/join with invite code
+      // Call real backend — POST /room/join with invite code + student identity
       const res = await fetch(`${API_URL}/room/join`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ invite_code: code.trim().toUpperCase() }),
+        body: JSON.stringify({
+          invite_code: code.trim().toUpperCase(),
+          student_id: user?.id || 'anonymous',
+        }),
       });
 
       if (!res.ok) {
@@ -33,14 +38,6 @@ export default function JoinResoclassPage() {
 
       const data = await res.json();
       const room = data.room || data;
-
-      // Persist joined room to localStorage for offline access
-      const joinedSaved = localStorage.getItem('student_joined_classes');
-      const joinedClasses = joinedSaved ? JSON.parse(joinedSaved) : [];
-      if (!joinedClasses.find((c: any) => String(c.id) === String(room.id))) {
-        joinedClasses.push({ id: room.id, title: room.name || room.title, img: '/room-placeholder.svg' });
-        localStorage.setItem('student_joined_classes', JSON.stringify(joinedClasses));
-      }
 
       setSuccess(`Decryption Successful: Initializing ${room.name || room.title}`);
       setTimeout(() => navigate("/student/resoclasses"), 2000);
